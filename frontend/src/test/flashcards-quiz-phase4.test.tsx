@@ -243,4 +243,106 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
       expect(screen.getByText("1 / 1")).toBeInTheDocument();
     });
   });
+
+  it("advances to the next flashcard immediately without waiting for slow server sync", async () => {
+    const course = { id: 30, name: "Networks", status: "ready" as const, topics: [{ id: 3, name: "TCP/IP" }] };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([course]));
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([course]);
+    vi.mocked(studyService.getStudyKits).mockResolvedValue([
+      {
+        kitId: "kit-net-30",
+        courseId: 30,
+        language: "en",
+        topics: [
+          {
+            ref: "3",
+            chapterTitle: "TCP/IP",
+            flashcards: [
+              { cardId: "n1", front: "Card One Front", back: "Card One Back" },
+              { cardId: "n2", front: "Card Two Front", back: "Card Two Back" },
+            ],
+            quiz: [],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(studyService.getDueCards).mockResolvedValue([{ cardId: "n1" }, { cardId: "n2" }]);
+
+    let resolveReview!: (value: any) => void;
+    let resolveUpdatedProgress!: (value: any) => void;
+    const deferredReview = new Promise((resolve) => {
+      resolveReview = resolve;
+    });
+    const deferredUpdatedProgress = new Promise((resolve) => {
+      resolveUpdatedProgress = resolve;
+    });
+
+    vi.mocked(studyService.getProgress)
+      .mockResolvedValueOnce({
+        totalCards: 2,
+        newCards: 2,
+        learningCards: 0,
+        matureCards: 0,
+        dueToday: 2,
+      })
+      .mockReturnValueOnce(deferredUpdatedProgress as Promise<any>);
+
+    vi.mocked(studyService.reviewCards).mockReturnValueOnce(deferredReview as Promise<any>);
+
+    const { Route } = await import("@/routes/_shell.flashcards");
+    const FlashcardsComponent = (Route as any).component;
+    const queryClient = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <AppProvider>
+          <FlashcardsComponent />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    const openBtn = await screen.findByRole("button", { name: /Open Flashcards/i });
+    fireEvent.click(openBtn);
+
+    await waitFor(() => {
+      expect(container.textContent).toContain("Card One Front");
+      expect(container.textContent).toContain("Card 1 of 2");
+    });
+
+    // Flip Card 1 and click "Good" while reviewCards & updated getProgress remain unresolved
+    fireEvent.click(screen.getByRole("button", { name: /Card One Front/i }));
+    const goodBtn = screen.getByRole("button", { name: /Good/i });
+    fireEvent.click(goodBtn);
+
+    // Must immediately show Card 2 synchronously without awaiting reviewCards/getProgress
+    expect(container.textContent).toContain("Card Two Front");
+    expect(container.textContent).toContain("Card 2 of 2");
+
+    await waitFor(() => {
+      expect(studyService.reviewCards).toHaveBeenCalledWith("kit-net-30", [{ cardId: "n1", rating: "GOOD" }]);
+    });
+
+    // Resolve deferred backend sync calls and ensure UI stays cleanly on Card 2
+    resolveReview({
+      reviewed: 1,
+      counted: 1,
+      againCount: 0,
+      hardCount: 0,
+      goodCount: 1,
+      easyCount: 0,
+    });
+    resolveUpdatedProgress({
+      totalCards: 2,
+      newCards: 1,
+      learningCards: 1,
+      matureCards: 0,
+      dueToday: 1,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("deck-progress-counts").textContent).toContain("1Learning");
+      expect(container.textContent).toContain("Card Two Front");
+      expect(container.textContent).toContain("Card 2 of 2");
+    });
+  });
 });
