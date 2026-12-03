@@ -111,9 +111,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [exams, setExams] = useState<Exam[]>([]);
   const { triggerPageWelcome } = useGenie();
 
-  // Trigger Genie welcome message on each page navigation
+  // Auto-greet only on the dashboard; on other pages Genie talks only when the user clicks it
   useEffect(() => {
-    triggerPageWelcome(path, user?.fullName);
+    if (path === "/dashboard" || path === "/dashboard/") {
+      triggerPageWelcome(path, user?.fullName);
+    }
   }, [path, triggerPageWelcome, user?.fullName]);
 
   useEffect(() => {
