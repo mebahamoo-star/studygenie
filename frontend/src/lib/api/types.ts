@@ -195,6 +195,7 @@ export interface LeaderboardEntry {
   displayName: string;
   xp: number;
   level: number;
+  avatarUrl?: string | null;
   uni?: string;
   me?: boolean;
 }

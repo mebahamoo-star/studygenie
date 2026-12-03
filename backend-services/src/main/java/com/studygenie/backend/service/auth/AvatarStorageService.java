@@ -13,6 +13,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
@@ -42,17 +45,21 @@ public class AvatarStorageService {
         int delete(String url, String serviceRoleKey) throws IOException, InterruptedException;
     }
 
+    private static final String LOCAL_PREFIX = "local:";
+
     private final String supabaseUrl;
     private final String serviceRoleKey;
     private final String bucket;
+    private final Path localStorageRoot;
     private final StorageTransport transport;
 
     @Autowired
     public AvatarStorageService(
             @Value("${supabase.url:}") String supabaseUrl,
             @Value("${supabase.service-role-key:}") String serviceRoleKey,
-            @Value("${supabase.storage.avatars-bucket:avatars}") String bucket) {
-        this(supabaseUrl, serviceRoleKey, bucket, defaultTransport());
+            @Value("${supabase.storage.avatars-bucket:avatars}") String bucket,
+            @Value("${app.avatars.local-dir:uploads/avatars}") String localDir) {
+        this(supabaseUrl, serviceRoleKey, bucket, localDir, defaultTransport());
     }
 
     public AvatarStorageService(
@@ -60,9 +67,19 @@ public class AvatarStorageService {
             String serviceRoleKey,
             String bucket,
             StorageTransport transport) {
+        this(supabaseUrl, serviceRoleKey, bucket, "uploads/avatars", transport);
+    }
+
+    public AvatarStorageService(
+            String supabaseUrl,
+            String serviceRoleKey,
+            String bucket,
+            String localDir,
+            StorageTransport transport) {
         this.supabaseUrl = stripTrailingSlash(supabaseUrl);
         this.serviceRoleKey = serviceRoleKey != null ? serviceRoleKey.trim() : "";
         this.bucket = (bucket != null && !bucket.isBlank()) ? bucket.trim() : "avatars";
+        this.localStorageRoot = Paths.get(localDir != null && !localDir.isBlank() ? localDir : "uploads/avatars").toAbsolutePath().normalize();
         this.transport = transport;
     }
 
@@ -93,7 +110,9 @@ public class AvatarStorageService {
             throw new BadRequestException("The uploaded file is not a valid PNG, JPG, or WebP image.");
         }
 
-        ensureConfigured();
+        if (supabaseUrl.isBlank() || serviceRoleKey.isBlank()) {
+            return storeLocally(userId, ext, bytes);
+        }
 
         String objectPath = userId + "/avatar-" + System.currentTimeMillis() + "." + ext;
         String uploadEndpoint = supabaseUrl + "/storage/v1/object/" + bucket + "/" + objectPath;
@@ -103,23 +122,82 @@ public class AvatarStorageService {
             if (status < 200 || status >= 300) {
                 log.error("Supabase Storage upload failed with HTTP status {} for bucket '{}' and path '{}'",
                         status, bucket, objectPath);
-                throw new IllegalStateException("Unable to upload profile photo to storage right now. Please try again.");
+                throw new BadRequestException("Unable to upload profile photo to storage right now. Please try again.");
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             log.error("Supabase Storage upload interrupted for user {}", userId);
-            throw new IllegalStateException("Profile photo upload was interrupted. Please try again.");
+            throw new BadRequestException("Profile photo upload was interrupted. Please try again.");
         } catch (IOException ex) {
             log.error("Supabase Storage upload I/O error for user {}: {}", userId, ex.getMessage());
-            throw new IllegalStateException("Could not connect to storage service. Please try again.");
+            throw new BadRequestException("Could not connect to storage service. Please try again.");
         }
 
         String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + objectPath;
         return new StoredAvatar(publicUrl, objectPath);
     }
 
+    private StoredAvatar storeLocally(Long userId, String ext, byte[] bytes) {
+        String filename = "avatar-" + System.currentTimeMillis() + "." + ext;
+        try {
+            Path userDir = localStorageRoot.resolve(String.valueOf(userId)).normalize();
+            if (!userDir.startsWith(localStorageRoot)) {
+                throw new BadRequestException("Invalid user path for avatar storage.");
+            }
+            Files.createDirectories(userDir);
+            Path target = userDir.resolve(filename).normalize();
+            Files.write(target, bytes);
+            String publicUrl = "/api/users/avatars/" + userId + "/" + filename;
+            String objectPath = LOCAL_PREFIX + userId + "/" + filename;
+            log.info("Stored avatar locally for user {} at {}", userId, target);
+            return new StoredAvatar(publicUrl, objectPath);
+        } catch (IOException ex) {
+            log.error("Failed to save avatar locally for user {}: {}", userId, ex.getMessage(), ex);
+            throw new BadRequestException("Could not save profile photo. Please try again.");
+        }
+    }
+
+    public byte[] loadLocalAvatar(Long userId, String filename) {
+        if (userId == null || filename == null || filename.isBlank()
+                || filename.contains("..") || filename.contains("/") || filename.contains("\\")) {
+            return null;
+        }
+        try {
+            Path target = localStorageRoot.resolve(String.valueOf(userId)).resolve(filename).normalize();
+            if (!target.startsWith(localStorageRoot) || !Files.isRegularFile(target)) {
+                return null;
+            }
+            return Files.readAllBytes(target);
+        } catch (IOException ex) {
+            log.warn("Failed to read local avatar {}/{}: {}", userId, filename, ex.getMessage());
+            return null;
+        }
+    }
+
+    public String detectMediaType(String filename) {
+        if (filename == null) return "application/octet-stream";
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".webp")) return "image/webp";
+        return "image/jpeg";
+    }
+
     public void deleteAvatar(String objectPath) {
         if (objectPath == null || objectPath.isBlank()) {
+            return;
+        }
+        if (objectPath.startsWith(LOCAL_PREFIX)) {
+            String rel = objectPath.substring(LOCAL_PREFIX.length());
+            if (!rel.contains("..")) {
+                try {
+                    Path target = localStorageRoot.resolve(rel).normalize();
+                    if (target.startsWith(localStorageRoot)) {
+                        Files.deleteIfExists(target);
+                    }
+                } catch (IOException ex) {
+                    log.warn("Failed to delete local avatar '{}': {}", rel, ex.getMessage());
+                }
+            }
             return;
         }
         if (supabaseUrl.isBlank() || serviceRoleKey.isBlank()) {

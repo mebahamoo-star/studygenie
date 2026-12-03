@@ -32,6 +32,7 @@ interface BoardItem {
   uni: string;
   major?: string;
   level?: number;
+  avatarUrl?: string | null | undefined;
   me?: boolean;
 }
 
@@ -126,6 +127,7 @@ export function Leaderboard() {
               pts: e.xp,
               uni: `Level ${e.level}`,
               level: e.level,
+              avatarUrl: isMe ? (user?.avatarUrl ?? e.avatarUrl) : e.avatarUrl,
               me: isMe,
             };
           });
@@ -146,6 +148,7 @@ export function Leaderboard() {
       uni: uniName,
       major: collegeName,
       level: userEffectiveLevel,
+      avatarUrl: user?.avatarUrl ?? null,
       me: true,
     };
 
@@ -333,14 +336,14 @@ export function Leaderboard() {
                   <div key={p!.name + rank} className="flex w-28 sm:w-36 flex-col items-center">
                     {rank === 1 && <Crown className="mb-1 h-7 w-7 fill-gold text-gold" />}
                     <div className="relative">
-                      {isMe && user?.avatarUrl ? (
+                      {p!.avatarUrl ? (
                         <UserAvatar
-                          avatarUrl={user.avatarUrl}
+                          avatarUrl={p!.avatarUrl}
                           name={p!.name}
                           className={cn(
                             "shadow-soft transition",
                             rank === 1 ? "h-20 w-20 text-xl" : "h-16 w-16 text-base",
-                            "ring-4 ring-primary ring-offset-2 ring-offset-card shadow-lg"
+                            isMe && "ring-4 ring-primary ring-offset-2 ring-offset-card shadow-lg"
                           )}
                         />
                       ) : (
@@ -416,9 +419,9 @@ export function Leaderboard() {
                     {currentRank}
                   </span>
 
-                  {isMe && user?.avatarUrl ? (
+                  {p.avatarUrl ? (
                     <UserAvatar
-                      avatarUrl={user.avatarUrl}
+                      avatarUrl={p.avatarUrl}
                       name={p.name}
                       className="h-10 w-10 text-xs shadow-sm"
                     />

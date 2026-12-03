@@ -126,6 +126,7 @@ public class SecurityConfig {
                                 "/api/auth/reset-password").permitAll()
                         .requestMatchers("/api/auth/oauth/**").permitAll()
                         .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/users/avatars/**").permitAll()
 
                         // Intentionally public read-only catalog discovery endpoints for guests
                         .requestMatchers(HttpMethod.GET,

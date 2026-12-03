@@ -19,7 +19,7 @@ import java.time.Instant;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/users/me")
+@RequestMapping("/api/users")
 public class UserProfileController {
 
     public record AvatarUploadResponse(String avatarUrl, UserSummary user) {}
@@ -32,7 +32,7 @@ public class UserProfileController {
         this.avatarStorageService = avatarStorageService;
     }
 
-    @PatchMapping("/profile")
+    @PatchMapping("/me/profile")
     public ResponseEntity<ApiResponse<UserSummary>> updateProfile(
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody UpdateProfileRequest request) {
@@ -43,7 +43,7 @@ public class UserProfileController {
         return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 
-    @PostMapping(value = "/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/me/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<AvatarUploadResponse>> uploadAvatar(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam("avatar") MultipartFile file) {
@@ -61,7 +61,7 @@ public class UserProfileController {
         return ResponseEntity.ok(ApiResponse.ok(new AvatarUploadResponse(cacheBustedUrl, updated)));
     }
 
-    @DeleteMapping("/avatar")
+    @DeleteMapping("/me/avatar")
     public ResponseEntity<ApiResponse<UserSummary>> removeAvatar(
             @AuthenticationPrincipal AuthenticatedUser user) {
         if (user == null) {
@@ -75,7 +75,20 @@ public class UserProfileController {
         return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 
-    @PostMapping("/password")
+    @GetMapping("/avatars/{userId}/{filename}")
+    public ResponseEntity<byte[]> getLocalAvatar(
+            @PathVariable Long userId,
+            @PathVariable String filename) {
+        byte[] bytes = avatarStorageService.loadLocalAvatar(userId, filename);
+        if (bytes == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(avatarStorageService.detectMediaType(filename)))
+                .body(bytes);
+    }
+
+    @PostMapping("/me/password")
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> changePassword(
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody ChangePasswordRequest request) {
