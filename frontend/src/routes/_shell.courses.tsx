@@ -24,6 +24,33 @@ function formatUploadFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function detectChaptersLanguage(topics: Topic[], fallbackText?: string): "ar" | "en" {
+  const sample =
+    topics
+      .map((t) => {
+        const subText = Array.isArray(t.subtopics)
+          ? t.subtopics
+              .map((s: any) => (typeof s === "string" ? s : s?.title || s?.summary || ""))
+              .join(" ")
+          : "";
+        return `${t.name || ""} ${t.contentExcerpt || ""} ${subText}`;
+      })
+      .join(" ")
+      .trim() || fallbackText || "";
+  return /[\u0600-\u06FF]/.test(sample) ? "ar" : "en";
+}
+
+function isSupportedSyllabusFile(f: File): boolean {
+  return Boolean(
+    f.name.match(/\.(pdf|pptx|ppt|ppsx|pps|potx|pptm|doc|docx|txt|md|csv)$/i) ||
+      f.type === "application/pdf" ||
+      f.type.includes("presentation") ||
+      f.type.includes("powerpoint") ||
+      f.type.includes("word") ||
+      f.type.includes("text")
+  );
+}
+
 import { StatusBadge } from "@/components/StatusBadge";
 
 import { Button } from "@/components/ui/button";
@@ -971,19 +998,7 @@ function EmptyUpload({
 
     if (!fileList || fileList.length === 0) return;
 
-    const files = Array.from(fileList).filter((f) =>
-
-      f.name.match(/\.(pdf|pptx|ppt|ppsx|pps|potx|pptm|txt|md)$/i) ||
-
-      f.type === "application/pdf" ||
-
-      f.type.includes("presentation") ||
-
-      f.type.includes("powerpoint") ||
-
-      f.type.includes("text")
-
-    );
+    const files = Array.from(fileList).filter(isSupportedSyllabusFile);
 
 
 
@@ -1447,7 +1462,7 @@ function EmptyUpload({
 
           multiple
 
-          accept=".pdf,.ppt,.pptx,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
 
           onChange={(e) => handleFileUpload(e.target.files)}
 
@@ -1764,8 +1779,6 @@ function JoinChallenge({
 }) {
 
   const nav = useNavigate();
-  const { lang } = useApp();
-  const [kitLanguage, setKitLanguage] = useState<"en" | "ar">(lang === "ar" ? "ar" : "en");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -2093,6 +2106,7 @@ function JoinChallenge({
         courseFeedback = await postExamApi.getCourseFeedbackSummary(course.id || course.name);
       } catch {}
 
+      const chapterLang = detectChaptersLanguage(selectedTopics, course.name);
       const testedSet = new Set((courseFeedback?.heavilyTestedTopicIds || []).map(Number));
       const hardSet = new Set((courseFeedback?.hardTopicIds || []).map(Number));
 
@@ -2100,7 +2114,7 @@ function JoinChallenge({
         course_id: typeof course.id === "number" ? course.id : undefined,
         course_name: course.name,
         course_difficulty: courseFeedback.dominantDifficulty,
-        language: kitLanguage,
+        language: chapterLang,
         quiz_type: quizType,
         topics: selectedTopics.map((t, idx) => {
           const topicId = Number(t.id || idx + 1);
@@ -2157,15 +2171,15 @@ function JoinChallenge({
       const prefix = getUserStoragePrefix();
       saveActiveCourse(course);
       localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, String(course.id));
-      localStorage.setItem("sg-active-kit-lang", kitLanguage);
-      localStorage.setItem(`sg-${prefix}-active-kit-lang`, kitLanguage);
+      localStorage.setItem("sg-active-kit-lang", chapterLang);
+      localStorage.setItem(`sg-${prefix}-active-kit-lang`, chapterLang);
 
       const courseQuizEntry = {
         kitId,
         courseId: course.id,
         courseName: course.name,
         chapterTitle: selectedTopics.map((t) => t.name).join(", "),
-        language: kitLanguage,
+        language: chapterLang,
         questions: generatedQuestions,
       };
       localStorage.setItem(`sg-${prefix}-course-quiz-${course.id}`, JSON.stringify(courseQuizEntry));
@@ -2199,10 +2213,11 @@ function JoinChallenge({
     }
     setLoadingCards(true);
     try {
+      const chapterLang = detectChaptersLanguage(selectedTopics, course.name);
       const payload = {
         course_id: typeof course.id === "number" ? course.id : undefined,
         course_name: course.name,
-        language: kitLanguage,
+        language: chapterLang,
         topics: selectedTopics.map((t, idx) => {
           const extracted = extractTopicSubtopics(t, idx);
           const subLabels =
@@ -2253,8 +2268,8 @@ function JoinChallenge({
 
       const prefix = getUserStoragePrefix();
       saveActiveCourse(course);
-      localStorage.setItem("sg-active-kit-lang", kitLanguage);
-      localStorage.setItem(`sg-${prefix}-active-kit-lang`, kitLanguage);
+      localStorage.setItem("sg-active-kit-lang", chapterLang);
+      localStorage.setItem(`sg-${prefix}-active-kit-lang`, chapterLang);
       if (serverKitId) {
         localStorage.setItem(`sg-${prefix}-course-kit-${course.id}`, serverKitId);
         localStorage.setItem(`sg-${prefix}-active-kit`, serverKitId);
@@ -2266,7 +2281,7 @@ function JoinChallenge({
       allKits[kitKey] = {
         kitId: serverKitId,
         courseId: course.id,
-        language: kitLanguage,
+        language: chapterLang,
         flashcards: generatedCards,
         quiz: [],
       };
@@ -2318,15 +2333,10 @@ function JoinChallenge({
   const handleUploadMoreChapters = async (fileList?: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
 
-    const files = Array.from(fileList).filter((f) =>
-      f.name.match(/\.(pdf|pptx|ppt|ppsx|pps|potx|pptm|txt|md)$/i) ||
-      f.type === "application/pdf" ||
-      f.type.includes("presentation") ||
-      f.type.includes("powerpoint")
-    );
+    const files = Array.from(fileList).filter(isSupportedSyllabusFile);
 
     if (files.length === 0) {
-      toast.error("Please select a PDF or PowerPoint (.pptx, .ppt) presentation.");
+      toast.error("Please select a PDF, PowerPoint (.pptx, .ppt), Word, or text document.");
       return;
     }
 
@@ -2346,11 +2356,7 @@ function JoinChallenge({
 
     try {
 
-      // 1. Calculate existing chapter count to assign next chapter number
-      const existingChapters = groupTopicsIntoChapters(topics, course.name);
-      const existingChapterCount = Math.max(1, existingChapters.length);
-
-      // Lock existing topics into their chapter file identity
+      // 1. Lock existing topics into their chapter file identity and compute max fileIndex
       const existingTopics: Topic[] = (topics || []).map((t) => {
         let fn = t.fileName?.trim();
         let fi = t.fileIndex;
@@ -2369,12 +2375,17 @@ function JoinChallenge({
         };
       });
 
+      const maxFileIndex = existingTopics.reduce(
+        (max, t) => Math.max(max, Number(t.fileIndex) || 1),
+        0
+      );
+
       const newExtractedTopics: Topic[] = [];
 
       for (let i = 0; i < files.length; i++) {
         const currentFile = files[i];
         if (!currentFile) continue;
-        const newChapterNumber = existingChapterCount + i + 1;
+        const newChapterNumber = maxFileIndex + i + 1;
 
         setCurrentUploadFileIdx(i + 1);
         setUploadStatusText(`Uploading "${currentFile.name}" (${i + 1} of ${files.length})...`);
@@ -2470,6 +2481,10 @@ function JoinChallenge({
             console.warn("Could not save flashcards locally:", e);
           }
         }
+      }
+
+      if (newExtractedTopics.length === 0) {
+        throw new Error("No topics could be extracted from this document. Please ensure it contains readable text.");
       }
 
       // 2. Combine existing chapters and newly extracted chapter topics
@@ -2950,7 +2965,7 @@ function JoinChallenge({
 
             multiple
 
-            accept=".pdf,.ppt,.pptx,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
 
             className="hidden"
 
@@ -3213,29 +3228,6 @@ function JoinChallenge({
             <Wand2 className="h-3.5 w-3.5" />
             Generate Plan ({selectedChapterIds.size})
           </Button>
-
-          <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5 text-xs font-bold" role="group" aria-label="Study kit language">
-            <button
-              type="button"
-              onClick={() => setKitLanguage("en")}
-              className={cn(
-                "rounded-md px-2 py-1 transition",
-                kitLanguage === "en" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              EN
-            </button>
-            <button
-              type="button"
-              onClick={() => setKitLanguage("ar")}
-              className={cn(
-                "rounded-md px-2 py-1 transition",
-                kitLanguage === "ar" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              AR العربية
-            </button>
-          </div>
 
           <Button
             size="sm"
@@ -4148,35 +4140,9 @@ function JoinChallenge({
               <Sparkles className="h-5 w-5 text-amber-500" /> Choose Quiz Format
             </DialogTitle>
             <DialogDescription>
-              Select the question format and language to practice for {selectedChapterIds.size} selected chapter{selectedChapterIds.size > 1 ? "s" : ""}.
+              Select the question format to practice for {selectedChapterIds.size} selected chapter{selectedChapterIds.size > 1 ? "s" : ""}. Quizzes are generated in your chapters&apos; language.
             </DialogDescription>
           </DialogHeader>
-
-          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-muted/30 px-3 py-2">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Output Language</span>
-            <div className="inline-flex items-center rounded-lg border border-border/70 bg-background p-0.5 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setKitLanguage("en")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition",
-                  kitLanguage === "en" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                English
-              </button>
-              <button
-                type="button"
-                onClick={() => setKitLanguage("ar")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition",
-                  kitLanguage === "ar" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                العربية (Arabic)
-              </button>
-            </div>
-          </div>
 
           <div className="grid gap-2.5 py-2">
             <button

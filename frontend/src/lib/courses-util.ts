@@ -144,13 +144,34 @@ export function getUserCourses(): Course[] {
 }
 
 export function saveUserCourses(courses: Course[]): void {
-  try {
-    const prefix = getUserStoragePrefix();
-    const sanitized = sanitizeUserCourses(courses);
-    localStorage.setItem(`sg-${prefix}-courses`, JSON.stringify(sanitized));
+  const prefix = getUserStoragePrefix();
+  const sanitized = sanitizeUserCourses(courses);
+
+  const persist = (payload: Course[]) => {
+    localStorage.setItem(`sg-${prefix}-courses`, JSON.stringify(payload));
     if (prefix === "guest") {
-      localStorage.setItem("sg-user-courses", JSON.stringify(sanitized));
+      localStorage.setItem("sg-user-courses", JSON.stringify(payload));
     }
+  };
+
+  try {
+    persist(sanitized);
+  } catch {
+    // Retry with compacted contentExcerpt if localStorage quota is exceeded across multiple chapters
+    try {
+      const compacted = sanitized.map((c) => ({
+        ...c,
+        topics: (c.topics || []).map((t) =>
+          t.contentExcerpt && t.contentExcerpt.length > 2500
+            ? { ...t, contentExcerpt: t.contentExcerpt.slice(0, 2500) }
+            : t
+        ),
+      }));
+      persist(compacted);
+    } catch {}
+  }
+
+  try {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("sg-courses-updated"));
     }

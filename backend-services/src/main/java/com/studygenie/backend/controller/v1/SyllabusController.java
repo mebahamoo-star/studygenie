@@ -24,7 +24,7 @@ public class SyllabusController {
 
     private static final long MAX_SYLLABUS_FILE_BYTES = 20L * 1024L * 1024L; // 20 MB
 
-    @Operation(summary = "Parse Syllabus PDF", description = "Extracts structured topics from a syllabus PDF using the AI Engine")
+    @Operation(summary = "Parse Syllabus Document", description = "Extracts structured topics from a syllabus or slides file (PDF, PPT, PPTX, DOC, DOCX, TXT) using the AI Engine")
     @PostMapping(value = "/parse", consumes = "multipart/form-data")
     public ResponseEntity<ApiResponse<ParseResponseData>> parseSyllabus(
             @RequestParam("file") MultipartFile file,
@@ -40,10 +40,27 @@ public class SyllabusController {
         }
         String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";
-        boolean validExt = filename.endsWith(".pdf") || filename.endsWith(".doc") || filename.endsWith(".docx") || filename.endsWith(".txt");
-        boolean validMime = contentType.contains("pdf") || contentType.contains("word") || contentType.contains("text/plain") || contentType.contains("octet-stream");
+        boolean validExt = filename.endsWith(".pdf")
+                || filename.endsWith(".pptx")
+                || filename.endsWith(".ppt")
+                || filename.endsWith(".ppsx")
+                || filename.endsWith(".pps")
+                || filename.endsWith(".potx")
+                || filename.endsWith(".pptm")
+                || filename.endsWith(".doc")
+                || filename.endsWith(".docx")
+                || filename.endsWith(".txt")
+                || filename.endsWith(".md")
+                || filename.endsWith(".csv");
+        boolean validMime = contentType.contains("pdf")
+                || contentType.contains("presentation")
+                || contentType.contains("powerpoint")
+                || contentType.contains("word")
+                || contentType.contains("text/")
+                || contentType.contains("octet-stream");
         if (!validExt && !validMime) {
-            throw new com.studygenie.backend.exception.BadRequestException("Unsupported file type. Only PDF, Word (.doc/.docx), or plain text files are accepted.");
+            throw new com.studygenie.backend.exception.BadRequestException(
+                    "Unsupported file type. Only PDF, PowerPoint (.ppt/.pptx), Word (.doc/.docx), or plain text files are accepted.");
         }
 
         ParseResponseData data = syllabusService.parseAndSave(file, courseId, courseName, languageHint);
