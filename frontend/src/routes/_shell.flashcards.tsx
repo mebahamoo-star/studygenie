@@ -95,6 +95,9 @@ function Flashcards() {
 
   // Track cards already rated against the backend in this session so requeued "Again" cards aren't double-submitted
   const reviewedOnServerRef = useRef<Set<string>>(new Set());
+  const reviewQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingReviewsCountRef = useRef<number>(0);
+  const sessionVersionRef = useRef<number>(0);
 
   // Generate more modal state
   const [genModalOpen, setGenModalOpen] = useState(false);
@@ -165,6 +168,7 @@ function Flashcards() {
     setSessionCompleted(false);
     setSessionStats({ again: 0, hard: 0, good: 0, easy: 0, totalPoints: 0 });
     reviewedOnServerRef.current = new Set();
+    sessionVersionRef.current += 1;
 
     let courseCards: FlashcardItem[] = [];
     let resolvedKitId: string | null = null;
@@ -246,42 +250,38 @@ function Flashcards() {
     }
   };
 
-  const handleRate = useCallback(async (r: Sm2Rating) => {
+  const handleRate = useCallback((r: Sm2Rating) => {
     const currentCard = cards[cardIndex];
     if (!currentCard) return;
 
-    setFlip(false);
     const ratingKey = r.toLowerCase() as "again" | "hard" | "good" | "easy";
-    let earnedThisCard = 0;
+    const activeKitId = kitId;
+    const cardId = currentCard.id;
+    const shouldSyncServer = Boolean(
+      activeKitId && cardId && !reviewedOnServerRef.current.has(cardId)
+    );
+    const optimisticEarned =
+      shouldSyncServer && currentCard.isDue !== false && (r === "GOOD" || r === "EASY") ? 20 : 0;
 
-    if (kitId && currentCard.id && !reviewedOnServerRef.current.has(currentCard.id)) {
-      reviewedOnServerRef.current.add(currentCard.id);
-      try {
-        const res = await studyService.reviewCards(kitId, [{ cardId: currentCard.id, rating: r }]);
-        if (res.counted > 0 && (r === "GOOD" || r === "EASY")) {
-          earnedThisCard = 20;
-        }
-        const prog = await studyService.getProgress(kitId).catch(() => null);
-        if (prog) setDeckProgress(prog);
-        await refreshGamification();
-      } catch {}
-    }
-
+    setFlip(false);
     setSessionStats((prev) => ({
       ...prev,
       [ratingKey]: (prev[ratingKey] || 0) + 1,
-      totalPoints: prev.totalPoints + earnedThisCard,
+      totalPoints: prev.totalPoints + optimisticEarned,
     }));
+
+    if (shouldSyncServer && currentCard.isDue) {
+      setDeckProgress((prev) =>
+        prev ? { ...prev, dueToday: Math.max(0, prev.dueToday - 1) } : prev
+      );
+    }
 
     if (r === "AGAIN") {
       // Requeue "Again" cards at the end of the current session queue
-      setCards((prev) => [...prev, { ...currentCard, requeued: true }]);
+      setCards((prev) => [...prev, { ...currentCard, isDue: false, requeued: true }]);
       setCardIndex((prev) => prev + 1);
       toast.info("Card requeued for later in this session.");
-      return;
-    }
-
-    if (cardIndex + 1 < cards.length) {
+    } else if (cardIndex + 1 < cards.length) {
       setCardIndex((prev) => prev + 1);
     } else {
       setSessionCompleted(true);
@@ -289,6 +289,51 @@ function Flashcards() {
         playCelebrationSound();
       } catch {}
       toast.success("Deck completed! Fantastic job! 🎉");
+    }
+
+    if (shouldSyncServer && activeKitId) {
+      reviewedOnServerRef.current.add(cardId);
+      const capturedSession = sessionVersionRef.current;
+      pendingReviewsCountRef.current += 1;
+
+      reviewQueueRef.current = reviewQueueRef.current
+        .then(async () => {
+          try {
+            const res = await studyService.reviewCards(activeKitId, [{ cardId, rating: r }]);
+            const actualEarned = res.counted > 0 && (r === "GOOD" || r === "EASY") ? 20 : 0;
+            if (actualEarned !== optimisticEarned && sessionVersionRef.current === capturedSession) {
+              setSessionStats((prev) => ({
+                ...prev,
+                totalPoints: Math.max(0, prev.totalPoints - optimisticEarned + actualEarned),
+              }));
+            }
+          } catch {
+            reviewedOnServerRef.current.delete(cardId);
+            if (optimisticEarned > 0 && sessionVersionRef.current === capturedSession) {
+              setSessionStats((prev) => ({
+                ...prev,
+                totalPoints: Math.max(0, prev.totalPoints - optimisticEarned),
+              }));
+            }
+          } finally {
+            pendingReviewsCountRef.current = Math.max(0, pendingReviewsCountRef.current - 1);
+          }
+
+          if (pendingReviewsCountRef.current === 0) {
+            const [progRes] = await Promise.allSettled([
+              studyService.getProgress(activeKitId),
+              refreshGamification(),
+            ]);
+            if (
+              progRes.status === "fulfilled" &&
+              progRes.value &&
+              sessionVersionRef.current === capturedSession
+            ) {
+              setDeckProgress(progRes.value);
+            }
+          }
+        })
+        .catch(() => {});
     }
   }, [cards, cardIndex, kitId, refreshGamification]);
 
@@ -340,6 +385,7 @@ function Flashcards() {
     setSessionCompleted(false);
     setSessionStats({ again: 0, hard: 0, good: 0, easy: 0, totalPoints: 0 });
     reviewedOnServerRef.current = new Set();
+    sessionVersionRef.current += 1;
     toast.info("Deck reset. Starting fresh session! ✨");
   };
 
@@ -427,6 +473,7 @@ function Flashcards() {
       }
 
       reviewedOnServerRef.current = new Set();
+    sessionVersionRef.current += 1;
       newFlashcards = newFlashcards.slice(0, sanitizedCount);
       setCards(newFlashcards);
       setCardIndex(0);
@@ -772,9 +819,16 @@ function Flashcards() {
 
           <div className="[perspective:1200px]">
             <motion.button
+              key={`${currentCard?.id ?? "card"}-${cardIndex}`}
+              type="button"
               onClick={() => setFlip(!flip)}
-              animate={{ rotateY: flip ? 180 : 0 }}
-              transition={{ duration: 0.5 }}
+              initial={{ opacity: 0.75, x: 14, rotateY: 0 }}
+              animate={{ opacity: 1, x: 0, rotateY: flip ? 180 : 0 }}
+              transition={{
+                opacity: { duration: 0.15 },
+                x: { duration: 0.15 },
+                rotateY: { duration: 0.35 },
+              }}
               className="relative h-80 w-full preserve-3d cursor-pointer text-left"
             >
               <div
@@ -841,6 +895,8 @@ function Flashcards() {
             {ratings.map((r) => (
               <button
                 key={r.label}
+                type="button"
+                disabled={!flip}
                 onClick={() => handleRate(r.rating)}
                 className={cn(
                   "rounded-2xl py-3 font-bold shadow-soft transition hover:-translate-y-0.5 relative",

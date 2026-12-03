@@ -157,7 +157,11 @@
 @utility animate-flash-slow { animation: flash-slow 2.2s ease-in-out infinite; }
 @utility animate-ping-fast { animation: ping-custom 0.75s cubic-bezier(0, 0, 0.2, 1) infinite; }
 @utility animate-ping-slow { animation: ping-custom 2.4s cubic-bezier(0, 0, 0.2, 1) infinite; }
-
+@utility text-balance {
+  text-wrap: balance;
+  border: none;
+  outline: none;
+}
 @keyframes flash-fast {
   0%, 100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.9)); }
   50% { opacity: 0.35; transform: scale(0.85); filter: drop-shadow(0 0 2px rgba(239, 68, 68, 0.3)); }

@@ -117,7 +117,7 @@ public class JpaCardScheduleStore implements CardScheduleStore {
     @Transactional(readOnly = true)
     public List<CardSchedule> findByUserId(Long userId) {
         LocalDate farFuture = LocalDate.now().plusYears(100);
-        return reviewRepository.findByStudentIdAndNextReviewDateLessThanEqual(userId, farFuture)
+        return reviewRepository.findByStudentIdAndNextReviewDateLessThanEqualWithFlashcard(userId, farFuture)
                 .stream()
                 .map(this::mapToSchedule)
                 .collect(Collectors.toList());
@@ -127,12 +127,9 @@ public class JpaCardScheduleStore implements CardScheduleStore {
     @Transactional(readOnly = true)
     public List<CardSchedule> findByUserIdAndKitId(Long userId, String kitId) {
         Long topicId = parseIdSafe(kitId);
-        return findByUserId(userId).stream()
-                .filter(cs -> {
-                    Flashcard f = flashcardRepository.findById(parseIdSafe(cs.cardId())).orElse(null);
-                    return f != null && ((kitId != null && kitId.equals(f.getKitId()))
-                            || (f.getTopic() != null && f.getTopic().getId().equals(topicId)));
-                })
+        return reviewRepository.findByStudentIdAndKitOrTopic(userId, kitId, topicId)
+                .stream()
+                .map(this::mapToSchedule)
                 .collect(Collectors.toList());
     }
     
