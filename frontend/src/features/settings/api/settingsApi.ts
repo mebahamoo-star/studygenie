@@ -1,6 +1,7 @@
 import { settingsAxiosClient } from "./axiosClient";
 import { mockSettingsApi } from "./settingsApi.mock";
 import { getStoredAccessToken } from "@/lib/api/client";
+import type { UserSummary } from "@/lib/api/types";
 import type {
   AvailabilityBlock,
   EnrolledCourseItem,
@@ -61,12 +62,12 @@ export const settingsApi = {
   },
 
   /**
-   * PATCH /api/users/me/profile -> updates authenticated user's fullName in backend
+   * PATCH /api/users/me/profile -> updates authenticated user's fullName in backend (partial update)
    */
   async updateProfile(payload: {
     displayName: string;
     avatarUrl?: string | null;
-  }): Promise<{ fullName?: string }> {
+  }): Promise<Partial<UserSummary> & { fullName?: string }> {
     if (!USE_MOCK_API || hasAuthSession()) {
       const response = await settingsAxiosClient.patch("/api/users/me/profile", {
         fullName: payload.displayName,
@@ -87,7 +88,69 @@ export const settingsApi = {
         avatarUrl: payload.avatarUrl ?? null,
       } as UserSettingsPayload["profile"],
     });
-    return { fullName: updated.profile.displayName };
+    return { fullName: updated.profile.displayName, avatarUrl: updated.profile.avatarUrl };
+  },
+
+  /**
+   * POST /api/users/me/avatar -> multipart/form-data upload ("avatar" field)
+   */
+  async uploadAvatar(
+    file: Blob | File,
+    fallbackDataUrl?: string,
+  ): Promise<Partial<UserSummary> & { avatarUrl?: string | null }> {
+    if (!USE_MOCK_API || hasAuthSession()) {
+      const formData = new FormData();
+      const uploadFile =
+        file instanceof File ? file : new File([file], "avatar.jpg", { type: file.type || "image/jpeg" });
+      formData.append("avatar", uploadFile);
+
+      const response = await settingsAxiosClient.post("/api/users/me/avatar", formData);
+      const raw = response.data?.data ?? response.data;
+      const userData: Partial<UserSummary> = raw?.user
+        ? { ...raw.user, avatarUrl: raw.avatarUrl ?? raw.user.avatarUrl }
+        : raw;
+      if (USE_MOCK_API && userData?.avatarUrl) {
+        await mockSettingsApi.patchSettings({
+          profile: {
+            avatarUrl: userData.avatarUrl,
+          } as UserSettingsPayload["profile"],
+        });
+      }
+      return userData;
+    }
+
+    const nextUrl = fallbackDataUrl ?? null;
+    await mockSettingsApi.patchSettings({
+      profile: {
+        avatarUrl: nextUrl,
+      } as UserSettingsPayload["profile"],
+    });
+    return { avatarUrl: nextUrl };
+  },
+
+  /**
+   * DELETE /api/users/me/avatar -> removes avatar from backend & storage
+   */
+  async removeAvatar(): Promise<Partial<UserSummary> & { avatarUrl?: string | null }> {
+    if (!USE_MOCK_API || hasAuthSession()) {
+      const response = await settingsAxiosClient.delete("/api/users/me/avatar");
+      const userData: Partial<UserSummary> = response.data?.data ?? response.data;
+      if (USE_MOCK_API) {
+        await mockSettingsApi.patchSettings({
+          profile: {
+            avatarUrl: null,
+          } as UserSettingsPayload["profile"],
+        });
+      }
+      return userData;
+    }
+
+    await mockSettingsApi.patchSettings({
+      profile: {
+        avatarUrl: null,
+      } as UserSettingsPayload["profile"],
+    });
+    return { avatarUrl: null };
   },
 
   /**

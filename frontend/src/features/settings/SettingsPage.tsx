@@ -268,19 +268,82 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
 
   const effectiveProfile = useMemo<ProfileSettings | null>(() => {
     if (!settings) return null;
+    const resolvedAvatarUrl =
+      appCtx?.user && "avatarUrl" in appCtx.user
+        ? appCtx.user.avatarUrl ?? null
+        : settings.profile.avatarUrl;
     return {
       ...settings.profile,
       displayName: appCtx?.user?.fullName || settings.profile.displayName,
       email: appCtx?.user?.email || settings.profile.email,
+      avatarUrl: resolvedAvatarUrl,
     };
-  }, [settings, appCtx?.user?.fullName, appCtx?.user?.email]);
+  }, [settings, appCtx?.user]);
+
+  const syncGlobalUser = (partial: { fullName?: string; avatarUrl?: string | null }) => {
+    if (appCtx?.user && typeof window !== "undefined") {
+      const nextUser = {
+        ...appCtx.user,
+        ...(partial.fullName !== undefined ? { fullName: partial.fullName } : {}),
+        ...(partial.avatarUrl !== undefined ? { avatarUrl: partial.avatarUrl } : {}),
+      };
+      window.dispatchEvent(new CustomEvent("sg-user-sync", { detail: nextUser }));
+    }
+  };
 
   const handleSaveProfile = async (updatedProfile: ProfileSettings) => {
-    await settingsApi.updateProfile({
+    const saved = await settingsApi.updateProfile({
       displayName: updatedProfile.displayName,
       avatarUrl: updatedProfile.avatarUrl,
     });
     await savePartialSettings({ profile: updatedProfile });
+    syncGlobalUser({
+      fullName: saved?.fullName ?? updatedProfile.displayName,
+      ...(saved && "avatarUrl" in saved ? { avatarUrl: saved.avatarUrl ?? null } : {}),
+    });
+    await appCtx?.refreshUser?.();
+  };
+
+  const handleUploadAvatar = async (
+    blob: Blob,
+    fallbackDataUrl: string,
+  ): Promise<string | null> => {
+    const result = await settingsApi.uploadAvatar(blob, fallbackDataUrl);
+    const nextUrl = result?.avatarUrl ?? fallbackDataUrl;
+    if (effectiveProfile) {
+      setOptimisticSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                avatarUrl: nextUrl,
+              },
+            }
+          : prev,
+      );
+    }
+    syncGlobalUser({ avatarUrl: nextUrl });
+    await appCtx?.refreshUser?.();
+    return nextUrl;
+  };
+
+  const handleRemoveAvatar = async (): Promise<void> => {
+    await settingsApi.removeAvatar();
+    if (effectiveProfile) {
+      setOptimisticSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                avatarUrl: null,
+              },
+            }
+          : prev,
+      );
+    }
+    syncGlobalUser({ avatarUrl: null });
     await appCtx?.refreshUser?.();
   };
 
@@ -418,6 +481,8 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
               profile={effectiveProfile ?? settings.profile}
               isRtl={isRtl}
               onSaveProfile={handleSaveProfile}
+              onUploadAvatar={handleUploadAvatar}
+              onRemoveAvatar={handleRemoveAvatar}
               onDirtyChange={setSectionDirty}
               onShowToast={pushToast}
             />

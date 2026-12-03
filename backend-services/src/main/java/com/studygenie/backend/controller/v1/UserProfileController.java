@@ -6,22 +6,30 @@ import com.studygenie.backend.dto.auth.UpdateProfileRequest;
 import com.studygenie.backend.dto.auth.UserSummary;
 import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.auth.AuthService;
+import com.studygenie.backend.service.auth.AvatarStorageService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Instant;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/users/me")
 public class UserProfileController {
 
-    private final AuthService authService;
+    public record AvatarUploadResponse(String avatarUrl, UserSummary user) {}
 
-    public UserProfileController(AuthService authService) {
+    private final AuthService authService;
+    private final AvatarStorageService avatarStorageService;
+
+    public UserProfileController(AuthService authService, AvatarStorageService avatarStorageService) {
         this.authService = authService;
+        this.avatarStorageService = avatarStorageService;
     }
 
     @PatchMapping("/profile")
@@ -32,6 +40,38 @@ public class UserProfileController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         UserSummary updated = authService.updateProfile(user.id(), request);
+        return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
+
+    @PostMapping(value = "/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<AvatarUploadResponse>> uploadAvatar(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestParam("avatar") MultipartFile file) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String previousPath = authService.getAvatarPath(user.id());
+        AvatarStorageService.StoredAvatar stored = avatarStorageService.storeAvatar(user.id(), file);
+        Instant now = Instant.now();
+        String cacheBustedUrl = stored.publicUrl() + "?v=" + now.toEpochMilli();
+        UserSummary updated = authService.updateAvatar(user.id(), cacheBustedUrl, stored.objectPath(), now);
+        if (previousPath != null && !previousPath.equals(stored.objectPath())) {
+            avatarStorageService.deleteAvatar(previousPath);
+        }
+        return ResponseEntity.ok(ApiResponse.ok(new AvatarUploadResponse(cacheBustedUrl, updated)));
+    }
+
+    @DeleteMapping("/avatar")
+    public ResponseEntity<ApiResponse<UserSummary>> removeAvatar(
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String previousPath = authService.getAvatarPath(user.id());
+        UserSummary updated = authService.updateAvatar(user.id(), null, null, null);
+        if (previousPath != null) {
+            avatarStorageService.deleteAvatar(previousPath);
+        }
         return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 

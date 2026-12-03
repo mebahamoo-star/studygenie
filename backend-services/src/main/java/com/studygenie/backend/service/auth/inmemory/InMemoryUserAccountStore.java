@@ -7,6 +7,7 @@ import com.studygenie.backend.service.auth.UserAccount;
 import com.studygenie.backend.service.auth.UserAccountStore;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -67,7 +68,7 @@ public class InMemoryUserAccountStore implements UserAccountStore {
             return existing;
         }
         long id = idGenerator.getAndIncrement();
-        UserAccount user = new UserAccount(id, fullName != null ? fullName : "User", normalizedEmail, "oauth-hash", clock.instant(), Role.STUDENT, AccountStatus.ACTIVE);
+        UserAccount user = new UserAccount(id, fullName != null ? fullName : "User", normalizedEmail, "oauth-hash", clock.instant(), Role.STUDENT, AccountStatus.ACTIVE, avatarUrl);
         usersByEmail.put(normalizedEmail, user);
         usersById.put(id, user);
         return user;
@@ -84,7 +85,10 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     newPasswordHash,
                     existing.createdAt(),
                     existing.role(),
-                    existing.status()
+                    existing.status(),
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt()
             );
             usersByEmail.put(normalizedEmail, updated);
             usersById.put(existing.id(), updated);
@@ -102,7 +106,10 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.passwordHash(),
                     existing.createdAt(),
                     existing.role(),
-                    existing.status()
+                    existing.status(),
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
@@ -120,7 +127,10 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.passwordHash(),
                     existing.createdAt(),
                     role != null ? role : Role.STUDENT,
-                    existing.status()
+                    existing.status(),
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
@@ -138,7 +148,31 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.passwordHash(),
                     existing.createdAt(),
                     existing.role(),
-                    status != null ? status : AccountStatus.ACTIVE
+                    status != null ? status : AccountStatus.ACTIVE,
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt()
+            );
+            usersByEmail.put(existing.email(), updated);
+            usersById.put(userId, updated);
+        }
+    }
+
+    @Override
+    public void updateAvatar(Long userId, String avatarUrl, String avatarPath, Instant avatarUpdatedAt) {
+        UserAccount existing = usersById.get(userId);
+        if (existing != null) {
+            UserAccount updated = new UserAccount(
+                    existing.id(),
+                    existing.fullName(),
+                    existing.email(),
+                    existing.passwordHash(),
+                    existing.createdAt(),
+                    existing.role(),
+                    existing.status(),
+                    avatarUrl,
+                    avatarPath,
+                    avatarUpdatedAt
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);

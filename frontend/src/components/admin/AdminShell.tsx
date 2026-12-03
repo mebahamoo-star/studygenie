@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { ThemeToggle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -212,12 +213,19 @@ export function AdminShell({
         : "Security & Operations";
 
   const adminIdentityCard = (
-    <div className="rounded-xl bg-muted/50 px-3 py-2 text-xs group-data-[collapsible=icon]:hidden">
-      <div className="flex items-center gap-1.5 font-bold text-foreground">
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-        <span className="truncate">{verifiedUser.fullName}</span>
+    <div className="flex items-center gap-2.5 rounded-xl bg-muted/50 px-3 py-2 text-xs group-data-[collapsible=icon]:hidden">
+      <UserAvatar
+        avatarUrl={verifiedUser.avatarUrl}
+        name={verifiedUser.fullName}
+        className="h-8 w-8 text-[11px]"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1 font-bold text-foreground">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+          <span className="truncate">{verifiedUser.fullName}</span>
+        </div>
+        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{verifiedUser.email}</p>
       </div>
-      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{verifiedUser.email}</p>
     </div>
   );
 

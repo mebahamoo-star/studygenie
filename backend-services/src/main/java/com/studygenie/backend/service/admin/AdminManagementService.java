@@ -1029,7 +1029,8 @@ public class AdminManagementService {
                 s.getLongestStreakDays() != null ? s.getLongestStreakDays() : 0,
                 s.getLastStudyDate(),
                 s.getLastActiveAt(),
-                s.getCreatedAt()
+                s.getCreatedAt(),
+                s.getAvatarUrl()
         );
     }
 }

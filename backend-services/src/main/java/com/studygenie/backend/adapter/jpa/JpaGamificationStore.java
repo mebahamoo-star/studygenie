@@ -190,7 +190,7 @@ public class JpaGamificationStore implements GamificationStore {
                         .thenComparing(Student::getFullName)
                         .thenComparing(Student::getId))
                 .limit(10)
-                .map(s -> new LeaderboardEntry(s.getFullName(), s.getGeniePoints(), levelCalculator.calculateLevel(s.getGeniePoints())))
+                .map(s -> new LeaderboardEntry(s.getFullName(), s.getGeniePoints(), levelCalculator.calculateLevel(s.getGeniePoints()), s.getAvatarUrl()))
                 .collect(Collectors.toList());
     }
 }

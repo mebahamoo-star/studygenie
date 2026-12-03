@@ -20,12 +20,15 @@ export const settingsAxiosClient = axios.create({
   },
 });
 
-// Request Interceptor: Attach JWT in Authorization header
+// Request Interceptor: Attach JWT in Authorization header and let browser set FormData boundary
 settingsAxiosClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const token = getStoredAccessToken();
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    if (config.data instanceof FormData && config.headers) {
+      delete config.headers["Content-Type"];
     }
     return config;
   },

@@ -14,6 +14,8 @@ export interface UserSummary {
   email: string;
   role?: UserRole;
   status?: AccountStatus;
+  avatarUrl?: string | null;
+  avatarUpdatedAt?: string | null;
 }
 
 export interface AuthResponse {
@@ -314,6 +316,7 @@ export interface AdminUserDto {
   lastStudyDate?: string | null;
   lastActiveAt?: string | null;
   createdAt?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface AdminAuditLogDto {

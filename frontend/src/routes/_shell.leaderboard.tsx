@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Card, PageTitle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { pageHead } from "@/lib/head";
 import { gamificationService } from "@/lib/api/services";
@@ -332,15 +333,27 @@ export function Leaderboard() {
                   <div key={p!.name + rank} className="flex w-28 sm:w-36 flex-col items-center">
                     {rank === 1 && <Crown className="mb-1 h-7 w-7 fill-gold text-gold" />}
                     <div className="relative">
-                      <div
-                        className={cn(
-                          "grid place-items-center rounded-full font-bold text-primary-foreground shadow-soft transition",
-                          rank === 1 ? "h-20 w-20 bg-gradient-gold text-xl" : "h-16 w-16 bg-gradient-magic text-base",
-                          isMe && "ring-4 ring-primary ring-offset-2 ring-offset-card shadow-lg"
-                        )}
-                      >
-                        {initials(p!.name)}
-                      </div>
+                      {isMe && user?.avatarUrl ? (
+                        <UserAvatar
+                          avatarUrl={user.avatarUrl}
+                          name={p!.name}
+                          className={cn(
+                            "shadow-soft transition",
+                            rank === 1 ? "h-20 w-20 text-xl" : "h-16 w-16 text-base",
+                            "ring-4 ring-primary ring-offset-2 ring-offset-card shadow-lg"
+                          )}
+                        />
+                      ) : (
+                        <div
+                          className={cn(
+                            "grid place-items-center rounded-full font-bold text-primary-foreground shadow-soft transition",
+                            rank === 1 ? "h-20 w-20 bg-gradient-gold text-xl" : "h-16 w-16 bg-gradient-magic text-base",
+                            isMe && "ring-4 ring-primary ring-offset-2 ring-offset-card shadow-lg"
+                          )}
+                        >
+                          {initials(p!.name)}
+                        </div>
+                      )}
                       {isMe && (
                         <span className="absolute -top-2 -right-1 rounded-full bg-primary px-1.5 py-0.5 text-[9px] font-black uppercase text-primary-foreground shadow">
                           YOU
@@ -403,16 +416,24 @@ export function Leaderboard() {
                     {currentRank}
                   </span>
 
-                  <span
-                    className={cn(
-                      "grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-bold",
-                      isMe
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {initials(p.name)}
-                  </span>
+                  {isMe && user?.avatarUrl ? (
+                    <UserAvatar
+                      avatarUrl={user.avatarUrl}
+                      name={p.name}
+                      className="h-10 w-10 text-xs shadow-sm"
+                    />
+                  ) : (
+                    <span
+                      className={cn(
+                        "grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-bold",
+                        isMe
+                          ? "bg-primary text-primary-foreground shadow-sm"
+                          : "bg-muted text-muted-foreground"
+                      )}
+                    >
+                      {initials(p.name)}
+                    </span>
+                  )}
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">

@@ -144,14 +144,57 @@ public class AuthService {
 
     public UserSummary getMe(Long userId) {
         UserAccount user = requireActiveUser(userId);
-        return new UserSummary(user.id(), user.fullName(), user.email(), user.role().name(), user.status().name());
+        return toUserSummary(user);
     }
 
     public UserSummary updateProfile(Long userId, UpdateProfileRequest request) {
         UserAccount user = requireActiveUser(userId);
         String trimmedName = request.fullName().trim();
         userStore.updateFullName(user.id(), trimmedName);
-        return new UserSummary(user.id(), trimmedName, user.email(), user.role().name(), user.status().name());
+        return new UserSummary(
+                user.id(),
+                trimmedName,
+                user.email(),
+                user.role().name(),
+                user.status().name(),
+                user.avatarUrl(),
+                user.avatarUpdatedAt()
+        );
+    }
+
+    public String getAvatarPath(Long userId) {
+        return requireActiveUser(userId).avatarPath();
+    }
+
+    public UserSummary updateAvatar(Long userId, String avatarUrl, String avatarPath, Instant updatedAt) {
+        UserAccount user = requireActiveUser(userId);
+        userStore.updateAvatar(user.id(), avatarUrl, avatarPath, updatedAt);
+        return new UserSummary(
+                user.id(),
+                user.fullName(),
+                user.email(),
+                user.role().name(),
+                user.status().name(),
+                avatarUrl,
+                updatedAt
+        );
+    }
+
+    public UserSummary updateAvatarUrl(Long userId, String avatarUrl) {
+        Instant now = avatarUrl != null ? clock.instant() : null;
+        return updateAvatar(userId, avatarUrl, null, now);
+    }
+
+    private UserSummary toUserSummary(UserAccount user) {
+        return new UserSummary(
+                user.id(),
+                user.fullName(),
+                user.email(),
+                user.role().name(),
+                user.status().name(),
+                user.avatarUrl(),
+                user.avatarUpdatedAt()
+        );
     }
 
     public void changePassword(Long userId, ChangePasswordRequest request) {
@@ -195,7 +238,7 @@ public class AuthService {
         );
         refreshStore.save(rtr);
 
-        UserSummary summary = new UserSummary(user.id(), user.fullName(), user.email(), user.role().name(), user.status().name());
+        UserSummary summary = toUserSummary(user);
         return new AuthResponse(
                 accessToken, refreshToken, jwtService.accessTokenTtlSeconds(), refreshTtl / 1000, summary
         );

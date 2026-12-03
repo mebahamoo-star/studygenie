@@ -76,6 +76,12 @@ public class Student {
     @Column(name = "avatar_url", length = 512)
     private String avatarUrl;
 
+    @Column(name = "avatar_path", length = 512)
+    private String avatarPath;
+
+    @Column(name = "avatar_updated_at")
+    private LocalDateTime avatarUpdatedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "role", length = 30)
     @Builder.Default

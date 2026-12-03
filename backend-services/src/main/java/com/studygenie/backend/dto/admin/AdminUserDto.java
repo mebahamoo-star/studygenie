@@ -25,7 +25,8 @@ public record AdminUserDto(
         int longestStreakDays,
         LocalDate lastStudyDate,
         LocalDateTime lastActiveAt,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String avatarUrl
 ) {
     public record UpdateRoleRequest(
             @NotBlank

@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { SettingsCard } from "../components/SettingsCard";
 import { SettingRow } from "../components/SettingRow";
-import { AvatarCropModal } from "../components/AvatarCropModal";
+import {
+  AvatarCropModal,
+  type CroppedAvatarResult,
+} from "../components/AvatarCropModal";
+import { UserAvatar } from "@/components/UserAvatar";
 import {
   createProfileSchema,
   type ProfileFormValues,
@@ -31,14 +35,25 @@ export interface ProfileSectionProps {
   profile: ProfileSettings;
   isRtl: boolean;
   onSaveProfile: (updated: ProfileSettings) => Promise<void>;
+  onUploadAvatar?: (blob: Blob, fallbackDataUrl: string) => Promise<string | null>;
+  onRemoveAvatar?: () => Promise<void>;
   onDirtyChange: (section: SectionId, isDirty: boolean) => void;
   onShowToast: (type: "success" | "error", message: string) => void;
 }
+
+const ALLOWED_AVATAR_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+]);
 
 export function ProfileSection({
   profile,
   isRtl,
   onSaveProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
   onDirtyChange,
   onShowToast,
 }: ProfileSectionProps) {
@@ -46,6 +61,7 @@ export function ProfileSection({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawUploadSrc, setRawUploadSrc] = useState<string | null>(null);
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
+  const [isAvatarBusy, setIsAvatarBusy] = useState(false);
 
   const schema = useMemo(() => createProfileSchema(t), [t]);
 
@@ -107,7 +123,18 @@ export function ProfileSection({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+
+    if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type.toLowerCase())) {
+      onShowToast(
+        "error",
+        isRtl
+          ? "يرجى اختيار صورة بصيغة PNG أو JPG أو WebP فقط."
+          : "Only PNG, JPG, and WebP images are allowed.",
+      );
+      return;
+    }
 
     if (file.size > MAX_AVATAR_SIZE_BYTES) {
       onShowToast("error", t("validation.invalidSize"));
@@ -122,18 +149,71 @@ export function ProfileSection({
       }
     };
     reader.readAsDataURL(file);
-    e.target.value = "";
   };
 
-  const handleApplyCroppedAvatar = (croppedDataUrl: string) => {
-    setValue("avatarUrl", croppedDataUrl, {
+  const handleApplyCroppedAvatar = async (result: CroppedAvatarResult) => {
+    if (onUploadAvatar) {
+      setIsAvatarBusy(true);
+      try {
+        const uploadedUrl = await onUploadAvatar(result.blob, result.dataUrl);
+        const nextUrl = uploadedUrl ?? result.dataUrl;
+        setValue("avatarUrl", nextUrl, {
+          shouldDirty: false,
+          shouldValidate: true,
+        });
+        setIsCropModalOpen(false);
+        setRawUploadSrc(null);
+        onShowToast(
+          "success",
+          isRtl ? "تم تحديث الصورة الشخصية ✅" : "Profile photo updated ✅",
+        );
+      } catch (err) {
+        const apiErr = err as NormalizedApiError;
+        onShowToast(
+          "error",
+          apiErr.message ||
+            (isRtl ? "تعذر رفع الصورة الشخصية." : "Failed to upload profile photo."),
+        );
+      } finally {
+        setIsAvatarBusy(false);
+      }
+      return;
+    }
+
+    setValue("avatarUrl", result.dataUrl, {
       shouldDirty: true,
       shouldValidate: true,
     });
     setIsCropModalOpen(false);
   };
 
-  const handleRemoveAvatar = () => {
+  const handleRemoveAvatar = async () => {
+    if (onRemoveAvatar) {
+      setIsAvatarBusy(true);
+      try {
+        await onRemoveAvatar();
+        setValue("avatarUrl", null, {
+          shouldDirty: false,
+          shouldValidate: true,
+        });
+        setRawUploadSrc(null);
+        onShowToast(
+          "success",
+          isRtl ? "تمت إزالة الصورة الشخصية" : "Profile photo removed",
+        );
+      } catch (err) {
+        const apiErr = err as NormalizedApiError;
+        onShowToast(
+          "error",
+          apiErr.message ||
+            (isRtl ? "تعذر إزالة الصورة الشخصية." : "Failed to remove profile photo."),
+        );
+      } finally {
+        setIsAvatarBusy(false);
+      }
+      return;
+    }
+
     setValue("avatarUrl", null, {
       shouldDirty: true,
       shouldValidate: true,
@@ -211,19 +291,12 @@ export function ProfileSection({
           helperText={t("profile.avatarHelper")}
         >
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-indigo-50">
-              {currentAvatarUrl ? (
-                <img
-                  src={currentAvatarUrl}
-                  alt={currentDisplayName}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-base font-bold text-indigo-700">
-                  {initials}
-                </div>
-              )}
-            </div>
+            <UserAvatar
+              avatarUrl={currentAvatarUrl}
+              name={currentDisplayName}
+              alt={currentDisplayName}
+              className="h-14 w-14 border border-slate-200 dark:border-slate-700 text-base"
+            />
 
             <input
               ref={fileInputRef}
@@ -236,10 +309,15 @@ export function ProfileSection({
 
             <button
               type="button"
+              disabled={isAvatarBusy || isSubmitting}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-[12px] border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600"
+              className="inline-flex items-center gap-1.5 rounded-[12px] border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              {isAvatarBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               <span>{t("profile.uploadPhoto")}</span>
             </button>
 
@@ -247,11 +325,12 @@ export function ProfileSection({
               <>
                 <button
                   type="button"
+                  disabled={isAvatarBusy || isSubmitting}
                   onClick={() => {
                     setRawUploadSrc(currentAvatarUrl);
                     setIsCropModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-[12px] border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600"
+                  className="inline-flex items-center gap-1.5 rounded-[12px] border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 >
                   <Crop className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t("profile.cropPhoto")}</span>
@@ -259,8 +338,9 @@ export function ProfileSection({
 
                 <button
                   type="button"
+                  disabled={isAvatarBusy || isSubmitting}
                   onClick={handleRemoveAvatar}
-                  className="inline-flex items-center gap-1.5 rounded-[12px] border border-red-200 bg-red-50/50 px-3 py-2 text-xs font-medium text-red-700 transition-colors duration-150 hover:bg-red-100/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                  className="inline-flex items-center gap-1.5 rounded-[12px] border border-red-200 bg-red-50/50 px-3 py-2 text-xs font-medium text-red-700 transition-colors duration-150 hover:bg-red-100/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-400 dark:hover:bg-red-950/70"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t("profile.removePhoto")}</span>
@@ -353,6 +433,8 @@ export function ProfileSection({
       <AvatarCropModal
         isOpen={isCropModalOpen}
         imageSrc={rawUploadSrc}
+        isRtl={isRtl}
+        isProcessing={isAvatarBusy}
         onApply={handleApplyCroppedAvatar}
         onClose={() => setIsCropModalOpen(false)}
       />

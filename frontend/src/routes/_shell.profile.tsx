@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
+import { UserAvatar } from "@/components/UserAvatar";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 import { useApp } from "@/lib/app-state";
 import { getUserAcademicProfile, getQuizScores, type SavedQuizScore } from "@/lib/courses-util";
@@ -114,9 +115,17 @@ function Profile() {
     <div className="mx-auto max-w-4xl space-y-6">
       <Card className="flex items-center gap-8 bg-gradient-magic text-primary-foreground">
         <div className="relative">
-          <div className="grid h-36 w-36 place-items-center rounded-full bg-card/20 ring-4 ring-gold">
-            <Genie pose={currentXp > 100 ? "high" : "mid"} className="h-32 w-32" />
-          </div>
+          {user?.avatarUrl ? (
+            <UserAvatar
+              avatarUrl={user.avatarUrl}
+              name={user?.fullName || profileData?.displayName || "Scholar"}
+              className="h-36 w-36 ring-4 ring-gold text-4xl"
+            />
+          ) : (
+            <div className="grid h-36 w-36 place-items-center rounded-full bg-card/20 ring-4 ring-gold">
+              <Genie pose={currentXp > 100 ? "high" : "mid"} className="h-32 w-32" />
+            </div>
+          )}
           <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-gradient-gold px-3 py-1 text-xs font-bold text-gold-foreground">
             LV {currentLevel}
           </span>

@@ -12,7 +12,10 @@ public record UserAccount(
         String passwordHash,
         Instant createdAt,
         Role role,
-        AccountStatus status
+        AccountStatus status,
+        String avatarUrl,
+        String avatarPath,
+        Instant avatarUpdatedAt
 ) {
     public UserAccount {
         role = role != null ? role : Role.STUDENT;
@@ -20,6 +23,14 @@ public record UserAccount(
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt) {
-        this(id, fullName, email, passwordHash, createdAt, Role.STUDENT, AccountStatus.ACTIVE);
+        this(id, fullName, email, passwordHash, createdAt, Role.STUDENT, AccountStatus.ACTIVE, null, null, null);
+    }
+
+    public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status) {
+        this(id, fullName, email, passwordHash, createdAt, role, status, null, null, null);
+    }
+
+    public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl) {
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, null, null);
     }
 }

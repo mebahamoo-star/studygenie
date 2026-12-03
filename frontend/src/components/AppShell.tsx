@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Genie } from "./Genie";
+import { UserAvatar } from "./UserAvatar";
 import { useApp, useOptionalApp } from "@/lib/app-state";
 import appI18n from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
@@ -484,9 +485,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               to="/profile"
               aria-label={t("nav.profile")}
               title={t("nav.profile")}
-              className="grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-gradient-magic text-xs sm:text-sm font-bold text-primary-foreground shadow-soft transition hover:scale-105"
+              className="rounded-xl shadow-soft transition hover:scale-105"
             >
-              {initials}
+              <UserAvatar
+                avatarUrl={user?.avatarUrl}
+                name={user?.fullName || "Scholar"}
+                alt={user?.fullName || t("nav.profile")}
+                className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl text-xs sm:text-sm"
+              />
             </Link>
             {/* Log out button on mobile upper panel only (desktop uses main sidebar) */}
             <button

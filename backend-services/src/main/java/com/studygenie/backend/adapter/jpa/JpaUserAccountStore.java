@@ -11,6 +11,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +36,10 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.getPassword(),
                 student.getCreatedAt() != null ? student.getCreatedAt().toInstant(ZoneOffset.UTC) : null,
                 student.getRole(),
-                student.getStatus()
+                student.getStatus(),
+                student.getAvatarUrl(),
+                student.getAvatarPath(),
+                student.getAvatarUpdatedAt() != null ? student.getAvatarUpdatedAt().toInstant(ZoneOffset.UTC) : null
         );
     }
 
@@ -144,6 +149,20 @@ public class JpaUserAccountStore implements UserAccountStore {
     public void updateFullName(Long userId, String fullName) {
         studentRepository.findById(userId).ifPresent(student -> {
             student.setFullName(fullName);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateAvatar(Long userId, String avatarUrl, String avatarPath, Instant avatarUpdatedAt) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setAvatarUrl(avatarUrl);
+            student.setAvatarPath(avatarPath);
+            student.setAvatarUpdatedAt(
+                    avatarUpdatedAt != null
+                            ? LocalDateTime.ofInstant(avatarUpdatedAt, ZoneOffset.UTC)
+                            : null
+            );
             studentRepository.saveAndFlush(student);
         });
     }

@@ -3,6 +3,7 @@ package com.studygenie.backend.service.auth;
 import com.studygenie.backend.entity.enums.AccountStatus;
 import com.studygenie.backend.entity.enums.Role;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.List;
 
@@ -20,6 +21,13 @@ public interface UserAccountStore {
     }
 
     default void updateFullName(Long userId, String fullName) {
+    }
+
+    default void updateAvatarUrl(Long userId, String avatarUrl) {
+        updateAvatar(userId, avatarUrl, null, avatarUrl != null ? Instant.now() : null);
+    }
+
+    default void updateAvatar(Long userId, String avatarUrl, String avatarPath, Instant avatarUpdatedAt) {
     }
 
     default void updateRole(Long userId, Role role) {
