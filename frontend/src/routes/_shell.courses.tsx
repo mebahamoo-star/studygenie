@@ -14,7 +14,15 @@ import { Card, PageTitle } from "@/components/AppShell";
 
 import { Genie } from "@/components/Genie";
 
-import { MagicLoader } from "@/components/MagicLoader";
+import { MagicLoader, type UploadFileStatusItem } from "@/components/MagicLoader";
+
+function formatUploadFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -951,6 +959,12 @@ function EmptyUpload({
 
   const [fileCount, setFileCount] = useState(0);
 
+  const [uploadFileStatuses, setUploadFileStatuses] = useState<UploadFileStatusItem[]>([]);
+
+  const [uploadStatusText, setUploadStatusText] = useState("");
+
+  const [currentUploadFileIdx, setCurrentUploadFileIdx] = useState(1);
+
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
 
   const handleFileUpload = async (fileList?: FileList | File[] | null) => {
@@ -984,6 +998,20 @@ function EmptyUpload({
 
 
     setFileCount(files.length);
+
+    setUploadFileStatuses(
+      files.map((f) => ({
+        name: f.name,
+        sizeLabel: formatUploadFileSize(f.size),
+        status: "queued",
+      }))
+    );
+
+    setCurrentUploadFileIdx(1);
+
+    setUploadStatusText(
+      `Uploading "${files[0]?.name || "document"}" (1 of ${files.length})...`
+    );
 
     setAnalyzing(true);
 
@@ -1034,16 +1062,49 @@ function EmptyUpload({
       for (let i = 0; i < files.length; i++) {
 
         const file = files[i];
+        if (!file) continue;
 
-        if (files.length > 1) {
+        setCurrentUploadFileIdx(i + 1);
+        setUploadStatusText(`Uploading "${file.name}" (${i + 1} of ${files.length})...`);
+        setUploadFileStatuses((prev) =>
+          prev.map((item, idx) =>
+            idx === i ? { ...item, status: "uploading", detail: "Uploading document..." } : item
+          )
+        );
 
-          toast.info(`Analyzing document ${i + 1} of ${files.length}: ${file.name}`);
+        const extractTimer = setTimeout(() => {
+          setUploadStatusText(
+            `Extracting chapters from "${file.name}" (${i + 1} of ${files.length})...`
+          );
+          setUploadFileStatuses((prev) =>
+            prev.map((item, idx) =>
+              idx === i && item.status === "uploading"
+                ? { ...item, status: "extracting", detail: "Extracting chapters & topics..." }
+                : item
+            )
+          );
+        }, 200);
 
+        let parsed: any;
+        try {
+          parsed = await syllabusService.parseSyllabus(file, course?.name, targetCourseId);
+        } finally {
+          clearTimeout(extractTimer);
         }
 
-        const parsed = await syllabusService.parseSyllabus(file, course?.name, targetCourseId);
-
         const topicsList = parsed?.topics || parsed?.data?.topics || [];
+
+        setUploadFileStatuses((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: "done",
+                  detail: `${topicsList.length} topic(s) extracted`,
+                }
+              : item
+          )
+        );
 
         if (topicsList.length > 0) {
 
@@ -1190,6 +1251,8 @@ function EmptyUpload({
 
       // Signal completion to MagicLoader and smoothly transition
 
+      setUploadStatusText("Upload complete! Chapters ready ✨");
+
       setIsApiFinished(true);
 
       setTimeout(() => {
@@ -1205,6 +1268,14 @@ function EmptyUpload({
     } catch (err: any) {
 
       console.error("Document parse error:", err);
+
+      setUploadFileStatuses((prev) =>
+        prev.map((item) =>
+          item.status === "uploading" || item.status === "extracting"
+            ? { ...item, status: "error", detail: err?.message || "Upload failed" }
+            : item
+        )
+      );
 
       toast.error(err?.message || "Could not parse document. Please check the file and try again.");
 
@@ -1224,15 +1295,27 @@ function EmptyUpload({
 
       <Card className="py-6">
 
-        <MagicLoader
+        <div data-testid="initial-upload-screen">
 
-          duration={22000}
+          <MagicLoader
 
-          courseTitle={course?.name || "Uploaded Chapter & Materials"}
+            duration={Math.max(22000, fileCount * 15000)}
 
-          isComplete={isApiFinished}
+            courseTitle={course?.name || "Uploaded Chapter & Materials"}
 
-        />
+            isComplete={isApiFinished}
+
+            statusText={uploadStatusText}
+
+            currentFileIndex={currentUploadFileIdx}
+
+            totalFiles={uploadFileStatuses.length}
+
+            fileStatuses={uploadFileStatuses}
+
+          />
+
+        </div>
 
       </Card>
 
@@ -1804,6 +1887,10 @@ function JoinChallenge({
   const [isExamExpanded, setIsExamExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploadingMore, setUploadingMore] = useState(false);
+  const [uploadMoreFinished, setUploadMoreFinished] = useState(false);
+  const [uploadFileStatuses, setUploadFileStatuses] = useState<UploadFileStatusItem[]>([]);
+  const [uploadStatusText, setUploadStatusText] = useState("");
+  const [currentUploadFileIdx, setCurrentUploadFileIdx] = useState(1);
   // Topics state declared before any usage
   const [topics, setTopics] = useState<Topic[]>(() => course.topics || []);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -2246,10 +2333,21 @@ function JoinChallenge({
       return;
     }
 
+    setUploadMoreFinished(false);
+    setUploadFileStatuses(
+      files.map((f) => ({
+        name: f.name,
+        sizeLabel: formatUploadFileSize(f.size),
+        status: "queued",
+      }))
+    );
+    setCurrentUploadFileIdx(1);
+    setUploadStatusText(
+      `Uploading "${files[0]?.name || "document"}" (1 of ${files.length})...`
+    );
     setUploadingMore(true);
 
     try {
-      toast.info(`Extracting chapters from ${files.length} document(s)...`);
 
       // 1. Calculate existing chapter count to assign next chapter number
       const existingChapters = groupTopicsIntoChapters(topics, course.name);
@@ -2278,10 +2376,50 @@ function JoinChallenge({
 
       for (let i = 0; i < files.length; i++) {
         const currentFile = files[i];
+        if (!currentFile) continue;
         const newChapterNumber = existingChapterCount + i + 1;
 
-        const parsed = await syllabusService.parseSyllabus(currentFile, course.name, course.id);
+        setCurrentUploadFileIdx(i + 1);
+        setUploadStatusText(`Uploading "${currentFile.name}" (${i + 1} of ${files.length})...`);
+        setUploadFileStatuses((prev) =>
+          prev.map((item, idx) =>
+            idx === i ? { ...item, status: "uploading", detail: "Uploading document..." } : item
+          )
+        );
+
+        const extractTimer = setTimeout(() => {
+          setUploadStatusText(
+            `Extracting chapters from "${currentFile.name}" (${i + 1} of ${files.length})...`
+          );
+          setUploadFileStatuses((prev) =>
+            prev.map((item, idx) =>
+              idx === i && item.status === "uploading"
+                ? { ...item, status: "extracting", detail: "Extracting chapters & topics..." }
+                : item
+            )
+          );
+        }, 200);
+
+        let parsed: any;
+        try {
+          parsed = await syllabusService.parseSyllabus(currentFile, course.name, course.id);
+        } finally {
+          clearTimeout(extractTimer);
+        }
+
         const topicsList = parsed?.topics || parsed?.data?.topics || [];
+
+        setUploadFileStatuses((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: "done",
+                  detail: `${topicsList.length} topic(s) extracted`,
+                }
+              : item
+          )
+        );
 
         if (topicsList.length > 0) {
           for (const item of topicsList) {
@@ -2373,12 +2511,30 @@ function JoinChallenge({
       setSelectedChapterIds(new Set(updatedChapters.map((c) => c.id)));
       setExpandedChapterIds(new Set(updatedChapters.map((c) => c.id)));
 
-      toast.success(`Chapter "${files[0].name}" added as a separate chapter! ✨`);
+      setUploadStatusText("Upload complete! Chapters added ✨");
+      setUploadMoreFinished(true);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      const uploadedLabel =
+        files.length === 1
+          ? `Chapter "${files[0]?.name || "document"}" added as a separate chapter! ✨`
+          : `Added ${files.length} chapter documents! ✨`;
+      setTimeout(() => {
+        setUploadingMore(false);
+        setUploadMoreFinished(false);
+        toast.success(uploadedLabel);
+      }, 500);
     } catch (err: any) {
       console.error("Error adding chapter files:", err);
+      setUploadFileStatuses((prev) =>
+        prev.map((item) =>
+          item.status === "uploading" || item.status === "extracting"
+            ? { ...item, status: "error", detail: err?.message || "Upload failed" }
+            : item
+        )
+      );
       toast.error(err?.message || "Failed to parse chapter document.");
-    } finally {
       setUploadingMore(false);
+      setUploadMoreFinished(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -2776,6 +2932,42 @@ function JoinChallenge({
     }
 
   };
+
+
+
+  if (uploadingMore) {
+
+    return (
+
+      <Card className="py-6">
+
+        <div data-testid="chapter-upload-screen">
+
+          <MagicLoader
+
+            duration={Math.max(18000, uploadFileStatuses.length * 15000)}
+
+            courseTitle={course.name}
+
+            isComplete={uploadMoreFinished}
+
+            statusText={uploadStatusText}
+
+            currentFileIndex={currentUploadFileIdx}
+
+            totalFiles={uploadFileStatuses.length}
+
+            fileStatuses={uploadFileStatuses}
+
+          />
+
+        </div>
+
+      </Card>
+
+    );
+
+  }
 
 
 
