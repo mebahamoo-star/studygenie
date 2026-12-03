@@ -118,9 +118,9 @@ export function GenieAssistant() {
       ref={bubbleRef}
       aria-label="Genie Assistant Bubble"
       className={cn(
-        // Placement: fixed bottom-right, clears mobile navigation bar
+        // Placement: fixed bottom-right, clears mobile navigation bar and landing PagerNav
         "fixed z-50 flex items-end gap-3 pointer-events-auto",
-        "bottom-20 right-4 sm:bottom-8 sm:right-6",
+        path === "/" ? "bottom-20 right-4 sm:bottom-20 sm:right-6" : "bottom-20 right-4 sm:bottom-8 sm:right-6",
         "max-w-[min(calc(100vw-2rem),380px)]",
         "transition-all duration-300 ease-out",
         isVisible
@@ -265,7 +265,12 @@ export function GenieFloatButton() {
   }
 
   return (
-    <div className="fixed z-40 bottom-20 right-4 sm:bottom-8 sm:right-6 flex flex-col items-end gap-2">
+    <div
+      className={cn(
+        "fixed z-40 right-4 sm:right-6 flex flex-col items-end gap-2",
+        path === "/" ? "bottom-20" : "bottom-20 sm:bottom-8"
+      )}
+    >
       {/* Quick Menu Popover on Tap */}
       {menuOpen && (
         <div
