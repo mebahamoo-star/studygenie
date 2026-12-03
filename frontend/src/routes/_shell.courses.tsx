@@ -1893,9 +1893,6 @@ function JoinChallenge({
   const [currentUploadFileIdx, setCurrentUploadFileIdx] = useState(1);
   // Topics state declared before any usage
   const [topics, setTopics] = useState<Topic[]>(() => course.topics || []);
-  const [addDialogOpen, setAddDialogOpen] = useState(false);
-  const [manualTitle, setManualTitle] = useState("");
-  const [manualHours, setManualHours] = useState("2");
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
 
   // Group topics into chapters (where each chapter is an uploaded material file)
@@ -2541,82 +2538,6 @@ function JoinChallenge({
 
 
 
-  const handleAddManualTopic = async (e: React.FormEvent) => {
-
-    e.preventDefault();
-
-    const title = manualTitle.trim();
-
-    if (!title) return;
-
-    const norm = title.replace(/\s*\(Part\s*\d+\)$/i, "").replace(/^chapter\s*\d+[:\s.-]*/i, "").trim().toLowerCase();
-
-    if (topics.some((t) => t.name.replace(/\s*\(Part\s*\d+\)$/i, "").replace(/^chapter\s*\d+[:\s.-]*/i, "").trim().toLowerCase() === norm)) {
-
-      toast.info("This chapter already exists in your syllabus.");
-
-      setAddDialogOpen(false);
-
-      return;
-
-    }
-
-    const hours = parseFloat(manualHours) || 2;
-
-
-
-    try {
-
-      const isRealId = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
-
-      let newTopicItem: Topic;
-
-      if (isRealId) {
-
-        newTopicItem = await browseService.addCourseTopic(course.id, title, hours);
-
-      } else {
-
-        newTopicItem = {
-
-          id: topics.length + 1,
-
-          name: title,
-
-          durationMinutes: Math.round(hours * 60),
-
-          importance: 3,
-
-        };
-
-      }
-
-      const updated = [...topics, newTopicItem];
-
-      setTopics(updated);
-
-      onTopicsUpdated?.(updated);
-
-      setManualTitle("");
-
-      setManualHours("2");
-
-      setAddDialogOpen(false);
-
-      toast.success("Chapter added!");
-
-    } catch (err: any) {
-
-      console.error("Error adding chapter:", err);
-
-      toast.error(err?.message || "Failed to add chapter");
-
-    }
-
-  };
-
-
-
   const handleDeleteTopic = async (topicId: number | string, index: number) => {
 
     try {
@@ -3056,88 +2977,6 @@ function JoinChallenge({
             {uploadingMore ? "Parsing..." : "+ Upload Chapter / Slides"}
 
           </Button>
-
-
-
-          <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
-
-            <DialogTrigger asChild>
-
-              <Button size="sm" variant="outline" className="gap-1.5">
-
-                <Plus className="h-4 w-4" /> Add Chapter
-
-              </Button>
-
-            </DialogTrigger>
-
-            <DialogContent className="sm:max-w-md">
-
-              <DialogHeader>
-
-                <DialogTitle>Add Chapter Manually</DialogTitle>
-
-              </DialogHeader>
-
-              <form onSubmit={handleAddManualTopic} className="mt-2 flex flex-col gap-4">
-
-                <div className="grid gap-2">
-
-                  <Label htmlFor="ch-title">Chapter / Topic Title</Label>
-
-                  <Input
-
-                    id="ch-title"
-
-                    placeholder="e.g. Chapter 4: Graph Algorithms"
-
-                    value={manualTitle}
-
-                    onChange={(e) => setManualTitle(e.target.value)}
-
-                    required
-
-                  />
-
-                </div>
-
-                <div className="grid gap-2">
-
-                  <Label htmlFor="ch-hours">Estimated Study Hours</Label>
-
-                  <Input
-
-                    id="ch-hours"
-
-                    type="number"
-
-                    step="0.5"
-
-                    min="0.5"
-
-                    max="40"
-
-                    placeholder="2.0"
-
-                    value={manualHours}
-
-                    onChange={(e) => setManualHours(e.target.value)}
-
-                  />
-
-                </div>
-
-                <Button type="submit" variant="magic" className="mt-2" disabled={!manualTitle.trim()}>
-
-                  Add Chapter
-
-                </Button>
-
-              </form>
-
-            </DialogContent>
-
-          </Dialog>
 
 
 
@@ -3628,7 +3467,7 @@ function JoinChallenge({
 
         <div className="rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">
 
-          No chapters added yet. Upload PowerPoint slides / syllabus or add chapters manually above to generate your plan.
+          No chapters added yet. Upload PowerPoint slides or syllabus above to generate your plan.
 
         </div>
 
