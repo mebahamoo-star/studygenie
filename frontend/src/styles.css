@@ -291,7 +291,6 @@
     font-family: "IBM Plex Sans Arabic", "Cairo", "Tajawal", ui-sans-serif, system-ui, sans-serif;
     line-height: 1.7;
   }
-}
   * { border-color: var(--color-border); }
   html, body {
     touch-action: manipulation;
