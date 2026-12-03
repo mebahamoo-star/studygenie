@@ -4,8 +4,8 @@ import com.studygenie.backend.entity.enums.AccountStatus;
 import com.studygenie.backend.entity.enums.Role;
 
 import java.time.Instant;
-import java.util.Optional;
 import java.util.List;
+import java.util.Optional;
 
 public interface UserAccountStore {
     Optional<UserAccount> findByEmail(String normalizedEmail);
@@ -34,5 +34,26 @@ public interface UserAccountStore {
     }
 
     default void updateStatus(Long userId, AccountStatus status) {
+    }
+
+    default void updateEmailVerificationOtp(Long userId, String otpHash, Instant expiresAt, Instant sentAt) {
+    }
+
+    default Optional<EmailVerificationState> findEmailVerificationState(String normalizedEmail) {
+        return Optional.empty();
+    }
+
+    default void markEmailVerified(Long userId) {
+    }
+
+    record EmailVerificationState(
+            Long userId,
+            String fullName,
+            String email,
+            boolean emailVerified,
+            String otpHash,
+            Instant expiresAt,
+            Instant sentAt
+    ) {
     }
 }

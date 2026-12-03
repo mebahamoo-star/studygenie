@@ -95,6 +95,23 @@ public class Student {
     @Column(name = "last_active_at")
     private LocalDateTime lastActiveAt;
 
+    @Column(name = "email_verified")
+    @Builder.Default
+    private Boolean emailVerified = false;
+
+    @Column(name = "verification_otp_hash", length = 255)
+    private String verificationOtpHash;
+
+    @Column(name = "verification_otp_expires_at")
+    private LocalDateTime verificationOtpExpiresAt;
+
+    @Column(name = "verification_otp_sent_at")
+    private LocalDateTime verificationOtpSentAt;
+
+    public boolean isEmailVerified() {
+        return Boolean.TRUE.equals(emailVerified);
+    }
+
     public Role getRole() {
         return role != null ? role : Role.STUDENT;
     }
@@ -111,6 +128,9 @@ public class Student {
         }
         if (this.status == null) {
             this.status = AccountStatus.ACTIVE;
+        }
+        if (this.emailVerified == null) {
+            this.emailVerified = false;
         }
     }
 

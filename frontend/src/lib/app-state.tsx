@@ -21,7 +21,8 @@ type Ctx = {
   isAuthenticated: boolean;
   isBackendOnline: boolean | null;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
-  register: (fullName: string, email: string, password: string) => Promise<void>;
+  register: (fullName: string, email: string, password: string) => Promise<{ verificationRequired: boolean; email: string }>;
+  verifyEmail: (email: string, otp: string) => Promise<void>;
   loginWithOAuth: (
     provider: "google" | "microsoft",
     code?: string,
@@ -313,13 +314,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const register = async (fullName: string, email: string, password: string) => {
+  const register = async (fullName: string, email: string, password: string): Promise<{ verificationRequired: boolean; email: string }> => {
     try {
       const res = await authService.register(fullName, email, password);
-      setUser(res.user);
-      setIsAuthenticated(true);
       setIsBackendOnline(true);
-      await refreshGamification();
+      return {
+        verificationRequired: res.verificationRequired ?? true,
+        email: res.email || email,
+      };
     } catch (err: any) {
       if (err?.isOffline) {
         setIsBackendOnline(false);
@@ -333,11 +335,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
           };
           setUser(mockUser);
           setIsAuthenticated(true);
-          return;
+          return { verificationRequired: false, email };
         }
       }
       throw err;
     }
+  };
+
+  const verifyEmail = async (email: string, otp: string) => {
+    const res = await authService.verifyEmail(email, otp);
+    setUser(res.user);
+    setIsAuthenticated(true);
+    setIsBackendOnline(true);
+    await refreshGamification();
   };
 
   const loginWithOAuth = async (
@@ -416,6 +426,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isBackendOnline,
         login,
         register,
+        verifyEmail,
         loginWithOAuth,
         logout,
         refreshGamification,

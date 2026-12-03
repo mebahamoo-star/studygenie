@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AvatarUploadTest {
 
+    private InMemoryUserAccountStore userStore;
     private AuthService authService;
     private AvatarStorageService avatarStorageService;
     private UserProfileController controller;
@@ -45,7 +46,7 @@ class AvatarUploadTest {
         deletedUrls = new ArrayList<>();
 
         Clock fixedClock = Clock.fixed(Instant.parse("2026-12-03T10:00:00Z"), ZoneOffset.UTC);
-        InMemoryUserAccountStore userStore = new InMemoryUserAccountStore(fixedClock);
+        userStore = new InMemoryUserAccountStore(fixedClock);
         InMemoryRefreshTokenStore refreshStore = new InMemoryRefreshTokenStore();
         JwtProperties jwtProps = new JwtProperties(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -86,8 +87,8 @@ class AvatarUploadTest {
 
     @Test
     void uploadReplaceRemoveAndDisplayNameUpdate_useSupabaseStorageAndPreserveAvatar() throws InterruptedException {
-        var registered = authService.register(new RegisterRequest("Student One", "avatar@ksu.edu.sa", "Pass1234!"));
-        Long userId = registered.user().id();
+        authService.register(new RegisterRequest("Student One", "avatar@ksu.edu.sa", "Pass1234!"));
+        Long userId = userStore.findByEmail("avatar@ksu.edu.sa").orElseThrow().id();
         AuthenticatedUser principal = new AuthenticatedUser(userId, "avatar@ksu.edu.sa", Role.STUDENT);
 
         // 1. Upload first PNG avatar
@@ -132,8 +133,8 @@ class AvatarUploadTest {
 
     @Test
     void rejectsOversizedOrInvalidTypeUploads() {
-        var registered = authService.register(new RegisterRequest("Student Two", "avatar2@ksu.edu.sa", "Pass1234!"));
-        Long userId = registered.user().id();
+        authService.register(new RegisterRequest("Student Two", "avatar2@ksu.edu.sa", "Pass1234!"));
+        Long userId = userStore.findByEmail("avatar2@ksu.edu.sa").orElseThrow().id();
         AuthenticatedUser principal = new AuthenticatedUser(userId, "avatar2@ksu.edu.sa", Role.STUDENT);
 
         MockMultipartFile wrongType = new MockMultipartFile("avatar", "doc.pdf", "application/pdf", "%PDF-1.4".getBytes());

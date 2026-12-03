@@ -23,12 +23,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AuthServicePasswordChangeTest {
 
+    private InMemoryUserAccountStore userStore;
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         Clock fixedClock = Clock.fixed(Instant.parse("2026-12-03T10:00:00Z"), ZoneOffset.UTC);
-        InMemoryUserAccountStore userStore = new InMemoryUserAccountStore(fixedClock);
+        userStore = new InMemoryUserAccountStore(fixedClock);
         InMemoryRefreshTokenStore refreshStore = new InMemoryRefreshTokenStore();
         JwtProperties jwtProps = new JwtProperties(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -47,8 +48,9 @@ class AuthServicePasswordChangeTest {
 
     @Test
     void changePassword_allowsNewPasswordAndRejectsOldPassword_andUpdatesDisplayName() {
-        var registered = authService.register(new RegisterRequest("Old Name", "student@ksu.edu.sa", "OldPass123!"));
-        Long userId = registered.user().id();
+        authService.register(new RegisterRequest("Old Name", "student@ksu.edu.sa", "OldPass123!"));
+        Long userId = userStore.findByEmail("student@ksu.edu.sa").orElseThrow().id();
+        userStore.markEmailVerified(userId);
 
         // Update display name
         var updatedUser = authService.updateProfile(userId, new UpdateProfileRequest("New Display Name"));

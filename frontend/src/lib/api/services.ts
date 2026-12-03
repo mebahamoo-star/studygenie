@@ -23,6 +23,7 @@ import type {
   PlanTask,
   ProgressResponse,
   QuizSubmissionResponse,
+  RegisterVerificationResponse,
   ReviewItem,
   ReviewResponse,
   Topic,
@@ -32,16 +33,34 @@ import type {
 } from "./types";
 
 export const authService = {
-  async register(fullName: string, email: string, password: string): Promise<AuthResponse> {
-    const res = await fetchApi<AuthResponse>("/api/auth/register", {
+  async register(fullName: string, email: string, password: string): Promise<RegisterVerificationResponse> {
+    const res = await fetchApi<RegisterVerificationResponse>("/api/auth/register", {
       method: "POST",
 
       body: JSON.stringify({ fullName, email, password }),
     });
 
+    return res.data!;
+  },
+
+  async verifyEmail(email: string, otp: string): Promise<AuthResponse> {
+    const res = await fetchApi<AuthResponse>("/api/auth/verify-email", {
+      method: "POST",
+
+      body: JSON.stringify({ email, otp }),
+    });
+
     if (res.data) saveAuthSession(res.data);
 
     return res.data!;
+  },
+
+  async resendVerification(email: string): Promise<void> {
+    await fetchApi("/api/auth/resend-verification", {
+      method: "POST",
+
+      body: JSON.stringify({ email }),
+    });
   },
 
   async login(email: string, password: string, rememberMe = false): Promise<AuthResponse> {
@@ -189,6 +208,13 @@ export const browseService = {
     });
 
     return res.data!;
+  },
+
+  async setMyUniversity(universityId: number | string): Promise<void> {
+    await fetchApi("/api/auth/me/university", {
+      method: "PUT",
+      body: JSON.stringify({ universityId: Number(universityId) }),
+    });
   },
 
   async createCollege(universityId: number | string, name: string): Promise<College> {

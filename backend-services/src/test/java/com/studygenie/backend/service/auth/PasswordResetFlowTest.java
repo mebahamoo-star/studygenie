@@ -32,6 +32,7 @@ import static org.mockito.Mockito.*;
 class PasswordResetFlowTest {
 
     private AtomicReference<Instant> currentTime;
+    private InMemoryUserAccountStore userStore;
     private EmailService emailService;
     private AuthService authService;
 
@@ -55,7 +56,7 @@ class PasswordResetFlowTest {
             }
         };
 
-        InMemoryUserAccountStore userStore = new InMemoryUserAccountStore(mutableClock);
+        userStore = new InMemoryUserAccountStore(mutableClock);
         InMemoryRefreshTokenStore refreshStore = new InMemoryRefreshTokenStore();
         InMemoryPasswordResetTokenStore resetTokenStore = new InMemoryPasswordResetTokenStore();
         JwtProperties jwtProps = new JwtProperties(
@@ -80,6 +81,7 @@ class PasswordResetFlowTest {
     @Test
     void forgotAndResetPassword_succeedsWithValidCode_andRejectsReuse() {
         authService.register(new RegisterRequest("Test Student", "student@example.com", "OldPass123!"));
+        userStore.markEmailVerified(userStore.findByEmail("student@example.com").orElseThrow().id());
 
         authService.forgotPassword(new ForgotPasswordRequest("student@example.com"));
 

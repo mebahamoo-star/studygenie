@@ -2,7 +2,14 @@ export interface ApiResponse<T = any> {
   success: boolean;
   message?: string;
   data?: T;
+  errorCode?: string;
   timestamp?: string;
+}
+
+export interface RegisterVerificationResponse {
+  verificationRequired: boolean;
+  email: string;
+  message?: string;
 }
 
 export type UserRole = "STUDENT" | "MODERATOR" | "ADMIN";

@@ -19,6 +19,7 @@ public class InMemoryUserAccountStore implements UserAccountStore {
 
     private final Map<Long, UserAccount> usersById = new ConcurrentHashMap<>();
     private final Map<String, UserAccount> usersByEmail = new ConcurrentHashMap<>();
+    private final Map<Long, EmailVerificationState> verificationByUserId = new ConcurrentHashMap<>();
     private final AtomicLong idGenerator = new AtomicLong(1);
     private final Clock clock;
 
@@ -68,7 +69,7 @@ public class InMemoryUserAccountStore implements UserAccountStore {
             return existing;
         }
         long id = idGenerator.getAndIncrement();
-        UserAccount user = new UserAccount(id, fullName != null ? fullName : "User", normalizedEmail, "oauth-hash", clock.instant(), Role.STUDENT, AccountStatus.ACTIVE, avatarUrl);
+        UserAccount user = new UserAccount(id, fullName != null ? fullName : "User", normalizedEmail, "oauth-hash", clock.instant(), Role.STUDENT, AccountStatus.ACTIVE, avatarUrl, null, null, true);
         usersByEmail.put(normalizedEmail, user);
         usersById.put(id, user);
         return user;
@@ -88,7 +89,8 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.status(),
                     existing.avatarUrl(),
                     existing.avatarPath(),
-                    existing.avatarUpdatedAt()
+                    existing.avatarUpdatedAt(),
+                    existing.emailVerified()
             );
             usersByEmail.put(normalizedEmail, updated);
             usersById.put(existing.id(), updated);
@@ -109,7 +111,8 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.status(),
                     existing.avatarUrl(),
                     existing.avatarPath(),
-                    existing.avatarUpdatedAt()
+                    existing.avatarUpdatedAt(),
+                    existing.emailVerified()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
@@ -130,7 +133,8 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.status(),
                     existing.avatarUrl(),
                     existing.avatarPath(),
-                    existing.avatarUpdatedAt()
+                    existing.avatarUpdatedAt(),
+                    existing.emailVerified()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
@@ -151,7 +155,8 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     status != null ? status : AccountStatus.ACTIVE,
                     existing.avatarUrl(),
                     existing.avatarPath(),
-                    existing.avatarUpdatedAt()
+                    existing.avatarUpdatedAt(),
+                    existing.emailVerified()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
@@ -172,10 +177,79 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.status(),
                     avatarUrl,
                     avatarPath,
-                    avatarUpdatedAt
+                    avatarUpdatedAt,
+                    existing.emailVerified()
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);
+        }
+    }
+
+    @Override
+    public void updateEmailVerificationOtp(Long userId, String otpHash, Instant expiresAt, Instant sentAt) {
+        UserAccount existing = usersById.get(userId);
+        if (existing != null) {
+            verificationByUserId.put(userId, new EmailVerificationState(
+                    userId,
+                    existing.fullName(),
+                    existing.email(),
+                    existing.emailVerified(),
+                    otpHash,
+                    expiresAt,
+                    sentAt
+            ));
+        }
+    }
+
+    @Override
+    public Optional<EmailVerificationState> findEmailVerificationState(String normalizedEmail) {
+        UserAccount existing = usersByEmail.get(normalizedEmail);
+        if (existing == null) {
+            return Optional.empty();
+        }
+        EmailVerificationState state = verificationByUserId.get(existing.id());
+        if (state != null) {
+            return Optional.of(new EmailVerificationState(
+                    existing.id(),
+                    existing.fullName(),
+                    existing.email(),
+                    existing.emailVerified(),
+                    state.otpHash(),
+                    state.expiresAt(),
+                    state.sentAt()
+            ));
+        }
+        return Optional.of(new EmailVerificationState(
+                existing.id(),
+                existing.fullName(),
+                existing.email(),
+                existing.emailVerified(),
+                null,
+                null,
+                null
+        ));
+    }
+
+    @Override
+    public void markEmailVerified(Long userId) {
+        UserAccount existing = usersById.get(userId);
+        if (existing != null) {
+            UserAccount updated = new UserAccount(
+                    existing.id(),
+                    existing.fullName(),
+                    existing.email(),
+                    existing.passwordHash(),
+                    existing.createdAt(),
+                    existing.role(),
+                    existing.status(),
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt(),
+                    true
+            );
+            usersByEmail.put(existing.email(), updated);
+            usersById.put(userId, updated);
+            verificationByUserId.remove(userId);
         }
     }
 }

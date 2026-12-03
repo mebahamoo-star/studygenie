@@ -39,7 +39,8 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.getStatus(),
                 student.getAvatarUrl(),
                 student.getAvatarPath(),
-                student.getAvatarUpdatedAt() != null ? student.getAvatarUpdatedAt().toInstant(ZoneOffset.UTC) : null
+                student.getAvatarUpdatedAt() != null ? student.getAvatarUpdatedAt().toInstant(ZoneOffset.UTC) : null,
+                student.isEmailVerified()
         );
     }
 
@@ -76,6 +77,7 @@ public class JpaUserAccountStore implements UserAccountStore {
                 .authProvider("LOCAL")
                 .role(Role.STUDENT)
                 .status(AccountStatus.ACTIVE)
+                .emailVerified(false)
                 .build();
         try {
             Student saved = studentRepository.saveAndFlush(student);
@@ -103,6 +105,10 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.setAvatarUrl(avatarUrl);
                 changed = true;
             }
+            if (!student.isEmailVerified()) {
+                student.setEmailVerified(true);
+                changed = true;
+            }
             if (changed) {
                 student = studentRepository.save(student);
             }
@@ -123,6 +129,7 @@ public class JpaUserAccountStore implements UserAccountStore {
                 .longestStreakDays(0)
                 .role(Role.STUDENT)
                 .status(AccountStatus.ACTIVE)
+                .emailVerified(true)
                 .build();
 
         Student saved = studentRepository.saveAndFlush(newStudent);
@@ -179,6 +186,40 @@ public class JpaUserAccountStore implements UserAccountStore {
     public void updateStatus(Long userId, AccountStatus status) {
         studentRepository.findById(userId).ifPresent(student -> {
             student.setStatus(status != null ? status : AccountStatus.ACTIVE);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateEmailVerificationOtp(Long userId, String otpHash, Instant expiresAt, Instant sentAt) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setVerificationOtpHash(otpHash);
+            student.setVerificationOtpExpiresAt(expiresAt != null ? LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC) : null);
+            student.setVerificationOtpSentAt(sentAt != null ? LocalDateTime.ofInstant(sentAt, ZoneOffset.UTC) : null);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public Optional<EmailVerificationState> findEmailVerificationState(String normalizedEmail) {
+        return studentRepository.findByEmail(normalizedEmail).map(student -> new EmailVerificationState(
+                student.getId(),
+                student.getFullName(),
+                student.getEmail(),
+                student.isEmailVerified(),
+                student.getVerificationOtpHash(),
+                student.getVerificationOtpExpiresAt() != null ? student.getVerificationOtpExpiresAt().toInstant(ZoneOffset.UTC) : null,
+                student.getVerificationOtpSentAt() != null ? student.getVerificationOtpSentAt().toInstant(ZoneOffset.UTC) : null
+        ));
+    }
+
+    @Override
+    public void markEmailVerified(Long userId) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setEmailVerified(true);
+            student.setVerificationOtpHash(null);
+            student.setVerificationOtpExpiresAt(null);
+            student.setVerificationOtpSentAt(null);
             studentRepository.saveAndFlush(student);
         });
     }

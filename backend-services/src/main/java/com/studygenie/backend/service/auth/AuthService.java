@@ -10,6 +10,7 @@ import com.studygenie.backend.security.JwtService;
 import com.studygenie.backend.security.RefreshTokenGenerator;
 import com.studygenie.backend.service.auth.inmemory.InMemoryPasswordResetTokenStore;
 import com.studygenie.backend.service.email.EmailService;
+import com.studygenie.backend.service.email.EmailValidationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,6 +28,8 @@ import java.util.Locale;
 public class AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final long EMAIL_OTP_EXPIRATION_MINUTES = 10L;
+    private static final long EMAIL_RESEND_COOLDOWN_SECONDS = 60L;
 
     private final UserAccountStore userStore;
     private final RefreshTokenStore refreshStore;
@@ -36,6 +39,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final LoginAttemptService loginAttemptService;
     private final EmailService emailService;
+    private final EmailValidationService emailValidationService;
     private final Clock clock;
     private final long passwordResetExpirationMinutes;
 
@@ -43,7 +47,16 @@ public class AuthService {
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, Clock clock) {
         this(userStore, refreshStore, new InMemoryPasswordResetTokenStore(), jwtService,
-                refreshTokenGenerator, passwordEncoder, loginAttemptService, null, clock, 15L);
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, null, null, clock, 15L);
+    }
+
+    public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
+                       PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
+                       RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
+                       LoginAttemptService loginAttemptService, EmailService emailService,
+                       Clock clock, long passwordResetExpirationMinutes) {
+        this(userStore, refreshStore, passwordResetTokenStore, jwtService,
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService, null, clock, passwordResetExpirationMinutes);
     }
 
     @Autowired
@@ -51,6 +64,7 @@ public class AuthService {
                        PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, EmailService emailService,
+                       EmailValidationService emailValidationService,
                        Clock clock,
                        @Value("${auth.password-reset.expiration-minutes:15}") long passwordResetExpirationMinutes) {
         this.userStore = userStore;
@@ -61,6 +75,7 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.loginAttemptService = loginAttemptService;
         this.emailService = emailService;
+        this.emailValidationService = emailValidationService;
         this.clock = clock;
         this.passwordResetExpirationMinutes = passwordResetExpirationMinutes;
     }
@@ -69,13 +84,87 @@ public class AuthService {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
-    public AuthResponse register(RegisterRequest request) {
+    public RegisterResponse register(RegisterRequest request) {
         String normalizedEmail = normalize(request.email());
+        if (emailValidationService != null) {
+            emailValidationService.validateEmailAndDomain(normalizedEmail);
+        }
+
         String hash = passwordEncoder.encode(request.password());
-        
         UserAccount user = userStore.create(request.fullName(), normalizedEmail, hash);
-        
-        return issueTokens(user, false);
+        issueAndSendVerificationOtp(user.id(), user.email(), user.fullName());
+
+        return new RegisterResponse(
+                true,
+                user.email(),
+                "Verification code sent to your email. Please enter the 6-digit code to activate your account."
+        );
+    }
+
+    public AuthResponse verifyEmail(VerifyEmailRequest request) {
+        String normalizedEmail = normalize(request.email());
+        UserAccountStore.EmailVerificationState state = userStore.findEmailVerificationState(normalizedEmail)
+                .orElseThrow(() -> new BadRequestException("Invalid or expired verification code", "INVALID_OTP"));
+
+        if (state.emailVerified()) {
+            UserAccount verifiedUser = userStore.findById(state.userId())
+                    .orElseThrow(() -> new BadRequestException("Account not found"));
+            return issueTokens(verifiedUser, false);
+        }
+
+        if (state.otpHash() == null || state.expiresAt() == null) {
+            throw new BadRequestException("No active verification code found. Please request a new code.", "INVALID_OTP");
+        }
+
+        if (state.expiresAt().isBefore(clock.instant())) {
+            throw new BadRequestException("Verification code has expired. Please request a new code.", "OTP_EXPIRED");
+        }
+
+        String submittedHash = refreshTokenGenerator.hashToken(normalizedEmail + ":" + request.otp().trim());
+        if (!MessageDigest.isEqual(
+                submittedHash.getBytes(StandardCharsets.UTF_8),
+                state.otpHash().getBytes(StandardCharsets.UTF_8))) {
+            throw new BadRequestException("Invalid verification code", "INVALID_OTP");
+        }
+
+        userStore.markEmailVerified(state.userId());
+        UserAccount verifiedUser = userStore.findById(state.userId())
+                .orElseThrow(() -> new BadRequestException("Account not found"));
+        return issueTokens(verifiedUser, false);
+    }
+
+    public void resendVerification(ResendVerificationRequest request) {
+        String normalizedEmail = normalize(request.email());
+        if (emailValidationService != null) {
+            emailValidationService.validateEmailAndDomain(normalizedEmail);
+        }
+
+        UserAccountStore.EmailVerificationState state = userStore.findEmailVerificationState(normalizedEmail)
+                .orElseThrow(() -> new BadRequestException("No account found for this email address", "ACCOUNT_NOT_FOUND"));
+
+        if (state.emailVerified()) {
+            throw new BadRequestException("This email address is already verified. Please log in.", "ALREADY_VERIFIED");
+        }
+
+        Instant now = clock.instant();
+        if (state.sentAt() != null && state.sentAt().plusSeconds(EMAIL_RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+            throw new TooManyRequestsException("Please wait 60 seconds before requesting another verification code.", "RESEND_COOLDOWN");
+        }
+
+        issueAndSendVerificationOtp(state.userId(), state.email(), state.fullName());
+    }
+
+    private void issueAndSendVerificationOtp(Long userId, String normalizedEmail, String fullName) {
+        String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+        String otpHash = refreshTokenGenerator.hashToken(normalizedEmail + ":" + code);
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(EMAIL_OTP_EXPIRATION_MINUTES, ChronoUnit.MINUTES);
+
+        userStore.updateEmailVerificationOtp(userId, otpHash, expiresAt, now);
+
+        if (emailService != null) {
+            emailService.sendVerificationOtpEmail(normalizedEmail, fullName, code);
+        }
     }
 
     public AuthResponse login(LoginRequest request, String remoteAddr) {
@@ -104,6 +193,10 @@ public class AuthService {
         if (user.status() == AccountStatus.SUSPENDED) {
             refreshStore.revokeAllForUser(user.id());
             throw new ForbiddenException("Account is suspended");
+        }
+
+        if (!user.emailVerified()) {
+            throw new ForbiddenException("Please verify your email address before logging in.", "EMAIL_NOT_VERIFIED");
         }
 
         loginAttemptService.loginSucceeded(attemptKey);
