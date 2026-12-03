@@ -215,16 +215,20 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
       </QueryClientProvider>
     );
 
+    // Click "I'm Ready!" on the intro screen and fast-forward through the 3-2-1-GO countdown
+    const readyBtn = await screen.findByRole("button", { name: /I'm Ready/i });
+    fireEvent.click(readyBtn);
+
     // Question 1: pick wrong option "Union"
-    const unionBtn = await screen.findByText("Union");
+    const unionBtn = await screen.findByText("Union", {}, { timeout: 5000 });
     fireEvent.click(unionBtn);
-    await screen.findByText("Not quite.");
+    await screen.findByText(/Not quite\./);
     fireEvent.click(screen.getByRole("button", { name: /^Next$/i }));
 
     // Question 2: pick right option "Data Definition"
     const ddlBtn = await screen.findByText("Data Definition");
     fireEvent.click(ddlBtn);
-    await screen.findByText("Correct!");
+    await screen.findByText(/Correct!/);
     fireEvent.click(screen.getByRole("button", { name: /See results/i }));
 
     // Review wrong answers + Retry Wrong Only (1)
@@ -242,7 +246,7 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
       expect(screen.getByText("What is INNER JOIN?")).toBeInTheDocument();
       expect(screen.getByText("1 / 1")).toBeInTheDocument();
     });
-  });
+  }, 10000);
 
   it("advances to the next flashcard immediately without waiting for slow server sync", async () => {
     const course = { id: 30, name: "Networks", status: "ready" as const, topics: [{ id: 3, name: "TCP/IP" }] };

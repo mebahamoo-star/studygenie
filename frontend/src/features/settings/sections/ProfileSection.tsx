@@ -7,9 +7,9 @@ import {
   Crop,
   GraduationCap,
   Landmark,
+  Loader2,
   Lock,
   Save,
-  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { SettingsCard } from "../components/SettingsCard";
@@ -50,13 +50,12 @@ export function ProfileSection({
   const schema = useMemo(() => createProfileSchema(t), [t]);
 
   const {
-    register,
     handleSubmit,
     watch,
     setValue,
     reset,
     setError,
-    formState: { errors, isDirty, isSubmitting },
+    formState: { errors, isSubmitting },
   } = useForm<ProfileFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -70,15 +69,24 @@ export function ProfileSection({
       displayName: profile.displayName,
       avatarUrl: profile.avatarUrl,
     });
-  }, [profile, reset]);
-
-  useEffect(() => {
-    onDirtyChange("profile", isDirty);
-    return () => onDirtyChange("profile", false);
-  }, [isDirty, onDirtyChange]);
+  }, [profile.displayName, profile.avatarUrl, reset]);
 
   const currentAvatarUrl = watch("avatarUrl");
   const currentDisplayName = watch("displayName");
+
+  const hasChanges = useMemo(() => {
+    const trimmedCurrent = (currentDisplayName ?? "").trim();
+    const trimmedSaved = (profile.displayName ?? "").trim();
+    const nameChanged =
+      trimmedCurrent.length > 0 && trimmedCurrent !== trimmedSaved;
+    const avatarChanged = currentAvatarUrl !== profile.avatarUrl;
+    return nameChanged || avatarChanged;
+  }, [currentDisplayName, profile.displayName, currentAvatarUrl, profile.avatarUrl]);
+
+  useEffect(() => {
+    onDirtyChange("profile", hasChanges);
+    return () => onDirtyChange("profile", false);
+  }, [hasChanges, onDirtyChange]);
 
   const resolvedAcademicAffiliation = useMemo(() => {
     const uni = UNIVERSITIES_CATALOG.find((u) => u.id === profile.universityId);
@@ -134,17 +142,21 @@ export function ProfileSection({
   };
 
   const onSubmit = async (values: ProfileFormValues) => {
+    const trimmedName = values.displayName.trim();
     try {
       await onSaveProfile({
         ...profile,
-        displayName: values.displayName.trim(),
+        displayName: trimmedName,
         universityId: profile.universityId,
         collegeId: profile.collegeId,
         avatarUrl: values.avatarUrl,
       });
-      reset(values);
+      reset({
+        displayName: trimmedName,
+        avatarUrl: values.avatarUrl,
+      });
       onDirtyChange("profile", false);
-      onShowToast("success", t("toasts.profileSaved"));
+      onShowToast("success", "Profile updated ✅");
     } catch (err) {
       const apiErr = err as NormalizedApiError;
       if (apiErr.fieldErrors) {
@@ -179,10 +191,14 @@ export function ProfileSection({
         footer={
           <button
             type="submit"
-            disabled={!isDirty || isSubmitting}
-            className="inline-flex items-center gap-2 rounded-[12px] bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-all duration-150 hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+            disabled={!hasChanges || isSubmitting}
+            className="inline-flex items-center gap-2 rounded-[12px] bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-all duration-150 hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
           >
-            <Save className="h-4 w-4" aria-hidden="true" />
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="h-4 w-4" aria-hidden="true" />
+            )}
             <span>
               {isSubmitting ? t("page.saving") : t("page.saveChanges")}
             </span>
@@ -264,116 +280,70 @@ export function ProfileSection({
           <input
             id="profile-display-name"
             type="text"
+            value={currentDisplayName ?? ""}
+            onChange={(e) =>
+              setValue("displayName", e.target.value, {
+                shouldDirty: true,
+                shouldValidate: true,
+              })
+            }
             placeholder={t("profile.displayNamePlaceholder")}
-            {...register("displayName")}
-            className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 sm:w-72"
+            className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-80"
           />
         </SettingRow>
 
-        {/* Read-only Email Row with Lock Icon */}
+        {/* University Email Row */}
         <SettingRow
           id="profile-email-readonly"
           label={t("profile.emailLabel")}
           helperText={t("profile.emailHelper")}
-          badge={
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              {t("page.readOnly")}
-            </span>
-          }
         >
-          <div className="flex w-full items-center justify-between gap-2 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-500 sm:w-72">
-            <span className="truncate">{profile.email}</span>
+          <div className="flex w-full items-center justify-between gap-2 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 sm:w-80">
+            <span className="truncate" title={profile.email}>
+              {profile.email}
+            </span>
             <Lock className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
           </div>
         </SettingRow>
-      </SettingsCard>
 
-      {/* Card 2: Permanently Locked Academic Affiliation */}
-      <SettingsCard
-        title={t("profile.academicCardTitle")}
-        description={t("profile.academicCardDescription")}
-        headerAction={
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
-            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t("profile.academicLockedBadge")}</span>
-          </span>
-        }
-      >
-        {/* Academic Protection Notice */}
-        <div className="py-4">
-          <div className="flex items-start gap-3 rounded-[12px] border border-amber-200/90 bg-amber-50/70 p-3.5 text-xs leading-relaxed text-amber-900">
-            <ShieldAlert
-              className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
-              aria-hidden="true"
-            />
-            <div>
-              <span className="font-semibold">
-                {t("profile.academicLockedNoticeTitle")}
-              </span>{" "}
-              <span>{t("profile.academicLockedNoticeBody")}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Read-only University Row */}
+        {/* University Row */}
         <SettingRow
           id="profile-university-readonly"
-          label={t("profile.universityLabel")}
-          helperText={t("profile.universityHelper")}
-          badge={
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              {t("page.readOnly")}
-            </span>
-          }
+          label="University"
+          helperText="Your university."
         >
           <div
             id="profile-university-readonly"
-            className="flex w-full items-center justify-between gap-2 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-600 sm:w-80 select-none"
+            title={resolvedAcademicAffiliation.universityLabel}
+            className="flex w-full items-center gap-2.5 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 sm:w-80"
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <Landmark
-                className="h-4 w-4 shrink-0 text-indigo-600"
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {resolvedAcademicAffiliation.universityLabel}
-              </span>
-            </div>
-            <span className="shrink-0 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-              {t("profile.verifiedBadge")}
+            <Landmark
+              className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400"
+              aria-hidden="true"
+            />
+            <span className="whitespace-normal break-words leading-snug">
+              {resolvedAcademicAffiliation.universityLabel}
             </span>
           </div>
         </SettingRow>
 
-        {/* Read-only College Row */}
+        {/* College / Faculty Row */}
         <SettingRow
           id="profile-college-readonly"
-          label={t("profile.collegeLabel")}
-          helperText={t("profile.collegeHelper")}
-          badge={
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              {t("page.readOnly")}
-            </span>
-          }
+          label="College / Faculty"
+          helperText="Your college or faculty."
         >
           <div
             id="profile-college-readonly"
-            className="flex w-full items-center justify-between gap-2 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-600 sm:w-80 select-none"
+            title={resolvedAcademicAffiliation.collegeLabel}
+            className="flex w-full items-center gap-2.5 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 sm:w-80"
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <GraduationCap
-                className="h-4 w-4 shrink-0 text-indigo-600"
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {resolvedAcademicAffiliation.collegeLabel}
-              </span>
-            </div>
-            <span className="shrink-0 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-              {t("profile.verifiedBadge")}
+            <GraduationCap
+              className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400"
+              aria-hidden="true"
+            />
+            <span className="whitespace-normal break-words leading-snug">
+              {resolvedAcademicAffiliation.collegeLabel}
             </span>
           </div>
         </SettingRow>

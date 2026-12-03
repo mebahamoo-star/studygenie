@@ -177,6 +177,16 @@ function RoutePreloader() {
   return null;
 }
 
+function LocalizedToaster() {
+  const { lang } = useApp();
+  return (
+    <Toaster
+      dir={lang === "ar" ? "rtl" : "ltr"}
+      position={lang === "ar" ? "bottom-left" : "bottom-right"}
+    />
+  );
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
@@ -188,7 +198,7 @@ function RootComponent() {
           <Outlet />
           <GenieAssistant />
           <GenieFloatButton />
-          <Toaster position="top-center" />
+          <LocalizedToaster />
         </GenieProvider>
       </AppProvider>
     </QueryClientProvider>

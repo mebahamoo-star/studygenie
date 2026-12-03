@@ -1,6 +1,7 @@
 export type SettingsTabId =
   | "profile"
   | "study"
+  | "pomodoro"
   | "notifications"
   | "privacy"
   | "data";
@@ -8,12 +9,13 @@ export type SettingsTabId =
 export const VALID_SETTINGS_TABS: SettingsTabId[] = [
   "profile",
   "study",
+  "pomodoro",
   "notifications",
   "privacy",
   "data",
 ];
 
-export const DEFAULT_SETTINGS_TAB: SettingsTabId = "study";
+export const DEFAULT_SETTINGS_TAB: SettingsTabId = "profile";
 
 export function parseSettingsTabFromUrl(pathname: string): SettingsTabId {
   const segments = pathname.split("/").filter(Boolean);
@@ -33,6 +35,7 @@ export type SectionId =
   | "profile"
   | "security"
   | "studyPreferences"
+  | "pomodoro"
   | "notifications"
   | "privacy"
   | "courses"

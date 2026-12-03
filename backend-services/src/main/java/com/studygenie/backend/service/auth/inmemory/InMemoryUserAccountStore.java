@@ -92,6 +92,24 @@ public class InMemoryUserAccountStore implements UserAccountStore {
     }
 
     @Override
+    public void updateFullName(Long userId, String fullName) {
+        UserAccount existing = usersById.get(userId);
+        if (existing != null) {
+            UserAccount updated = new UserAccount(
+                    existing.id(),
+                    fullName,
+                    existing.email(),
+                    existing.passwordHash(),
+                    existing.createdAt(),
+                    existing.role(),
+                    existing.status()
+            );
+            usersByEmail.put(existing.email(), updated);
+            usersById.put(userId, updated);
+        }
+    }
+
+    @Override
     public void updateRole(Long userId, Role role) {
         UserAccount existing = usersById.get(userId);
         if (existing != null) {

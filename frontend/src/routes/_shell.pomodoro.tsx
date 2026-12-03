@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Settings,
   SkipForward,
   Sparkles,
   Trophy,
@@ -34,6 +35,9 @@ import { pageHead } from "@/lib/head";
 import { playCelebrationSound, playPointEarnedSound } from "@/lib/sound";
 import { getActiveCourse, getUserStoragePrefix } from "@/lib/courses-util";
 import { cn } from "@/lib/utils";
+import { usePomodoroSettings } from "@/features/settings/hooks/usePomodoroSettings";
+import appI18n from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 
 export const Route = createFileRoute("/_shell/pomodoro")({
   head: pageHead("Pomodoro Focus", "Focus in 25-minute rounds and earn XP with 30-minute milestone breaks."),
@@ -72,13 +76,21 @@ const LONG_BREAK_MOTIVATIONS = [
 
 export function Pomodoro() {
   const { addPoints } = useApp();
+  const { t } = useTranslation("translation", { i18n: appI18n });
+  const { settings: pomoSettings, saveSettings: savePomoSettings } = usePomodoroSettings();
+  const focusSeconds = pomoSettings.focusMinutes * 60;
+  const shortBreakSeconds = pomoSettings.shortBreakMinutes * 60;
+  const longBreakSeconds = pomoSettings.longBreakMinutes * 60;
+  const sessionsCount = pomoSettings.sessionsBeforeLongBreak;
+
   const [mode, setMode] = useState<PomodoroMode>("focus");
-  const [left, setLeft] = useState<number>(FOCUS_SECONDS);
+  const [left, setLeft] = useState<number>(focusSeconds);
   const [running, setRunning] = useState<boolean>(false);
-  const [roundsCompleted, setRoundsCompleted] = useState<number>(0); // 0 to 4 within current cycle
+  const [pendingNextSessionNote, setPendingNextSessionNote] = useState<boolean>(false);
+  const [roundsCompleted, setRoundsCompleted] = useState<number>(0); // 0 to sessionsCount within current cycle
   const [totalCompleted, setTotalCompleted] = useState<number>(0);
   const [courseName, setCourseName] = useState<string>("Study Session");
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const soundEnabled = pomoSettings.soundEnabled;
   const [motivationIdx, setMotivationIdx] = useState<number>(0);
   const [celebrationModalOpen, setCelebrationModalOpen] = useState<boolean>(false);
   const [celebrationDetails, setCelebrationDetails] = useState<{
@@ -99,6 +111,36 @@ export function Pomodoro() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const isFinishingRef = useRef<boolean>(false);
+  const prevDurationsRef = useRef({
+    focusSeconds,
+    shortBreakSeconds,
+    longBreakSeconds,
+  });
+
+  // Apply updated Pomodoro settings cleanly
+  useEffect(() => {
+    const prev = prevDurationsRef.current;
+    const changed =
+      prev.focusSeconds !== focusSeconds ||
+      prev.shortBreakSeconds !== shortBreakSeconds ||
+      prev.longBreakSeconds !== longBreakSeconds;
+
+    if (!changed) return;
+    prevDurationsRef.current = {
+      focusSeconds,
+      shortBreakSeconds,
+      longBreakSeconds,
+    };
+
+    if (running) {
+      setPendingNextSessionNote(true);
+    } else {
+      setPendingNextSessionNote(false);
+      if (mode === "focus") setLeft(focusSeconds);
+      else if (mode === "short_break") setLeft(shortBreakSeconds);
+      else setLeft(longBreakSeconds);
+    }
+  }, [focusSeconds, shortBreakSeconds, longBreakSeconds, running, mode]);
 
   // Load active course and user's saved Pomodoro rounds
   useEffect(() => {
@@ -128,7 +170,9 @@ export function Pomodoro() {
     } catch {}
 
     if (typeof window !== "undefined") {
-      audioRef.current = new Audio("/sounds/point-earned.mp3");
+      const audio = new Audio("/sounds/point-earned.mp3");
+      audio.volume = Math.max(0, Math.min(1, pomoSettings.soundVolume / 100));
+      audioRef.current = audio;
     }
   }, []);
 
@@ -170,11 +214,12 @@ export function Pomodoro() {
     if (isFinishingRef.current) return;
     isFinishingRef.current = true;
     setRunning(false);
+    setPendingNextSessionNote(false);
 
     if (mode === "focus") {
-      const nextRound = (roundsCompleted % 4) + 1;
+      const nextRound = (roundsCompleted % sessionsCount) + 1;
       const nextTotal = totalCompleted + 1;
-      const isMilestone = nextRound === 4;
+      const isMilestone = nextRound === sessionsCount;
       const pts = isMilestone ? 50 : 25;
 
       setRoundsCompleted(nextRound);
@@ -189,6 +234,9 @@ export function Pomodoro() {
       // Play celebration sound
       if (soundEnabled) {
         try {
+          if (audioRef.current) {
+            audioRef.current.volume = Math.max(0, Math.min(1, pomoSettings.soundVolume / 100));
+          }
           if (isMilestone) {
             playCelebrationSound("fanfare");
           } else {
@@ -197,23 +245,27 @@ export function Pomodoro() {
         } catch {}
       }
 
+      if (
+        pomoSettings.browserNotifications &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("Focus round complete!", {
+          body: isMilestone
+            ? `Milestone achieved! Time for your ${pomoSettings.longBreakMinutes}-minute long break.`
+            : `Great job! Take a ${pomoSettings.shortBreakMinutes}-minute break.`,
+        });
+      }
+
       // Configure Celebration Modal
       let title = `Round ${nextRound} Complete! 🎉`;
-      let message = `Great work! You've successfully finished 25 minutes of focused study.`;
+      let message = `Great work! You've successfully finished ${pomoSettings.focusMinutes} minutes of focused study.`;
       let motivation = SHORT_BREAK_MOTIVATIONS[Math.floor(Math.random() * SHORT_BREAK_MOTIVATIONS.length)];
 
-      if (nextRound === 1) {
-        title = "Round 1 Smashed! ⚡";
-        message = "Fantastic start to your study session! Take 5 minutes to relax your mind and eyes.";
-      } else if (nextRound === 2) {
-        title = "Round 2 Complete! 🚀";
-        message = "Halfway through this 4-round cycle! Keep this great rhythm going. Take a 5-minute break.";
-      } else if (nextRound === 3) {
-        title = "Round 3 Crushed! 🔥";
-        message = "You are in deep flow state! Just 1 more round to reach the 4-round milestone and unlock your 30-minute break.";
-      } else if (isMilestone) {
-        title = "🏆 4-ROUND MILESTONE ACHIEVED!";
-        message = "Incredible dedication! You have completed 4 full Pomodoro rounds (100 minutes of deep focus). Your brain deserves a complete reset. Enjoy a 30-minute long break!";
+      if (isMilestone) {
+        title = `🏆 ${sessionsCount}-ROUND MILESTONE ACHIEVED!`;
+        message = `Incredible dedication! You have completed ${sessionsCount} full Pomodoro rounds. Enjoy a ${pomoSettings.longBreakMinutes}-minute long break!`;
         motivation = LONG_BREAK_MOTIVATIONS[Math.floor(Math.random() * LONG_BREAK_MOTIVATIONS.length)];
       }
 
@@ -226,8 +278,20 @@ export function Pomodoro() {
         points: pts,
       });
 
-      setCelebrationModalOpen(true);
-      toast.success(isMilestone ? "🏆 4 Rounds Complete! +50 Points & 30-Min Break!" : `+${pts} Points! Round ${nextRound} Complete ✨`);
+      toast.success(
+        isMilestone
+          ? `🏆 ${sessionsCount} Rounds Complete! +50 Points & ${pomoSettings.longBreakMinutes}-Min Break!`
+          : `+${pts} Points! Round ${nextRound} Complete ✨`
+      );
+
+      if (pomoSettings.autoStartBreaks) {
+        const nextBreakMode: PomodoroMode = isMilestone ? "long_break" : "short_break";
+        setMode(nextBreakMode);
+        setLeft(isMilestone ? longBreakSeconds : shortBreakSeconds);
+        setRunning(true);
+      } else {
+        setCelebrationModalOpen(true);
+      }
     } else {
       // Break session finished
       if (soundEnabled) {
@@ -236,18 +300,31 @@ export function Pomodoro() {
         } catch {}
       }
 
+      if (
+        pomoSettings.browserNotifications &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("Break complete!", {
+          body: `Ready for your ${pomoSettings.focusMinutes}-minute focus session.`,
+        });
+      }
+
       if (mode === "long_break") {
-        // Reset 4-round cycle for the next set
         setRoundsCompleted(0);
         persistRounds(0, totalCompleted);
-        toast.info("Long break complete! You're refreshed and ready for a new 4-round cycle! 🚀", { duration: 6000 });
+        toast.info(`Long break complete! Ready for a new ${sessionsCount}-round cycle! 🚀`, { duration: 6000 });
       } else {
         toast.info(`Break finished! Ready for Round ${roundsCompleted + 1}? Let's do this! ✨`, { duration: 5000 });
       }
 
       // Switch back to focus
       setMode("focus");
-      setLeft(FOCUS_SECONDS);
+      setLeft(focusSeconds);
+      if (pomoSettings.autoStartNextFocus) {
+        setRunning(true);
+      }
     }
 
     setTimeout(() => {
@@ -259,13 +336,14 @@ export function Pomodoro() {
   const switchMode = (newMode: PomodoroMode) => {
     isFinishingRef.current = false;
     setRunning(false);
+    setPendingNextSessionNote(false);
     setMode(newMode);
     if (newMode === "focus") {
-      setLeft(FOCUS_SECONDS);
+      setLeft(focusSeconds);
     } else if (newMode === "short_break") {
-      setLeft(SHORT_BREAK_SECONDS);
+      setLeft(shortBreakSeconds);
     } else if (newMode === "long_break") {
-      setLeft(LONG_BREAK_SECONDS);
+      setLeft(longBreakSeconds);
     }
   };
 
@@ -285,22 +363,24 @@ export function Pomodoro() {
   const handleReset = () => {
     isFinishingRef.current = false;
     setRunning(false);
+    setPendingNextSessionNote(false);
     if (mode === "focus") {
-      setLeft(FOCUS_SECONDS);
+      setLeft(focusSeconds);
     } else if (mode === "short_break") {
-      setLeft(SHORT_BREAK_SECONDS);
+      setLeft(shortBreakSeconds);
     } else {
-      setLeft(LONG_BREAK_SECONDS);
+      setLeft(longBreakSeconds);
     }
   };
 
-  // Reset entire 4-round cycle
+  // Reset entire cycle
   const handleResetCycle = () => {
-    if (window.confirm("Reset your current 4-round Pomodoro cycle back to Round 1?")) {
+    if (window.confirm(`Reset your current ${sessionsCount}-round Pomodoro cycle back to Round 1?`)) {
       setRunning(false);
+      setPendingNextSessionNote(false);
       setRoundsCompleted(0);
       setMode("focus");
-      setLeft(FOCUS_SECONDS);
+      setLeft(focusSeconds);
       persistRounds(0, totalCompleted);
       toast.info("Pomodoro cycle reset to Round 1");
     }
@@ -314,7 +394,7 @@ export function Pomodoro() {
   };
 
   // Total duration of current mode
-  const totalDuration = mode === "focus" ? FOCUS_SECONDS : mode === "short_break" ? SHORT_BREAK_SECONDS : LONG_BREAK_SECONDS;
+  const totalDuration = mode === "focus" ? focusSeconds : mode === "short_break" ? shortBreakSeconds : longBreakSeconds;
   const progressPercent = ((totalDuration - left) / totalDuration) * 100;
 
   const mm = String(Math.floor(left / 60)).padStart(2, "0");
@@ -332,7 +412,7 @@ export function Pomodoro() {
     <div className="mx-auto max-w-3xl space-y-6">
       {/* Page Header */}
       <PageTitle
-        title="Pomodoro Focus"
+        title={t("pomodoro.title")}
         sub={
           courseName && courseName !== "Study Session"
             ? `Target Course: ${courseName} · 4-Round Deep Work Cycles`
@@ -343,12 +423,17 @@ export function Pomodoro() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setSoundEnabled(!soundEnabled)}
+              onClick={() =>
+                savePomoSettings({
+                  ...pomoSettings,
+                  soundEnabled: !soundEnabled,
+                })
+              }
               className="text-xs text-muted-foreground hover:text-foreground gap-1.5"
               title={soundEnabled ? "Mute celebration sounds" : "Enable celebration sounds"}
             >
               {soundEnabled ? <Volume2 className="h-4 w-4 text-primary" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
-              <span className="hidden sm:inline">{soundEnabled ? "Sound On" : "Muted"}</span>
+              <span className="hidden sm:inline">{soundEnabled ? t("pomodoro.soundOn") : t("pomodoro.muted")}</span>
             </Button>
             <Button
               variant="outline"
@@ -356,7 +441,7 @@ export function Pomodoro() {
               onClick={handleResetCycle}
               className="text-xs font-semibold text-muted-foreground hover:text-foreground"
             >
-              Reset Cycle
+              {t("pomodoro.resetCycle")}
             </Button>
           </div>
         }
@@ -452,7 +537,18 @@ export function Pomodoro() {
       </Card>
 
       {/* MAIN TIMER CARD */}
-      <Card className="flex flex-col items-center py-10 shadow-soft">
+      <Card className="relative flex flex-col items-center py-10 shadow-soft">
+        {/* Shortcut Gear Button to /settings/pomodoro */}
+        <Link
+          to="/settings/$tab"
+          params={{ tab: "pomodoro" }}
+          aria-label="Pomodoro settings"
+          title="Pomodoro settings"
+          className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/25 bg-indigo-500/10 text-indigo-600 transition hover:bg-indigo-500/20 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:text-indigo-400 dark:hover:text-indigo-300"
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </Link>
+
         {/* Mode Selector Buttons */}
         <div className="mb-8 flex flex-wrap items-center justify-center gap-2 rounded-2xl border bg-muted/40 p-1.5">
           <button
@@ -465,7 +561,7 @@ export function Pomodoro() {
             )}
           >
             <Flame className="h-3.5 w-3.5" />
-            Focus (25m)
+            Focus ({pomoSettings.focusMinutes}m)
           </button>
           <button
             onClick={() => switchMode("short_break")}
@@ -477,7 +573,7 @@ export function Pomodoro() {
             )}
           >
             <Coffee className="h-3.5 w-3.5" />
-            Short Break (5m)
+            Short Break ({pomoSettings.shortBreakMinutes}m)
           </button>
           <button
             onClick={() => switchMode("long_break")}
@@ -489,7 +585,7 @@ export function Pomodoro() {
             )}
           >
             <Trophy className="h-3.5 w-3.5" />
-            Long Break (30m)
+            Long Break ({pomoSettings.longBreakMinutes}m)
           </button>
         </div>
 
@@ -531,6 +627,26 @@ export function Pomodoro() {
                 </span>
               </div>
             </ProgressRing>
+
+            <div className="mt-4 flex flex-col items-center gap-1.5">
+              <Link
+                to="/settings/$tab"
+                params={{ tab: "pomodoro" }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-500/20 dark:text-indigo-300"
+              >
+                <Settings className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  {pomoSettings.focusMinutes} / {pomoSettings.shortBreakMinutes} /{" "}
+                  {pomoSettings.longBreakMinutes} · {pomoSettings.sessionsBeforeLongBreak}{" "}
+                  sessions
+                </span>
+              </Link>
+              {pendingNextSessionNote && (
+                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  Changes will apply to your next session.
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-col items-center sm:items-start text-center sm:text-left">

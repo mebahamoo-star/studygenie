@@ -238,6 +238,7 @@ export async function fetchApi<T = any>(
     endpoint.includes("/api/auth/login") ||
     endpoint.includes("/api/auth/register") ||
     endpoint.includes("/api/auth/forgot-password") ||
+    endpoint.includes("/api/auth/verify-reset-code") ||
     endpoint.includes("/api/auth/reset-password");
 
   if (response.status === 401 && !isNoRefreshAuthEndpoint) {

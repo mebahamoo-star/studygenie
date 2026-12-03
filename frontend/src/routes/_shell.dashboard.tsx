@@ -30,8 +30,6 @@ import {
 
   LoaderCircle,
 
-  Pencil,
-
   Play,
 
   Plus,
@@ -68,12 +66,6 @@ import { ProgressRing } from "@/components/ProgressRing";
 import { Button } from "@/components/ui/button";
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-
-import { Label } from "@/components/ui/label";
-
-import { Slider } from "@/components/ui/slider";
-
-import { Switch } from "@/components/ui/switch";
 
 import { useApp } from "@/lib/app-state";
 
@@ -275,8 +267,6 @@ function Dashboard() {
   const [checklistDateLabel, setChecklistDateLabel] = useState<string>("Today");
 
   const [enrolledCount, setEnrolledCount] = useState<number>(0);
-
-  const [open, setOpen] = useState(false);
 
   const [exams, setExams] = useState<Exam[]>([]);
 
@@ -2417,22 +2407,6 @@ function Dashboard() {
 
             )}
 
-            <Button
-
-              variant="outline"
-
-              size="sm"
-
-              onClick={() => setOpen(true)}
-
-              className="gap-1 text-xs font-semibold"
-
-            >
-
-              <Pencil className="h-3.5 w-3.5" /> Adjust
-
-            </Button>
-
             {hasPlans && hasMaterials && (
 
               <Button size="sm" variant="secondary" asChild className="text-xs font-semibold">
@@ -3363,44 +3337,6 @@ function Dashboard() {
         )}
 
       </div>
-
-
-
-      {/* SCHEDULE DIALOG */}
-
-      <Dialog open={open} onOpenChange={setOpen}>
-
-        <DialogContent className="rounded-2xl">
-
-          <DialogHeader>
-
-            <DialogTitle className="font-display text-2xl">Adjust my schedule</DialogTitle>
-
-          </DialogHeader>
-
-          <div className="grid gap-5 py-2">
-
-            <div className="grid gap-3">
-
-              <Label>Daily study time</Label>
-
-              <Slider defaultValue={[2]} max={6} step={0.5} />
-
-            </div>
-
-            <div className="flex items-center justify-between">
-
-              <Label>Study on weekends</Label>
-
-              <Switch defaultChecked />
-
-            </div>
-
-          </div>
-
-        </DialogContent>
-
-      </Dialog>
 
 
 

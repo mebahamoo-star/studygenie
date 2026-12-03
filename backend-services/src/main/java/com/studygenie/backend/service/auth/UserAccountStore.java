@@ -15,6 +15,13 @@ public interface UserAccountStore {
     UserAccount findOrCreateOAuthUser(String fullName, String normalizedEmail, String provider, String providerId, String avatarUrl);
     void updatePassword(String normalizedEmail, String newPasswordHash);
 
+    default void updatePasswordById(Long userId, String newPasswordHash) {
+        findById(userId).ifPresent(user -> updatePassword(user.email(), newPasswordHash));
+    }
+
+    default void updateFullName(Long userId, String fullName) {
+    }
+
     default void updateRole(Long userId, Role role) {
     }
 

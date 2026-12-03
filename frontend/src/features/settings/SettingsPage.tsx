@@ -14,7 +14,9 @@ import { PrivacySection } from "./sections/PrivacySection";
 import { CoursesSection } from "./sections/CoursesSection";
 import { LanguageSection } from "./sections/LanguageSection";
 import { DataSection } from "./sections/DataSection";
+import { PomodoroSettingsSection } from "./sections/PomodoroSettingsSection";
 import { useSettings } from "./hooks/useSettings";
+import { settingsApi } from "./api/settingsApi";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useUnsavedChanges } from "./hooks/useUnsavedChanges";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -35,6 +37,7 @@ import {
 const TAB_SECTIONS_MAP: Record<SettingsTabId, SectionId[]> = {
   profile: ["profile", "security"],
   study: ["studyPreferences", "courses"],
+  pomodoro: ["pomodoro"],
   notifications: ["notifications"],
   privacy: ["privacy", "language"],
   data: ["data"],
@@ -63,7 +66,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     if (typeof window !== "undefined") {
       return parseSettingsTabFromUrl(window.location.pathname);
     }
-    return "study";
+    return "profile";
   });
 
   const [isMobileListView, setIsMobileListView] = useState<boolean>(() => {
@@ -263,8 +266,29 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     appCtx?.lang || settings?.languageRegion.language || "en";
   const isRtl = activeLanguage === "ar";
 
+  const effectiveProfile = useMemo<ProfileSettings | null>(() => {
+    if (!settings) return null;
+    return {
+      ...settings.profile,
+      displayName: appCtx?.user?.fullName || settings.profile.displayName,
+      email: appCtx?.user?.email || settings.profile.email,
+    };
+  }, [settings, appCtx?.user?.fullName, appCtx?.user?.email]);
+
   const handleSaveProfile = async (updatedProfile: ProfileSettings) => {
+    await settingsApi.updateProfile({
+      displayName: updatedProfile.displayName,
+      avatarUrl: updatedProfile.avatarUrl,
+    });
     await savePartialSettings({ profile: updatedProfile });
+    await appCtx?.refreshUser?.();
+  };
+
+  const handlePasswordChanged = async () => {
+    if (appCtx?.isAuthenticated && appCtx?.logout) {
+      pushToast("success", "Please log in with your new password");
+      await appCtx.logout();
+    }
   };
 
   const handleSaveStudyPreferences = async (
@@ -340,6 +364,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         ? `${settings.profile.displayName} • ${settings.profile.email || "Verified"}`
         : t("profile.cardDescription"),
       study: `${totalWeeklyHours} hrs/week available`,
+      pomodoro: "Focus, breaks, auto-start & sound alerts",
       notifications: `${activeChannelsCount} channels active • Quiet hours ${
         settings?.notifications?.quietHours?.enabled ? "on" : "off"
       }`,
@@ -390,7 +415,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         return (
           <div className="space-y-6">
             <ProfileSection
-              profile={settings.profile}
+              profile={effectiveProfile ?? settings.profile}
               isRtl={isRtl}
               onSaveProfile={handleSaveProfile}
               onDirtyChange={setSectionDirty}
@@ -399,6 +424,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
             <SecuritySection
               onDirtyChange={setSectionDirty}
               onShowToast={pushToast}
+              onPasswordChanged={handlePasswordChanged}
             />
           </div>
         );
@@ -424,6 +450,14 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
               onShowToast={pushToast}
             />
           </div>
+        );
+
+      case "pomodoro":
+        return (
+          <PomodoroSettingsSection
+            onDirtyChange={setSectionDirty}
+            onShowToast={pushToast}
+          />
         );
 
       case "notifications":

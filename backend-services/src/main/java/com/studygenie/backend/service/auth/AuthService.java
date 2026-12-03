@@ -2,39 +2,67 @@ package com.studygenie.backend.service.auth;
 
 import com.studygenie.backend.dto.auth.*;
 import com.studygenie.backend.entity.enums.AccountStatus;
+import com.studygenie.backend.exception.BadRequestException;
 import com.studygenie.backend.exception.ForbiddenException;
 import com.studygenie.backend.exception.TooManyRequestsException;
 import com.studygenie.backend.exception.UnauthorizedException;
 import com.studygenie.backend.security.JwtService;
 import com.studygenie.backend.security.RefreshTokenGenerator;
+import com.studygenie.backend.service.auth.inmemory.InMemoryPasswordResetTokenStore;
+import com.studygenie.backend.service.email.EmailService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 
 @Service
 public class AuthService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final UserAccountStore userStore;
     private final RefreshTokenStore refreshStore;
+    private final PasswordResetTokenStore passwordResetTokenStore;
     private final JwtService jwtService;
     private final RefreshTokenGenerator refreshTokenGenerator;
     private final PasswordEncoder passwordEncoder;
     private final LoginAttemptService loginAttemptService;
+    private final EmailService emailService;
     private final Clock clock;
+    private final long passwordResetExpirationMinutes;
 
     public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore, JwtService jwtService,
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, Clock clock) {
+        this(userStore, refreshStore, new InMemoryPasswordResetTokenStore(), jwtService,
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, null, clock, 15L);
+    }
+
+    @Autowired
+    public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
+                       PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
+                       RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
+                       LoginAttemptService loginAttemptService, EmailService emailService,
+                       Clock clock,
+                       @Value("${auth.password-reset.expiration-minutes:15}") long passwordResetExpirationMinutes) {
         this.userStore = userStore;
         this.refreshStore = refreshStore;
+        this.passwordResetTokenStore = passwordResetTokenStore;
         this.jwtService = jwtService;
         this.refreshTokenGenerator = refreshTokenGenerator;
         this.passwordEncoder = passwordEncoder;
         this.loginAttemptService = loginAttemptService;
+        this.emailService = emailService;
         this.clock = clock;
+        this.passwordResetExpirationMinutes = passwordResetExpirationMinutes;
     }
 
     private String normalize(String email) {
@@ -115,13 +143,38 @@ public class AuthService {
     }
 
     public UserSummary getMe(Long userId) {
+        UserAccount user = requireActiveUser(userId);
+        return new UserSummary(user.id(), user.fullName(), user.email(), user.role().name(), user.status().name());
+    }
+
+    public UserSummary updateProfile(Long userId, UpdateProfileRequest request) {
+        UserAccount user = requireActiveUser(userId);
+        String trimmedName = request.fullName().trim();
+        userStore.updateFullName(user.id(), trimmedName);
+        return new UserSummary(user.id(), trimmedName, user.email(), user.role().name(), user.status().name());
+    }
+
+    public void changePassword(Long userId, ChangePasswordRequest request) {
+        UserAccount user = requireActiveUser(userId);
+        if (!passwordEncoder.matches(request.currentPassword(), user.passwordHash())) {
+            throw new BadRequestException("Current password is incorrect");
+        }
+        if (passwordEncoder.matches(request.newPassword(), user.passwordHash())) {
+            throw new BadRequestException("New password must be different from the current password");
+        }
+        String newPasswordHash = passwordEncoder.encode(request.newPassword());
+        userStore.updatePasswordById(user.id(), newPasswordHash);
+        refreshStore.revokeAllForUser(user.id());
+    }
+
+    private UserAccount requireActiveUser(Long userId) {
         UserAccount user = userStore.findById(userId)
                 .orElseThrow(() -> new UnauthorizedException("Unauthorized"));
         if (user.status() == AccountStatus.SUSPENDED) {
             refreshStore.revokeAllForUser(user.id());
             throw new ForbiddenException("Account is suspended");
         }
-        return new UserSummary(user.id(), user.fullName(), user.email(), user.role().name(), user.status().name());
+        return user;
     }
 
     public AuthResponse issueTokens(UserAccount user, boolean rememberMe) {
@@ -150,19 +203,64 @@ public class AuthService {
 
     public void forgotPassword(ForgotPasswordRequest request) {
         String normalizedEmail = normalize(request.email());
-        // Check if user exists (fail silently to avoid user enumeration, but log if needed)
-        userStore.findByEmail(normalizedEmail);
+        userStore.findByEmail(normalizedEmail).ifPresent(user -> {
+            if (user.status() == AccountStatus.SUSPENDED) {
+                return;
+            }
+            passwordResetTokenStore.invalidateAllForUser(user.id());
+
+            String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+            String tokenHash = refreshTokenGenerator.hashToken(normalizedEmail + ":" + code);
+            Instant now = clock.instant();
+            Instant expiresAt = now.plus(passwordResetExpirationMinutes, ChronoUnit.MINUTES);
+
+            passwordResetTokenStore.save(new PasswordResetTokenRecord(
+                    null, user.id(), tokenHash, now, expiresAt, false
+            ));
+
+            if (emailService != null) {
+                emailService.sendPasswordResetEmail(user.email(), user.fullName(), code);
+            }
+        });
+    }
+
+    public void verifyResetCode(VerifyResetCodeRequest request) {
+        validateResetCode(request.email(), request.code());
     }
 
     public void resetPassword(ResetPasswordRequest request) {
-        String normalizedEmail = normalize(request.email());
-        UserAccount user = userStore.findByEmail(normalizedEmail)
-                .orElseThrow(() -> new com.studygenie.backend.exception.ResourceNotFoundException("Account with email " + normalizedEmail + " not found"));
-
+        ValidatedResetToken validated = validateResetCode(request.email(), request.code());
         String newPasswordHash = passwordEncoder.encode(request.newPassword());
-        userStore.updatePassword(normalizedEmail, newPasswordHash);
-
-        // Invalidate previous refresh tokens to ensure clean session state
-        refreshStore.revokeAllForUser(user.id());
+        userStore.updatePasswordById(validated.user().id(), newPasswordHash);
+        passwordResetTokenStore.markUsed(validated.tokenRecord().id());
+        refreshStore.revokeAllForUser(validated.user().id());
     }
+
+    private ValidatedResetToken validateResetCode(String email, String code) {
+        String normalizedEmail = normalize(email);
+        UserAccount user = userStore.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new BadRequestException("Invalid or expired verification code"));
+
+        if (user.status() == AccountStatus.SUSPENDED) {
+            throw new ForbiddenException("Account is suspended");
+        }
+
+        PasswordResetTokenRecord tokenRecord = passwordResetTokenStore.findLatestActiveByUserId(user.id())
+                .orElseThrow(() -> new BadRequestException("Invalid or expired verification code"));
+
+        if (tokenRecord.used() || !tokenRecord.expiresAt().isAfter(clock.instant())) {
+            throw new BadRequestException("Verification code has expired. Please request a new one.");
+        }
+
+        String submittedHash = refreshTokenGenerator.hashToken(normalizedEmail + ":" + code.trim());
+        if (!MessageDigest.isEqual(
+                submittedHash.getBytes(StandardCharsets.UTF_8),
+                tokenRecord.tokenHash().getBytes(StandardCharsets.UTF_8))) {
+            throw new BadRequestException("Invalid verification code");
+        }
+
+        return new ValidatedResetToken(user, tokenRecord);
+    }
+
+    private record ValidatedResetToken(UserAccount user, PasswordResetTokenRecord tokenRecord) {}
 }

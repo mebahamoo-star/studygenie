@@ -128,7 +128,23 @@ public class JpaUserAccountStore implements UserAccountStore {
     public void updatePassword(String normalizedEmail, String newPasswordHash) {
         studentRepository.findByEmail(normalizedEmail).ifPresent(student -> {
             student.setPassword(newPasswordHash);
-            studentRepository.save(student);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updatePasswordById(Long userId, String newPasswordHash) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setPassword(newPasswordHash);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateFullName(Long userId, String fullName) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setFullName(fullName);
+            studentRepository.saveAndFlush(student);
         });
     }
 

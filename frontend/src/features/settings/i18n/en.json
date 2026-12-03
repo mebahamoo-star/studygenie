@@ -21,6 +21,7 @@
   "tabs": {
     "profile": "Profile",
     "study": "Study",
+    "pomodoro": "Pomodoro",
     "notifications": "Notifications",
     "privacy": "Privacy & Experience",
     "data": "My Data"

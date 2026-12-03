@@ -4,6 +4,8 @@ import { authService, browseService, gamificationService } from "./api/services"
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
 import { getUserStoragePrefix } from "./courses-util";
 import type { UserSummary } from "./api/types";
+import { setAppLanguage } from "./i18n";
+import { setSettingsLanguage } from "@/features/settings/i18n";
 
 type Lang = "en" | "ar";
 
@@ -35,7 +37,32 @@ const AppCtx = createContext<Ctx | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(false);
-  const [lang, setLang] = useState<Lang>("en");
+  const [lang, setLangState] = useState<Lang>(() => {
+    if (typeof window === "undefined") return "en";
+    try {
+      return localStorage.getItem("sg-lang") === "ar" ? "ar" : "en";
+    } catch {
+      return "en";
+    }
+  });
+
+  const setLang = (nextLang: Lang) => {
+    setLangState(nextLang);
+    try {
+      localStorage.setItem("sg-lang", nextLang);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+      document.documentElement.lang = lang;
+    }
+    setAppLanguage(lang);
+    setSettingsLanguage(lang);
+  }, [lang]);
   const [points, setPoints] = useState<number>(() => {
     try {
       const prefix = getUserStoragePrefix();
@@ -410,4 +437,4 @@ export function useOptionalApp() {
   return useContext(AppCtx);
 }
 
-export const themeInitScript = `try{if(localStorage.getItem('sg-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}`;
+export const themeInitScript = `try{if(localStorage.getItem('sg-theme')==='dark')document.documentElement.classList.add('dark');var l=localStorage.getItem('sg-lang');if(l==='ar'){document.documentElement.dir='rtl';document.documentElement.lang='ar';}else{document.documentElement.dir='ltr';document.documentElement.lang='en';}}catch(e){}`;

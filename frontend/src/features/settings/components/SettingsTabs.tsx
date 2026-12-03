@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Database,
   Sparkles,
+  Timer,
   User,
 } from "lucide-react";
 import {
@@ -21,6 +22,7 @@ export interface SettingsTabItem {
 export const SETTINGS_TABS_LIST: SettingsTabItem[] = [
   { id: "profile", icon: User },
   { id: "study", icon: CalendarClock },
+  { id: "pomodoro", icon: Timer },
   { id: "notifications", icon: Bell },
   { id: "privacy", icon: Sparkles },
   { id: "data", icon: Database },

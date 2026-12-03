@@ -1,5 +1,6 @@
 import { settingsAxiosClient } from "./axiosClient";
 import { mockSettingsApi } from "./settingsApi.mock";
+import { getStoredAccessToken } from "@/lib/api/client";
 import type {
   AvailabilityBlock,
   EnrolledCourseItem,
@@ -12,6 +13,8 @@ import type {
  */
 export const USE_MOCK_API: boolean =
   import.meta.env["VITE_SETTINGS_USE_REAL_API"] !== "true";
+
+const hasAuthSession = (): boolean => Boolean(getStoredAccessToken());
 
 export const settingsApi = {
   /**
@@ -58,13 +61,43 @@ export const settingsApi = {
   },
 
   /**
+   * PATCH /api/users/me/profile -> updates authenticated user's fullName in backend
+   */
+  async updateProfile(payload: {
+    displayName: string;
+    avatarUrl?: string | null;
+  }): Promise<{ fullName?: string }> {
+    if (!USE_MOCK_API || hasAuthSession()) {
+      const response = await settingsAxiosClient.patch("/api/users/me/profile", {
+        fullName: payload.displayName,
+      });
+      if (USE_MOCK_API) {
+        await mockSettingsApi.patchSettings({
+          profile: {
+            displayName: payload.displayName,
+            avatarUrl: payload.avatarUrl ?? null,
+          } as UserSettingsPayload["profile"],
+        });
+      }
+      return response.data?.data ?? response.data;
+    }
+    const updated = await mockSettingsApi.patchSettings({
+      profile: {
+        displayName: payload.displayName,
+        avatarUrl: payload.avatarUrl ?? null,
+      } as UserSettingsPayload["profile"],
+    });
+    return { fullName: updated.profile.displayName };
+  },
+
+  /**
    * POST /api/users/me/password -> {currentPassword, newPassword}
    */
   async changePassword(payload: {
     currentPassword: string;
     newPassword: string;
   }): Promise<{ success: boolean }> {
-    if (USE_MOCK_API) {
+    if (USE_MOCK_API && !hasAuthSession()) {
       return mockSettingsApi.changePassword(payload);
     }
     const response = await settingsAxiosClient.post(

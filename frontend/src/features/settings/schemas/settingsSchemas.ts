@@ -8,7 +8,7 @@ export const createProfileSchema = (t: TFunction) =>
       .string()
       .trim()
       .min(2, { message: t("validation.displayNameMin") })
-      .max(60, { message: t("validation.displayNameMax") }),
+      .max(40, { message: "Display name must be at most 40 characters" }),
     avatarUrl: z.string().nullable(),
   });
 
@@ -33,6 +33,10 @@ export const createChangePasswordSchema = (t: TFunction) =>
     .refine((data) => data.newPassword === data.confirmPassword, {
       message: t("validation.passwordsMustMatch"),
       path: ["confirmPassword"],
+    })
+    .refine((data) => data.newPassword !== data.currentPassword, {
+      message: "New password must be different from current password",
+      path: ["newPassword"],
     });
 
 export type ChangePasswordFormValues = z.infer<

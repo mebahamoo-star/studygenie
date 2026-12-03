@@ -1,7 +1,9 @@
 package com.studygenie.backend.config;
 
+import com.studygenie.backend.service.auth.PasswordResetTokenStore;
 import com.studygenie.backend.service.auth.RefreshTokenStore;
 import com.studygenie.backend.service.auth.UserAccountStore;
+import com.studygenie.backend.service.auth.inmemory.InMemoryPasswordResetTokenStore;
 import com.studygenie.backend.service.auth.inmemory.InMemoryRefreshTokenStore;
 import com.studygenie.backend.service.auth.inmemory.InMemoryUserAccountStore;
 import org.slf4j.Logger;
@@ -37,5 +39,12 @@ public class InMemoryAuthStoreConfig {
     public RefreshTokenStore inMemoryRefreshTokenStore() {
         warnOnce();
         return new InMemoryRefreshTokenStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(PasswordResetTokenStore.class)
+    public PasswordResetTokenStore inMemoryPasswordResetTokenStore() {
+        warnOnce();
+        return new InMemoryPasswordResetTokenStore();
     }
 }

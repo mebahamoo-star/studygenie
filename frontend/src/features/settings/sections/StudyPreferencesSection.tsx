@@ -6,7 +6,6 @@ import { Flame, Save } from "lucide-react";
 import { SettingsCard } from "../components/SettingsCard";
 import { SettingRow } from "../components/SettingRow";
 import { AvailabilityGrid } from "../components/AvailabilityGrid";
-import { NumericStepper } from "../components/NumericStepper";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { ConfirmModal } from "../components/ConfirmModal";
 import {
@@ -97,7 +96,10 @@ export function StudyPreferencesSection({
   const executeSave = async (values: StudyPreferencesFormValues) => {
     setIsSaving(true);
     try {
-      await onSaveStudyPreferences(values, draftAvailability);
+      await onSaveStudyPreferences(
+        { ...studyPreferences, ...values },
+        draftAvailability
+      );
       reset(values);
       setPendingSubmitValues(null);
       onDirtyChange("studyPreferences", false);
@@ -150,101 +152,7 @@ export function StudyPreferencesSection({
         />
       </SettingsCard>
 
-      {/* 2. Pomodoro Focus Engine Card */}
-      <SettingsCard
-        title={t("study.pomodoroCardTitle")}
-        description={t("study.pomodoroCardDescription")}
-      >
-        <SettingRow
-          label={t("study.focusDurationLabel")}
-          helperText={t("study.focusDurationHelper")}
-          error={errors.pomodoroFocusMinutes?.message}
-        >
-          <Controller
-            name="pomodoroFocusMinutes"
-            control={control}
-            render={({ field }) => (
-              <NumericStepper
-                value={field.value}
-                min={STUDY_LIMITS.FOCUS_MIN}
-                max={STUDY_LIMITS.FOCUS_MAX}
-                step={STUDY_LIMITS.FOCUS_STEP}
-                unit={t("study.minutesUnit")}
-                onChange={field.onChange}
-                ariaLabel={t("study.focusDurationLabel")}
-              />
-            )}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={t("study.shortBreakLabel")}
-          helperText={t("study.shortBreakHelper")}
-          error={errors.pomodoroShortBreakMinutes?.message}
-        >
-          <Controller
-            name="pomodoroShortBreakMinutes"
-            control={control}
-            render={({ field }) => (
-              <NumericStepper
-                value={field.value}
-                min={STUDY_LIMITS.SHORT_BREAK_MIN}
-                max={STUDY_LIMITS.SHORT_BREAK_MAX}
-                step={STUDY_LIMITS.SHORT_BREAK_STEP}
-                unit={t("study.minutesUnit")}
-                onChange={field.onChange}
-                ariaLabel={t("study.shortBreakLabel")}
-              />
-            )}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={t("study.longBreakLabel")}
-          helperText={t("study.longBreakHelper")}
-          error={errors.pomodoroLongBreakMinutes?.message}
-        >
-          <Controller
-            name="pomodoroLongBreakMinutes"
-            control={control}
-            render={({ field }) => (
-              <NumericStepper
-                value={field.value}
-                min={STUDY_LIMITS.LONG_BREAK_MIN}
-                max={STUDY_LIMITS.LONG_BREAK_MAX}
-                step={STUDY_LIMITS.LONG_BREAK_STEP}
-                unit={t("study.minutesUnit")}
-                onChange={field.onChange}
-                ariaLabel={t("study.longBreakLabel")}
-              />
-            )}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={t("study.sessionsCountLabel")}
-          helperText={t("study.sessionsCountHelper")}
-          error={errors.pomodoroSessionsBeforeLongBreak?.message}
-        >
-          <Controller
-            name="pomodoroSessionsBeforeLongBreak"
-            control={control}
-            render={({ field }) => (
-              <NumericStepper
-                value={field.value}
-                min={STUDY_LIMITS.SESSIONS_MIN}
-                max={STUDY_LIMITS.SESSIONS_MAX}
-                step={STUDY_LIMITS.SESSIONS_STEP}
-                unit={t("study.sessionsUnit")}
-                onChange={field.onChange}
-                ariaLabel={t("study.sessionsCountLabel")}
-              />
-            )}
-          />
-        </SettingRow>
-      </SettingsCard>
-
-      {/* 3. Daily Goal & Survival Mode Card */}
+      {/* 2. Daily Goal & Survival Mode Card */}
       <SettingsCard
         title={t("study.goalsCardTitle")}
         description={t("study.goalsCardDescription")}

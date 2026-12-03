@@ -1,9 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, BookOpen, CheckCircle2, Lock, Plus, RotateCcw, Upload, XCircle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  Flame,
+  Lock,
+  Plus,
+  Upload,
+  XCircle,
+} from "lucide-react";
 import { Card, PageTitle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
-import { ProgressRing } from "@/components/ProgressRing";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +33,43 @@ import {
 } from "@/lib/courses-util";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { QuizIntro } from "./-quiz/QuizIntro";
+import { QuizCountdown } from "./-quiz/QuizCountdown";
+import { QuizTimer } from "./-quiz/QuizTimer";
+import { QuizResults } from "./-quiz/QuizResults";
+import type { QuizMode, TimedDuration } from "./-quiz/ModeSelector";
+import { getCourseTheme } from "./-quiz/courseTheme";
+import { SoundToggle } from "./-quiz/SoundToggle";
+import { useSound } from "./-quiz/useSound";
+
+type QuizPhase = "intro" | "countdown" | "playing" | "results";
+
+const MODE_STORAGE_KEY = "sg-quiz-mode";
+const DURATION_STORAGE_KEY = "sg-quiz-duration";
+
+const CORRECT_MESSAGES = ["Nice one! 🎉", "You nailed it! 🔥", "Genius! 🧠"];
+const WRONG_MESSAGES = [
+  "Almost! Keep going 💪",
+  "No worries, you'll get the next one!",
+];
+
+function readSavedMode(): QuizMode {
+  try {
+    return localStorage.getItem(MODE_STORAGE_KEY) === "relax" ? "relax" : "timed";
+  } catch {
+    return "timed";
+  }
+}
+
+function readSavedDuration(): TimedDuration {
+  try {
+    const raw = Number(localStorage.getItem(DURATION_STORAGE_KEY));
+    if (raw === 15 || raw === 30 || raw === 60) return raw;
+  } catch {
+    // ignore
+  }
+  return 30;
+}
 
 export const Route = createFileRoute("/_shell/quiz")({
   head: pageHead("Quiz", "Test yourself with active recall quizzes: multiple choice, true/false, and short answer."),
@@ -69,7 +115,21 @@ function isRtlContent(text?: string, langHint?: string): boolean {
 }
 
 function Quiz() {
-  const { refreshGamification, lang } = useApp();
+  const { refreshGamification, lang, streak, points, user, addPoints } = useApp();
+  const prefersReduced = useReducedMotion();
+  const { muted, toggleMute, play } = useSound();
+  const [quizPhase, setQuizPhase] = useState<QuizPhase>("intro");
+  const [quizMode, setQuizMode] = useState<QuizMode>(readSavedMode);
+  const [timedDuration, setTimedDuration] = useState<TimedDuration>(readSavedDuration);
+  const [timeLeft, setTimeLeft] = useState<number>(readSavedDuration);
+  const [currentStreak, setCurrentStreak] = useState(0);
+  const [bestStreak, setBestStreak] = useState(0);
+  const [fastBonusXp, setFastBonusXp] = useState(0);
+  const [averageTimeSeconds, setAverageTimeSeconds] = useState<number | null>(null);
+  const [feedbackBanner, setFeedbackBanner] = useState("");
+  const questionStartRef = useRef<number>(Date.now());
+  const questionDurationsRef = useRef<number[]>([]);
+
   const [hasCourses, setHasCourses] = useState<boolean | null>(null);
   const [hasMaterial, setHasMaterial] = useState<boolean | null>(null);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -88,26 +148,59 @@ function Quiz() {
   const [questionResults, setQuestionResults] = useState<Record<string, QuizQuestionResult>>({});
   const [score, setScore] = useState(0);
   const [xpAwardedThisSession, setXpAwardedThisSession] = useState(0);
-  const [finished, setFinished] = useState(false);
   const [answers, setAnswers] = useState<AnswerSubmission[]>([]);
   const [pastScores, setPastScores] = useState<SavedQuizScore[]>([]);
   const [lastSavedScore, setLastSavedScore] = useState<SavedQuizScore | null>(null);
   const isFinishingRef = useRef(false);
 
-  const resetSessionState = useCallback((loadedQuestions: QuestionItem[], retryWrong: boolean) => {
-    setQuestions(loadedQuestions);
-    setIsRetryWrongMode(retryWrong);
-    setI(0);
-    setPick(null);
-    setShortInput("");
-    setShortSubmitted(false);
-    setQuestionResults({});
-    setScore(0);
-    setXpAwardedThisSession(0);
-    setAnswers([]);
-    setFinished(false);
-    isFinishingRef.current = false;
+  const handleSelectMode = useCallback((nextMode: QuizMode) => {
+    setQuizMode(nextMode);
+    try {
+      localStorage.setItem(MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // ignore
+    }
   }, []);
+
+  const handleSelectDuration = useCallback((nextDuration: TimedDuration) => {
+    setTimedDuration(nextDuration);
+    setTimeLeft(nextDuration);
+    try {
+      localStorage.setItem(DURATION_STORAGE_KEY, String(nextDuration));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const resetSessionState = useCallback(
+    (
+      loadedQuestions: QuestionItem[],
+      retryWrong: boolean,
+      nextPhase: QuizPhase = "intro"
+    ) => {
+      setQuestions(loadedQuestions);
+      setIsRetryWrongMode(retryWrong);
+      setI(0);
+      setPick(null);
+      setShortInput("");
+      setShortSubmitted(false);
+      setQuestionResults({});
+      setScore(0);
+      setXpAwardedThisSession(0);
+      setAnswers([]);
+      setCurrentStreak(0);
+      setBestStreak(0);
+      setFastBonusXp(0);
+      setAverageTimeSeconds(null);
+      setFeedbackBanner("");
+      setTimeLeft(timedDuration);
+      questionDurationsRef.current = [];
+      questionStartRef.current = Date.now();
+      setQuizPhase(nextPhase);
+      isFinishingRef.current = false;
+    },
+    [timedDuration]
+  );
 
   const loadQuizForCourse = useCallback(
     async (courseObj: Course | null) => {
@@ -278,7 +371,7 @@ function Quiz() {
   };
 
   const handleFinish = async () => {
-    if (finished || isFinishingRef.current) return;
+    if (quizPhase === "results" || isFinishingRef.current) return;
     isFinishingRef.current = true;
 
     let finalScore = Object.values(questionResults).filter((r) => r.correct).length;
@@ -309,9 +402,24 @@ function Quiz() {
       }
     }
 
+    const timedBonus = quizMode === "timed" ? fastBonusXp : 0;
+    const totalXp = earnedXp + timedBonus;
+    if (timedBonus > 0) {
+      addPoints(timedBonus);
+    }
+
+    const durations = questionDurationsRef.current;
+    if (quizMode === "timed" && durations.length > 0) {
+      const avg = durations.reduce((sum, d) => sum + d, 0) / durations.length;
+      setAverageTimeSeconds(avg);
+    } else {
+      setAverageTimeSeconds(null);
+    }
+
     setScore(finalScore);
-    setXpAwardedThisSession(earnedXp);
-    setFinished(true);
+    setXpAwardedThisSession(totalXp);
+    setQuizPhase("results");
+    play("victory");
 
     if (!isRetryWrongMode) {
       const selectedCourseObj = courses.find((c) => String(c.id) === selectedCourseId);
@@ -339,6 +447,326 @@ function Quiz() {
       toast.success(`Wrong-answer retry complete (${finalScore}/${total}) ✨`);
     }
   };
+
+  const activeQuestion = questions[i];
+  const activeQuestionType = activeQuestion
+    ? (
+        activeQuestion.type ||
+        (activeQuestion.options &&
+        activeQuestion.options.length === 2 &&
+        activeQuestion.options.includes("True") &&
+        activeQuestion.options.includes("False")
+          ? "TRUE_FALSE"
+          : activeQuestion.options && activeQuestion.options.length > 0
+          ? "MCQ"
+          : "SHORT_ANSWER")
+      ).toUpperCase()
+    : "MCQ";
+  const isActiveShort = activeQuestionType === "SHORT_ANSWER";
+  const activeResult = activeQuestion ? questionResults[activeQuestion.id] : undefined;
+  const isActiveAnswered = activeQuestion
+    ? isActiveShort
+      ? shortSubmitted && Boolean(activeResult)
+      : pick !== null && Boolean(activeResult)
+    : false;
+
+  const recordAnswerFeedback = useCallback(
+    (correct: boolean) => {
+      const elapsedSec = Math.max(0.5, (Date.now() - questionStartRef.current) / 1000);
+      questionDurationsRef.current.push(elapsedSec);
+
+      if (correct) {
+        const nextStreak = currentStreak + 1;
+        setCurrentStreak(nextStreak);
+        setBestStreak((prev) => Math.max(prev, nextStreak));
+        if (nextStreak >= 3) {
+          play("streak");
+        } else {
+          play("correct");
+        }
+        if (quizMode === "timed" && elapsedSec <= timedDuration * 0.5) {
+          setFastBonusXp((prev) => prev + 10);
+        }
+        setFeedbackBanner(
+          CORRECT_MESSAGES[Math.floor(Math.random() * CORRECT_MESSAGES.length)]!
+        );
+      } else {
+        setCurrentStreak(0);
+        play("wrong");
+        setFeedbackBanner(
+          WRONG_MESSAGES[Math.floor(Math.random() * WRONG_MESSAGES.length)]!
+        );
+      }
+    },
+    [currentStreak, play, quizMode, timedDuration]
+  );
+
+  const handleAdvanceQuestion = useCallback(() => {
+    if (i >= questions.length - 1) {
+      handleFinish();
+    } else {
+      setI((prev) => prev + 1);
+      setPick(null);
+      setShortInput("");
+      setShortSubmitted(false);
+      setFeedbackBanner("");
+      setTimeLeft(timedDuration);
+      questionStartRef.current = Date.now();
+    }
+  }, [i, questions.length, timedDuration]);
+
+  const handlePickOption = useCallback(
+    async (idx: number) => {
+      if (!activeQuestion || isActiveAnswered || gradingQuestion) return;
+      setPick(idx);
+      const submission: AnswerSubmission = {
+        questionId: activeQuestion.id,
+        selectedOptionIndex: idx,
+      };
+      setAnswers((prev) => [
+        ...prev.filter((a) => a.questionId !== activeQuestion.id),
+        submission,
+      ]);
+
+      if (kitId) {
+        setGradingQuestion(true);
+        try {
+          const res = await studyService.checkQuizAnswer(kitId, submission);
+          setQuestionResults((prev) => ({ ...prev, [activeQuestion.id]: res }));
+          if (res.correct) setScore((s) => s + 1);
+          recordAnswerFeedback(Boolean(res.correct));
+        } catch (err: any) {
+          toast.error(err?.message || "Could not grade answer on server.");
+          setPick(null);
+        } finally {
+          setGradingQuestion(false);
+        }
+      } else {
+        setQuestionResults((prev) => ({
+          ...prev,
+          [activeQuestion.id]: {
+            questionId: activeQuestion.id,
+            correct: false,
+            explanation: "Server kit unavailable for grading.",
+          },
+        }));
+        recordAnswerFeedback(false);
+      }
+    },
+    [activeQuestion, isActiveAnswered, gradingQuestion, kitId, recordAnswerFeedback]
+  );
+
+  const handleShortSubmit = useCallback(async () => {
+    if (!activeQuestion || isActiveAnswered || gradingQuestion || !shortInput.trim()) return;
+    const given = shortInput.trim();
+    const submission: AnswerSubmission = {
+      questionId: activeQuestion.id,
+      answerText: given,
+    };
+    setAnswers((prev) => [
+      ...prev.filter((a) => a.questionId !== activeQuestion.id),
+      submission,
+    ]);
+
+    if (kitId) {
+      setGradingQuestion(true);
+      try {
+        const res = await studyService.checkQuizAnswer(kitId, submission);
+        setQuestionResults((prev) => ({ ...prev, [activeQuestion.id]: res }));
+        setShortSubmitted(true);
+        if (res.correct) setScore((s) => s + 1);
+        recordAnswerFeedback(Boolean(res.correct));
+      } catch (err: any) {
+        toast.error(err?.message || "Could not grade answer on server.");
+      } finally {
+        setGradingQuestion(false);
+      }
+    } else {
+      setQuestionResults((prev) => ({
+        ...prev,
+        [activeQuestion.id]: {
+          questionId: activeQuestion.id,
+          correct: false,
+          explanation: "Server kit unavailable for grading.",
+        },
+      }));
+      setShortSubmitted(true);
+      recordAnswerFeedback(false);
+    }
+  }, [activeQuestion, isActiveAnswered, gradingQuestion, shortInput, kitId, recordAnswerFeedback]);
+
+  const handleSelfAssessCorrect = useCallback(async () => {
+    if (!activeQuestion || !kitId || !activeResult || activeResult.correct || gradingQuestion) return;
+    const updatedSub: AnswerSubmission = {
+      questionId: activeQuestion.id,
+      answerText: shortInput.trim(),
+      selfAssessedCorrect: true,
+    };
+    setAnswers((prev) => [
+      ...prev.filter((a) => a.questionId !== activeQuestion.id),
+      updatedSub,
+    ]);
+    setGradingQuestion(true);
+    try {
+      const res = await studyService.checkQuizAnswer(kitId, updatedSub);
+      setQuestionResults((prev) => ({ ...prev, [activeQuestion.id]: res }));
+      if (res.correct) {
+        setScore((s) => s + 1);
+        setCurrentStreak((prev) => {
+          const next = prev + 1;
+          setBestStreak((b) => Math.max(b, next));
+          return next;
+        });
+        play("correct");
+        toast.success("Marked correct via self-assessment.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not update self-assessment.");
+    } finally {
+      setGradingQuestion(false);
+    }
+  }, [activeQuestion, kitId, activeResult, gradingQuestion, shortInput, play]);
+
+  // Timed Challenge countdown
+  useEffect(() => {
+    if (
+      quizPhase !== "playing" ||
+      quizMode !== "timed" ||
+      !activeQuestion ||
+      isActiveAnswered ||
+      gradingQuestion
+    ) {
+      return;
+    }
+
+    const id = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(id);
+          questionDurationsRef.current.push(timedDuration);
+          setCurrentStreak(0);
+          play("wrong");
+          setQuestionResults((r) => ({
+            ...r,
+            [activeQuestion.id]: {
+              questionId: activeQuestion.id,
+              correct: false,
+              explanation: "Time ran out — take a breath and keep going!",
+            },
+          }));
+          toast("Time's up! Moving to the next question 💪");
+          window.setTimeout(() => {
+            handleAdvanceQuestion();
+          }, 450);
+          return 0;
+        }
+        const next = prev - 1;
+        if (next <= 5 && next > 0) {
+          play("warning");
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [
+    quizPhase,
+    quizMode,
+    activeQuestion,
+    isActiveAnswered,
+    gradingQuestion,
+    timedDuration,
+    play,
+    handleAdvanceQuestion,
+  ]);
+
+  // Keyboard shortcuts during quiz (1-4 / A-D to answer, Enter to continue)
+  useEffect(() => {
+    if (quizPhase !== "playing" || !activeQuestion) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (!isActiveAnswered && !isActiveShort && !gradingQuestion) {
+        const keyMap: Record<string, number> = {
+          "1": 0,
+          "2": 1,
+          "3": 2,
+          "4": 3,
+          a: 0,
+          b: 1,
+          c: 2,
+          d: 3,
+        };
+        const idx = keyMap[e.key.toLowerCase()];
+        const optionCount =
+          activeQuestionType === "TRUE_FALSE"
+            ? 2
+            : activeQuestion.options?.length ?? 0;
+        if (idx !== undefined && idx < optionCount) {
+          e.preventDefault();
+          handlePickOption(idx);
+          return;
+        }
+      }
+
+      if (e.key === "Enter" && isActiveAnswered && !gradingQuestion) {
+        e.preventDefault();
+        play("click");
+        handleAdvanceQuestion();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    quizPhase,
+    activeQuestion,
+    activeQuestionType,
+    isActiveAnswered,
+    isActiveShort,
+    gradingQuestion,
+    handlePickOption,
+    handleAdvanceQuestion,
+    play,
+  ]);
+
+  const selectedCourseObj = courses.find((c) => String(c.id) === selectedCourseId) || getActiveCourse();
+  const activeCourseName = selectedCourseObj?.name || "Practice Quiz";
+  const courseTheme = useMemo(() => getCourseTheme(activeCourseName), [activeCourseName]);
+  const CourseIcon = courseTheme.Icon;
+
+  const handleSelectCourse = useCallback(
+    async (nextId: string) => {
+      setSelectedCourseId(nextId);
+      const prefix = getUserStoragePrefix();
+      localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, nextId);
+      const nextCourse = courses.find((c) => String(c.id) === nextId) || null;
+      await loadQuizForCourse(nextCourse);
+    },
+    [courses, loadQuizForCourse]
+  );
+
+  const daysUntilExam = useMemo(() => {
+    const rawDate = (selectedCourseObj as { examDate?: string } | null)?.examDate;
+    if (!rawDate) return null;
+    const diff = Math.ceil((new Date(rawDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    return Number.isFinite(diff) && diff >= 0 ? diff : null;
+  }, [selectedCourseObj]);
+
+  const quizTypeLabel = useMemo(() => {
+    const types = new Set(questions.map((item) => (item.type || "MCQ").toUpperCase()));
+    if (types.size > 1) return "Mixed";
+    if (types.has("TRUE_FALSE")) return "True / False";
+    if (types.has("SHORT_ANSWER")) return "Short Answer";
+    return "Multiple Choice";
+  }, [questions]);
+
+  const estimatedMinutes = useMemo(() => {
+    const secs = quizMode === "timed" ? questions.length * timedDuration : questions.length * 35;
+    return Math.max(1, Math.ceil(secs / 60));
+  }, [questions.length, quizMode, timedDuration]);
 
   if (hasCourses === false) {
     return (
@@ -404,14 +832,7 @@ function Quiz() {
       <select
         aria-label="Select quiz course"
         value={selectedCourseId}
-        onChange={async (e) => {
-          const nextId = e.target.value;
-          setSelectedCourseId(nextId);
-          const prefix = getUserStoragePrefix();
-          localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, nextId);
-          const nextCourse = courses.find((c) => String(c.id) === nextId) || null;
-          await loadQuizForCourse(nextCourse);
-        }}
+        onChange={(e) => handleSelectCourse(e.target.value)}
         className="rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40"
       >
         {courses.map((c) => (
@@ -499,236 +920,103 @@ function Quiz() {
     );
   }
 
-  const q = questions[i]!;
-
-  if (finished) {
-    const pct = Math.round((score / questions.length) * 100);
-    const wrongQuestions = questions.filter((qItem) => !questionResults[qItem.id]?.correct);
-
+  if (quizPhase === "intro") {
     return (
-      <div className="mx-auto max-w-2xl" dir={isRtlContent(questions[0]?.q, kitLang) ? "rtl" : "ltr"}>
-        {courseSwitcher}
-        <Card className="flex flex-col items-center py-10 text-center">
-          <Genie pose={pct >= 70 ? "high" : pct >= 40 ? "mid" : "low"} className="h-32 w-32" />
-          <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Server Graded & Saved
-          </div>
-          <h1 className="mt-2 text-3xl font-semibold">
-            {isRetryWrongMode ? "Retry wrong complete!" : "Quiz complete!"}
-          </h1>
-          <div className="my-6">
-            <ProgressRing value={pct}>
-              <div className="font-display text-4xl font-semibold">
-                {score}/{questions.length}
-              </div>
-            </ProgressRing>
-          </div>
-          <div className="grid w-full grid-cols-3 gap-3">
-            <div className="rounded-xl bg-success/15 p-3 text-success">
-              <div className="font-display text-2xl font-semibold">{score}</div>
-              <div className="text-xs font-bold">Correct</div>
-            </div>
-            <div className="rounded-xl bg-destructive/15 p-3 text-destructive">
-              <div className="font-display text-2xl font-semibold">{questions.length - score}</div>
-              <div className="text-xs font-bold">Wrong</div>
-            </div>
-            <div className="rounded-xl bg-gold/20 p-3 text-gold-foreground dark:text-gold">
-              <div className="font-display text-2xl font-semibold">+{xpAwardedThisSession}</div>
-              <div className="text-xs font-bold">Server XP</div>
-            </div>
-          </div>
-
-          {wrongQuestions.length > 0 && (
-            <div className="mt-6 w-full rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-left" data-testid="wrong-answers-review">
-              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-destructive mb-3">
-                <span>Review Wrong Answers ({wrongQuestions.length})</span>
-              </div>
-              <div className="space-y-3">
-                {wrongQuestions.map((wq) => {
-                  const res = questionResults[wq.id];
-                  const userAns = answers.find((a) => a.questionId === wq.id);
-                  const userAnswerDisplay =
-                    userAns?.answerText ||
-                    (userAns?.selectedOptionIndex != null && wq.options
-                      ? wq.options[userAns.selectedOptionIndex]
-                      : "Unanswered");
-                  const correctAnswerDisplay =
-                    res?.correctAnswerText ||
-                    (res?.correctOptionIndex != null && wq.options
-                      ? wq.options[res.correctOptionIndex]
-                      : "N/A");
-                  return (
-                    <div key={wq.id} className="rounded-lg border border-border/60 bg-background p-3 text-xs space-y-1.5" dir={isRtlContent(wq.q, kitLang) ? "rtl" : "ltr"}>
-                      <div className="font-bold text-foreground">{wq.q}</div>
-                      <div className="text-destructive">
-                        Your answer: <span className="font-semibold">{userAnswerDisplay}</span>
-                      </div>
-                      <div className="text-emerald-600 dark:text-emerald-400">
-                        Correct answer: <span className="font-semibold">{correctAnswerDisplay}</span>
-                      </div>
-                      {res?.explanation && (
-                        <div className="text-muted-foreground leading-relaxed">{res.explanation}</div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {pastScores.length > 1 && (
-            <div className="mt-6 w-full rounded-xl border border-border bg-card/60 p-4 text-left">
-              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
-                <span>Recent Saved Quizzes</span>
-                <span>{pastScores.length} Recorded</span>
-              </div>
-              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                {pastScores.slice(0, 4).map((ps, idx) => (
-                  <div
-                    key={ps.id || idx}
-                    className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-foreground">{ps.courseName || "Practice Quiz"}</span>
-                      <span className="ml-2 text-[10px] text-muted-foreground">
-                        {new Date(ps.date).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-primary">
-                        {ps.score}/{ps.total} ({ps.percentage}%)
-                      </span>
-                      <span className="text-[10px] text-gold font-bold">+{ps.xpAwarded} XP</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            {wrongQuestions.length > 0 && (
-              <Button
-                variant="destructive"
-                data-testid="retry-wrong-only"
-                onClick={() => resetSessionState(wrongQuestions, true)}
-              >
-                <RotateCcw className="mr-1.5 h-4 w-4" /> Retry Wrong Only ({wrongQuestions.length})
-              </Button>
-            )}
-            <Button
-              variant="magic"
-              onClick={() =>
-                resetSessionState(
-                  allQuizQuestions.length > 0 ? allQuizQuestions : questions,
-                  false
-                )
-              }
-            >
-              <RotateCcw className="mr-1.5 h-4 w-4" /> Retry Full Quiz
-            </Button>
-          </div>
-        </Card>
-      </div>
+      <QuizIntro
+        userName={user?.fullName || "Scholar"}
+        courseName={activeCourseName}
+        courses={courses}
+        selectedCourseId={selectedCourseId}
+        onChangeCourse={handleSelectCourse}
+        questionCount={questions.length}
+        quizTypeLabel={quizTypeLabel}
+        estimatedMinutes={estimatedMinutes}
+        streak={streak}
+        xp={points}
+        daysLeft={daysUntilExam}
+        mode={quizMode}
+        duration={timedDuration}
+        muted={muted}
+        onSelectMode={handleSelectMode}
+        onSelectDuration={handleSelectDuration}
+        onToggleMute={toggleMute}
+        onPlayClick={() => play("click")}
+        onStart={() => {
+          play("click");
+          setTimeLeft(timedDuration);
+          questionStartRef.current = Date.now();
+          setQuizPhase("countdown");
+        }}
+      />
     );
   }
 
-  const currentType = (
-    q.type ||
-    (q.options && q.options.length === 2 && q.options.includes("True") && q.options.includes("False")
-      ? "TRUE_FALSE"
-      : q.options && q.options.length > 0
-      ? "MCQ"
-      : "SHORT_ANSWER")
-  ).toUpperCase();
+  if (quizPhase === "countdown") {
+    return (
+      <QuizCountdown
+        courseName={activeCourseName}
+        muted={muted}
+        onToggleMute={toggleMute}
+        onPlaySound={play}
+        onComplete={() => {
+          setTimeLeft(timedDuration);
+          questionStartRef.current = Date.now();
+          setQuizPhase("playing");
+        }}
+      />
+    );
+  }
 
-  const isShort = currentType === "SHORT_ANSWER";
+  const q = questions[i]!;
+
+  if (quizPhase === "results") {
+    return (
+      <QuizResults
+        courseName={activeCourseName}
+        score={score}
+        total={questions.length}
+        xpAwarded={xpAwardedThisSession}
+        bestStreak={bestStreak}
+        averageTimeSeconds={averageTimeSeconds}
+        mode={quizMode}
+        isRetryWrongMode={isRetryWrongMode}
+        questions={questions}
+        questionResults={questionResults}
+        answers={answers}
+        pastScores={pastScores}
+        kitLang={kitLang}
+        muted={muted}
+        onToggleMute={toggleMute}
+        courseSwitcher={courseSwitcher}
+        onPlayClick={() => play("click")}
+        onRetryWrong={(wrongQs) => {
+          const mapped = questions.filter((item) =>
+            wrongQs.some((w) => w.id === item.id)
+          );
+          resetSessionState(mapped, true, "playing");
+        }}
+        onTryAgain={() =>
+          resetSessionState(
+            allQuizQuestions.length > 0 ? allQuizQuestions : questions,
+            false,
+            "intro"
+          )
+        }
+      />
+    );
+  }
+
+  const currentType = activeQuestionType;
+  const isShort = isActiveShort;
   const isTrueFalse = currentType === "TRUE_FALSE";
-  const currentResult = questionResults[q.id];
-  const answered = isShort ? shortSubmitted && Boolean(currentResult) : pick !== null && Boolean(currentResult);
+  const currentResult = activeResult;
+  const answered = isActiveAnswered;
   const isCurrentCorrect = Boolean(currentResult?.correct);
-
-  const handlePickOption = async (idx: number) => {
-    if (answered || gradingQuestion) return;
-    setPick(idx);
-    const submission: AnswerSubmission = { questionId: q.id, selectedOptionIndex: idx };
-    setAnswers((prev) => [...prev.filter((a) => a.questionId !== q.id), submission]);
-
-    if (kitId) {
-      setGradingQuestion(true);
-      try {
-        const res = await studyService.checkQuizAnswer(kitId, submission);
-        setQuestionResults((prev) => ({ ...prev, [q.id]: res }));
-        if (res.correct) setScore((s) => s + 1);
-      } catch (err: any) {
-        toast.error(err?.message || "Could not grade answer on server.");
-        setPick(null);
-      } finally {
-        setGradingQuestion(false);
-      }
-    } else {
-      setQuestionResults((prev) => ({
-        ...prev,
-        [q.id]: { questionId: q.id, correct: false, explanation: "Server kit unavailable for grading." },
-      }));
-    }
-  };
-
-  const handleShortSubmit = async () => {
-    if (answered || gradingQuestion || !shortInput.trim()) return;
-    const given = shortInput.trim();
-    const submission: AnswerSubmission = { questionId: q.id, answerText: given };
-    setAnswers((prev) => [...prev.filter((a) => a.questionId !== q.id), submission]);
-
-    if (kitId) {
-      setGradingQuestion(true);
-      try {
-        const res = await studyService.checkQuizAnswer(kitId, submission);
-        setQuestionResults((prev) => ({ ...prev, [q.id]: res }));
-        setShortSubmitted(true);
-        if (res.correct) setScore((s) => s + 1);
-      } catch (err: any) {
-        toast.error(err?.message || "Could not grade answer on server.");
-      } finally {
-        setGradingQuestion(false);
-      }
-    } else {
-      setQuestionResults((prev) => ({
-        ...prev,
-        [q.id]: { questionId: q.id, correct: false, explanation: "Server kit unavailable for grading." },
-      }));
-      setShortSubmitted(true);
-    }
-  };
-
-  const handleSelfAssessCorrect = async () => {
-    if (!kitId || !currentResult || currentResult.correct || gradingQuestion) return;
-    const updatedSub: AnswerSubmission = {
-      questionId: q.id,
-      answerText: shortInput.trim(),
-      selfAssessedCorrect: true,
-    };
-    setAnswers((prev) => [...prev.filter((a) => a.questionId !== q.id), updatedSub]);
-    setGradingQuestion(true);
-    try {
-      const res = await studyService.checkQuizAnswer(kitId, updatedSub);
-      setQuestionResults((prev) => ({ ...prev, [q.id]: res }));
-      if (res.correct) {
-        setScore((s) => s + 1);
-        toast.success("Marked correct via self-assessment.");
-      }
-    } catch (err: any) {
-      toast.error(err?.message || "Could not update self-assessment.");
-    } finally {
-      setGradingQuestion(false);
-    }
-  };
 
   const isRtl = isRtlContent(q.q, kitLang);
 
   return (
     <div className="mx-auto max-w-2xl" dir={isRtl ? "rtl" : "ltr"}>
-      {courseSwitcher}
       <PageTitle
         title="Quiz"
         sub={
@@ -739,18 +1027,72 @@ function Quiz() {
             : "Chapter review"
         }
         right={
-          <span className="text-sm font-bold text-muted-foreground">
-            {i + 1} / {questions.length}
-          </span>
+          <div className="flex items-center gap-2">
+            {currentStreak >= 2 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-300">
+                <Flame className="h-3.5 w-3.5" />
+                <span>🔥 {currentStreak} in a row!</span>
+              </span>
+            )}
+            <SoundToggle muted={muted} onToggle={toggleMute} />
+          </div>
         }
       />
-      <div className="mb-6 h-2 overflow-hidden rounded-full bg-muted">
+      <div className="mb-4 h-2.5 overflow-hidden rounded-full bg-muted">
         <div
-          className="h-full bg-gradient-magic transition-all"
+          className={cn(
+            "h-full rounded-full bg-gradient-to-r transition-all duration-300",
+            courseTheme.gradientBg
+          )}
           style={{ width: `${((i + (answered ? 1 : 0)) / questions.length) * 100}%` }}
         />
       </div>
-      <Card>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={q.id}
+          initial={prefersReduced ? false : { opacity: 0, x: 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -18 }}
+          transition={{ duration: 0.22 }}
+        >
+          <Card
+            className={cn(
+              "transition-all duration-200",
+              answered && isCurrentCorrect && "border-emerald-500/60 shadow-[0_0_24px_rgba(16,185,129,0.16)]",
+              answered && !isCurrentCorrect && "border-rose-500/50"
+            )}
+          >
+            {/* Slim Sticky Course Header */}
+            <div className="sticky top-16 z-10 -mx-4 -mt-4 mb-4 flex items-center justify-between gap-2 rounded-t-2xl border-b border-border/60 bg-card/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:-mt-6 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2">
+                <div
+                  className={cn(
+                    "grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br text-white shadow-2xs",
+                    courseTheme.gradientBg
+                  )}
+                >
+                  <CourseIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                </div>
+                <span
+                  className="truncate text-xs font-bold text-foreground sm:text-sm"
+                  title={activeCourseName}
+                >
+                  <bdi>{activeCourseName}</bdi>
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="hidden text-xs font-semibold text-muted-foreground sm:inline">
+                  Question {i + 1} of {questions.length}
+                </span>
+                <span className="text-xs font-bold text-muted-foreground sm:hidden">
+                  {i + 1} / {questions.length}
+                </span>
+                {quizMode === "timed" && (
+                  <QuizTimer timeLeft={timeLeft} totalTime={timedDuration} />
+                )}
+              </div>
+            </div>
         <div className="mb-3 flex items-center justify-between">
           {isTrueFalse ? (
             <Badge variant="outline" className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold gap-1">
@@ -904,11 +1246,11 @@ function Quiz() {
             <div className="flex items-center justify-between gap-2 font-bold mb-1.5">
               {isCurrentCorrect ? (
                 <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" /> Correct!
+                  <CheckCircle2 className="h-4 w-4" /> Correct! {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
                 </span>
               ) : (
-                <span className="flex items-center gap-1.5 text-destructive">
-                  <XCircle className="h-4 w-4" /> Not quite.
+                <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+                  <XCircle className="h-4 w-4" /> Not quite. {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
                 </span>
               )}
 
@@ -944,20 +1286,16 @@ function Quiz() {
             variant="magic"
             disabled={!answered || gradingQuestion}
             onClick={() => {
-              if (i === questions.length - 1) {
-                handleFinish();
-              } else {
-                setI(i + 1);
-                setPick(null);
-                setShortInput("");
-                setShortSubmitted(false);
-              }
+              play("click");
+              handleAdvanceQuestion();
             }}
           >
             {i === questions.length - 1 ? "See results" : "Next"}
           </Button>
         </div>
       </Card>
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

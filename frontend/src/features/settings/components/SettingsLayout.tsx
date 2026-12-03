@@ -10,6 +10,7 @@ import {
   Loader2,
   Save,
   Sparkles,
+  Timer,
   User,
 } from "lucide-react";
 import { SettingsTabs } from "./SettingsTabs";
@@ -26,6 +27,7 @@ export interface SettingsSectionItem {
 export const SETTINGS_SECTION_ITEMS: SettingsSectionItem[] = [
   { id: "profile", icon: User, colorClass: "bg-blue-100 text-blue-600" },
   { id: "study", icon: CalendarClock, colorClass: "bg-emerald-100 text-emerald-600" },
+  { id: "pomodoro", icon: Timer, colorClass: "bg-indigo-100 text-indigo-600" },
   { id: "notifications", icon: Bell, colorClass: "bg-amber-100 text-amber-600" },
   { id: "privacy", icon: Sparkles, colorClass: "bg-purple-100 text-purple-600" },
   { id: "data", icon: Database, colorClass: "bg-rose-100 text-rose-600" },

@@ -120,6 +120,7 @@ public class SecurityConfig {
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
                                 "/api/auth/forgot-password",
+                                "/api/auth/verify-reset-code",
                                 "/api/auth/reset-password").permitAll()
                         .requestMatchers("/api/auth/oauth/**").permitAll()
                         .requestMatchers("/api/auth/me").authenticated()

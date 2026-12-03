@@ -96,12 +96,12 @@ function ForgotPasswordPage() {
 
     setLoading(true);
     try {
-      // In-flight verification step transitions user directly to password input
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await authService.verifyResetCode(email.trim(), code.trim());
       toast.success("Code verified! Set your new password.");
       setStep("reset");
-    } catch {
-      toast.error("Invalid verification code. Please try again.");
+    } catch (err: any) {
+      const msg = err?.data?.message || err?.message || "Invalid verification code. Please try again.";
+      toast.error(msg);
     } finally {
       setLoading(false);
     }

@@ -20,6 +20,8 @@ import {
 import type { ReactNode } from "react";
 import { Genie } from "./Genie";
 import { useApp, useOptionalApp } from "@/lib/app-state";
+import appI18n from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 import { fetchAndSyncExams, loadExamsForUser, isCourseEnrolled, type Exam } from "@/lib/exam";
 import { hasUserEnrolledCourses, getUserCourses } from "@/lib/courses-util";
 import { cn } from "@/lib/utils";
@@ -47,18 +49,18 @@ import {
 import { Separator } from "@/components/ui/separator";
 
 const nav = [
-  { to: "/dashboard", label: "Home", ar: "الرئيسية", icon: Home, match: ["/dashboard"] },
-  { to: "/courses", label: "My Courses", ar: "موادي", icon: BookOpen, match: ["/courses"] },
-  { to: "/plan", label: "Study", ar: "الدراسة", icon: Brain, match: ["/plan", "/pomodoro", "/flashcards", "/quiz"] },
-  { to: "/leaderboard", label: "Leaderboard", ar: "المتصدرون", icon: Trophy, match: ["/leaderboard"] },
-  { to: "/profile", label: "Profile", ar: "الملف", icon: User, match: ["/profile"] },
+  { to: "/dashboard", key: "nav.home", icon: Home, match: ["/dashboard"] },
+  { to: "/courses", key: "nav.courses", icon: BookOpen, match: ["/courses"] },
+  { to: "/plan", key: "nav.study", icon: Brain, match: ["/plan", "/pomodoro", "/flashcards", "/quiz"] },
+  { to: "/leaderboard", key: "nav.leaderboard", icon: Trophy, match: ["/leaderboard"] },
+  { to: "/profile", key: "nav.profile", icon: User, match: ["/profile"] },
 ] as const;
 
 const studySub = [
-  { to: "/plan", label: "Study plan" },
-  { to: "/pomodoro", label: "Pomodoro" },
-  { to: "/flashcards", label: "Flashcards" },
-  { to: "/quiz", label: "Quiz" },
+  { to: "/plan", key: "nav.studyPlan" },
+  { to: "/pomodoro", key: "nav.pomodoro" },
+  { to: "/flashcards", key: "nav.flashcards" },
+  { to: "/quiz", key: "nav.quiz" },
 ] as const;
 
 export function ThemeToggle({ className }: { className?: string }) {
@@ -107,6 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const { points, streak, lang, user, isBackendOnline, logout } = useApp();
+  const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
   const { triggerPageWelcome } = useGenie();
@@ -202,7 +205,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <SidebarProvider defaultOpen={true}>
-      <Sidebar collapsible="icon">
+      <Sidebar collapsible="icon" side={lang === "ar" ? "right" : "left"}>
         <SidebarHeader className="border-b border-sidebar-border px-3 py-3">
           <SidebarMenu>
             <SidebarMenuItem>
@@ -216,7 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       StudyGenie
                     </span>
                     <span className="text-[10px] text-muted-foreground font-medium mt-1">
-                      AI Study Partner
+                      {t("nav.aiPartner")}
                     </span>
                   </div>
                 </Link>
@@ -228,7 +231,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <SidebarContent className="px-2 py-3">
           <SidebarGroup>
             <SidebarGroupLabel className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden">
-              {lang === "ar" ? "التنقل" : "Navigation"}
+              {t("nav.navigation")}
             </SidebarGroupLabel>
             <SidebarMenu className="gap-1.5">
               {nav.map((n) => {
@@ -238,7 +241,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <SidebarMenuButton
                       asChild
                       isActive={active}
-                      tooltip={lang === "ar" ? n.ar : n.label}
+                      tooltip={t(n.key)}
                       className={cn(
                         "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                         active
@@ -248,11 +251,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       <Link to={n.to} preload="intent">
                         <n.icon className="h-5 w-5 shrink-0" />
-                        <span>{lang === "ar" ? n.ar : n.label}</span>
+                        <span>{t(n.key)}</span>
                       </Link>
                     </SidebarMenuButton>
                     {n.to === "/plan" && inStudy && (
-                      <SidebarMenuSub className="my-1.5 ml-5 border-l-2 border-sidebar-border pl-2.5">
+                      <SidebarMenuSub className="my-1.5 ms-5 border-s-2 border-sidebar-border ps-2.5">
                         {studySub.map((s) => {
                           const isLocked =
                             !hasUserEnrolledCourses() && (s.to === "/flashcards" || s.to === "/quiz");
@@ -271,7 +274,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                                     isLocked && "opacity-70"
                                   )}
                                 >
-                                  <span>{s.label}</span>
+                                  <span>{t(s.key)}</span>
                                   {isLocked && <Lock className="h-3 w-3 text-muted-foreground/80 shrink-0" />}
                                 </Link>
                               </SidebarMenuSubButton>
@@ -288,7 +291,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <SidebarMenuButton
                     asChild
                     isActive={path.startsWith("/admin")}
-                    tooltip={lang === "ar" ? "لوحة الإدارة" : "Admin Panel"}
+                    tooltip={t("nav.adminPanel")}
                     className={cn(
                       "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                       path.startsWith("/admin")
@@ -302,7 +305,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       data-testid="sidebar-admin-link"
                     >
                       <ShieldCheck className="h-5 w-5 shrink-0" />
-                      <span>{lang === "ar" ? "لوحة الإدارة" : "Admin"}</span>
+                      <span>{t("nav.admin")}</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -317,7 +320,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <SidebarMenuButton
                 asChild
                 isActive={path.startsWith("/settings")}
-                tooltip={lang === "ar" ? "الإعدادات" : "Settings"}
+                tooltip={t("nav.settings")}
                 className={cn(
                   "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                   path.startsWith("/settings")
@@ -327,18 +330,18 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Link to="/settings">
                   <Settings className="h-5 w-5 shrink-0" />
-                  <span>{lang === "ar" ? "الإعدادات" : "Settings"}</span>
+                  <span>{t("nav.settings")}</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton
                 onClick={handleLogout}
-                tooltip="Log out"
-                className="rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                tooltip={t("nav.logout")}
+                className="rounded-xl px-3 py-2.5 text-start text-sm font-semibold text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               >
                 <LogOut className="h-5 w-5 shrink-0" />
-                <span>Log out</span>
+                <span>{t("nav.logout")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -349,9 +352,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <SidebarInset className="min-w-0 max-w-full overflow-x-hidden">
         <header className="sticky top-0 z-20 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/80 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-hidden">
-          {/* Left Header Area: Mobile Brand Logo / Desktop Live Exam News Ticker */}
-          <div className="flex min-w-0 flex-1 items-center gap-3 mr-4">
-            <SidebarTrigger className="-ml-1 hidden md:flex" />
+          {/* Start Header Area: Mobile Brand Logo / Desktop Live Exam News Ticker */}
+          <div className="flex min-w-0 flex-1 items-center gap-3 me-4">
+            <SidebarTrigger className="-ms-1 hidden md:flex" />
             <Link to="/dashboard" className="flex md:hidden items-center gap-2 shrink-0">
               <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-accent shadow-xs">
                 <Genie className="h-7 w-7" />
@@ -360,7 +363,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 StudyGenie
               </span>
             </Link>
-            <Separator orientation="vertical" className="mr-1 h-5 hidden md:block" />
+            <Separator orientation="vertical" className="me-1 h-5 hidden md:block" />
 
             {/* Desktop-only Exam News Bar (hidden on mobile) */}
             <div className={cn("hidden md:flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold shadow-sm transition-colors", tickerBadgeStyle)}>
@@ -371,7 +374,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className={cn("relative inline-flex h-2 w-2 rounded-full", tickerPointConfig.dotClass)}></span>
               </span>
               <span className="tracking-wider uppercase text-[10px]">
-                {tickerStatus === "red" ? "EXAM TICKER · DANGER" : tickerStatus === "orange" ? "EXAM TICKER · MODERATE" : "EXAM TICKER · SAFE"}
+                {tickerStatus === "red"
+                  ? t("topbar.tickerDanger")
+                  : tickerStatus === "orange"
+                    ? t("topbar.tickerModerate")
+                    : t("topbar.tickerSafe")}
               </span>
             </div>
 
@@ -393,13 +400,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                         key={`${ex.id || ex.course}-${idx}`}
                         to="/dashboard"
                         className="group inline-flex items-center gap-2 text-xs font-medium text-foreground/90 transition hover:text-primary cursor-pointer"
-                        title={`${ex.course} · ${ex.type} on ${ex.date}`}
+                        title={`${ex.course} · ${ex.type} · ${ex.date}`}
                       >
                         <span className="font-bold text-foreground group-hover:text-primary transition">
-                          {ex.course}
+                          <bdi>{ex.course}</bdi>
                         </span>
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          {ex.type}
+                          <bdi>{ex.type}</bdi>
                         </span>
                         <span
                           className={cn(
@@ -412,36 +419,36 @@ export function AppShell({ children }: { children: ReactNode }) {
                           )}
                         >
                           {days === 0
-                            ? "TODAY! 🚨"
+                            ? t("topbar.todayUrgent")
                             : days === 1
-                              ? "Tomorrow! ⚠️"
+                              ? t("topbar.tomorrowUrgent")
                               : days < 0
-                                ? "Passed"
-                                : `${days}d left`}
+                                ? t("topbar.passed")
+                                : t("topbar.daysLeft", { count: days })}
                         </span>
-                        <span className="ml-3 text-muted-foreground/30 font-bold">✦</span>
+                        <span className="ms-3 text-muted-foreground/30 font-bold">✦</span>
                       </Link>
                     );
                   })}
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary/80">
-                    <Sparkles className="h-3 w-3 text-gold" /> Study Tip: Consistent 25-minute sprints beat all-night cramming!
-                    <span className="ml-3 text-muted-foreground/30 font-bold">✦</span>
+                    <Sparkles className="h-3 w-3 text-gold" /> {t("topbar.studyTip")}
+                    <span className="ms-3 text-muted-foreground/30 font-bold">✦</span>
                   </span>
                 </div>
               </div>
             ) : (
               <div className="hidden md:flex items-center gap-2 text-xs text-muted-foreground truncate">
                 <span className="flex h-2 w-2 rounded-full bg-emerald-500 shadow-sm" />
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">All clear</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">{t("topbar.allClear")}</span>
                 <span className="text-muted-foreground/50">•</span>
                 <span className="truncate">
-                  No exams within 30 days. Add exams from Dashboard to show your live ticker!
+                  {t("topbar.noExamsSoon")}
                 </span>
               </div>
             )}
           </div>
 
-          {/* Right Controls */}
+          {/* End Controls */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {isBackendOnline !== null && (
               <span
@@ -450,12 +457,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${isBackendOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
-                {isBackendOnline ? "API Online" : "Offline Demo"}
+                {isBackendOnline ? t("topbar.apiOnline") : t("topbar.offlineDemo")}
               </span>
             )}
             <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-card px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
               <Flame className="h-4 w-4 text-gold" /> <CountingNumber number={streak} fromNumber={0} className="tabular-nums" />
-              <span className="hidden md:inline font-normal text-muted-foreground">day streak</span>
+              <span className="hidden md:inline font-normal text-muted-foreground">
+                {t("topbar.dayStreak", { count: streak })}
+              </span>
             </div>
             <div className="flex items-center gap-1 rounded-xl bg-card px-2 sm:px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
               <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-gold text-gold" /> <CountingNumber number={points} fromNumber={0} className="tabular-nums" thousandSeparator="," />
@@ -465,16 +474,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Settings button on mobile upper panel only (desktop uses main sidebar) */}
             <Link
               to="/settings"
-              aria-label="Settings"
-              title="Settings"
+              aria-label={t("nav.settings")}
+              title={t("nav.settings")}
               className="grid md:hidden h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-muted-foreground shadow-soft transition hover:scale-105 hover:text-primary"
             >
               <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
             </Link>
             <Link
               to="/profile"
-              aria-label="Profile"
-              title="Profile"
+              aria-label={t("nav.profile")}
+              title={t("nav.profile")}
               className="grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-gradient-magic text-xs sm:text-sm font-bold text-primary-foreground shadow-soft transition hover:scale-105"
             >
               {initials}
@@ -482,8 +491,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Log out button on mobile upper panel only (desktop uses main sidebar) */}
             <button
               onClick={handleLogout}
-              aria-label="Sign out"
-              title="Sign out"
+              aria-label={t("nav.signOut")}
+              title={t("nav.signOut")}
               className="grid md:hidden h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-muted-foreground shadow-soft transition hover:scale-105 hover:bg-destructive/10 hover:text-destructive"
             >
               <LogOut className="h-4 w-4 sm:h-5 sm:w-5" />

@@ -99,11 +99,10 @@ describe("StudyGenie Settings Page (5-Tab Layout)", () => {
 
     expect(window.location.pathname).toBe("/settings/profile");
     expect(screen.getByText("Public Student Profile")).toBeInTheDocument();
-    expect(screen.getByText("Academic Affiliation")).toBeInTheDocument();
-    expect(screen.getByText("Locked Record")).toBeInTheDocument();
-    expect(
-      screen.getByText(/permanently locked after onboarding/i)
-    ).toBeInTheDocument();
+    expect(screen.queryByText("Academic Affiliation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Locked Record")).not.toBeInTheDocument();
+    expect(screen.getByText("University")).toBeInTheDocument();
+    expect(screen.getByText("College / Faculty")).toBeInTheDocument();
     expect(screen.getByText("Change Password")).toBeInTheDocument();
     expect(screen.getByText("Device Sessions")).toBeInTheDocument();
 
