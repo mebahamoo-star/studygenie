@@ -280,11 +280,18 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     };
   }, [settings, appCtx?.user]);
 
-  const syncGlobalUser = (partial: { fullName?: string; avatarUrl?: string | null }) => {
+  const syncGlobalUser = (partial: {
+    fullName?: string;
+    fullNameUpdatedAt?: string | null;
+    avatarUrl?: string | null;
+  }) => {
     if (appCtx?.user && typeof window !== "undefined") {
       const nextUser = {
         ...appCtx.user,
         ...(partial.fullName !== undefined ? { fullName: partial.fullName } : {}),
+        ...(partial.fullNameUpdatedAt !== undefined
+          ? { fullNameUpdatedAt: partial.fullNameUpdatedAt }
+          : {}),
         ...(partial.avatarUrl !== undefined ? { avatarUrl: partial.avatarUrl } : {}),
       };
       window.dispatchEvent(new CustomEvent("sg-user-sync", { detail: nextUser }));
@@ -299,6 +306,9 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     await savePartialSettings({ profile: updatedProfile });
     syncGlobalUser({
       fullName: saved?.fullName ?? updatedProfile.displayName,
+      ...(saved && "fullNameUpdatedAt" in saved
+        ? { fullNameUpdatedAt: saved.fullNameUpdatedAt ?? null }
+        : {}),
       ...(saved && "avatarUrl" in saved ? { avatarUrl: saved.avatarUrl ?? null } : {}),
     });
     await appCtx?.refreshUser?.();
