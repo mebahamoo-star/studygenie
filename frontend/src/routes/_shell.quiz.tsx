@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Flame,
+  Loader2,
   Lock,
   Plus,
   Upload,
@@ -114,6 +115,25 @@ function isRtlContent(text?: string, langHint?: string): boolean {
   return Boolean(text && /[\u0600-\u06FF]/.test(text));
 }
 
+function readCachedCourseQuiz(courseId: string, courseName?: string): CourseQuizOption | null {
+  if (!courseId) return null;
+  try {
+    const prefix = getUserStoragePrefix();
+    const raw = localStorage.getItem(`sg-${prefix}-course-quiz-${courseId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.questions) || parsed.questions.length === 0) return null;
+    return {
+      kitId: parsed.kitId || `local-${courseId}`,
+      label: parsed.chapterTitle || courseName || "Course Quiz",
+      language: parsed.language,
+      questions: parsed.questions,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function Quiz() {
   const { refreshGamification, lang, streak, points, user, addPoints } = useApp();
   const prefersReduced = useReducedMotion();
@@ -132,6 +152,7 @@ function Quiz() {
 
   const [hasCourses, setHasCourses] = useState<boolean | null>(null);
   const [hasMaterial, setHasMaterial] = useState<boolean | null>(null);
+  const [loadingQuiz, setLoadingQuiz] = useState<boolean>(true);
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>("");
   const [courseQuizzes, setCourseQuizzes] = useState<CourseQuizOption[]>([]);
@@ -203,7 +224,7 @@ function Quiz() {
   );
 
   const loadQuizForCourse = useCallback(
-    async (courseObj: Course | null) => {
+    async (courseObj: Course | null, seededKitId?: string | null) => {
       const prefix = getUserStoragePrefix();
       const targetCourseId = courseObj?.id ? String(courseObj.id) : "";
       const options: CourseQuizOption[] = [];
@@ -301,13 +322,21 @@ function Quiz() {
       if (options.length > 0) {
         const first = options[0]!;
         const serverId = first.kitId && !first.kitId.startsWith("local-") ? first.kitId : null;
+        if (seededKitId && first.kitId === seededKitId) {
+          setKitId(serverId);
+          if (first.language === "ar" || first.language === "en") {
+            setKitLang(first.language);
+          }
+          setAllQuizQuestions(first.questions);
+          return;
+        }
         setKitId(serverId);
         if (first.language === "ar" || first.language === "en") {
           setKitLang(first.language);
         }
         setAllQuizQuestions(first.questions);
         resetSessionState(first.questions, false);
-      } else {
+      } else if (!seededKitId) {
         setKitId(null);
         setAllQuizQuestions([]);
         resetSessionState([], false);
@@ -325,40 +354,73 @@ function Quiz() {
     setPastScores(getQuizScores());
     setLastSavedScore(getLastQuizScore());
 
-    const init = async () => {
-      let list = enrolledCourses;
-      try {
-        const remote = await browseService.getEnrolledCourses();
-        if (Array.isArray(remote) && remote.length > 0) {
-          list = remote;
+    const prefix = getUserStoragePrefix();
+    const storedLang =
+      localStorage.getItem(`sg-${prefix}-active-kit-lang`) ||
+      localStorage.getItem("sg-active-kit-lang");
+    if (storedLang === "ar" || storedLang === "en") {
+      setKitLang(storedLang);
+    }
+
+    const localPreferredId =
+      localStorage.getItem(`sg-${prefix}-selected-quiz-course-id`) ||
+      (getActiveCourse()?.id ? String(getActiveCourse()?.id) : "") ||
+      (enrolledCourses[0]?.id ? String(enrolledCourses[0].id) : "");
+
+    const localMatched =
+      enrolledCourses.find((c) => String(c.id) === localPreferredId) ||
+      getActiveCourse() ||
+      enrolledCourses[0] ||
+      null;
+
+    let seededKitId: string | null = null;
+    if (localMatched?.id) {
+      const cached = readCachedCourseQuiz(String(localMatched.id), localMatched.name);
+      if (cached) {
+        seededKitId = cached.kitId;
+        setCourses(enrolledCourses);
+        setSelectedCourseId(String(localMatched.id));
+        setCourseQuizzes([cached]);
+        setKitId(cached.kitId.startsWith("local-") ? null : cached.kitId);
+        if (cached.language === "ar" || cached.language === "en") {
+          setKitLang(cached.language);
         }
-      } catch {}
-      setCourses(list);
-
-      const prefix = getUserStoragePrefix();
-      const storedLang =
-        localStorage.getItem(`sg-${prefix}-active-kit-lang`) ||
-        localStorage.getItem("sg-active-kit-lang");
-      if (storedLang === "ar" || storedLang === "en") {
-        setKitLang(storedLang);
+        setAllQuizQuestions(cached.questions);
+        resetSessionState(cached.questions, false);
+        setLoadingQuiz(false);
       }
+    }
 
-      const preferredCourseId =
-        localStorage.getItem(`sg-${prefix}-selected-quiz-course-id`) ||
-        (getActiveCourse()?.id ? String(getActiveCourse()?.id) : "") ||
-        (list[0]?.id ? String(list[0].id) : "");
+    const init = async () => {
+      try {
+        let list = enrolledCourses;
+        try {
+          const remote = await browseService.getEnrolledCourses();
+          if (Array.isArray(remote) && remote.length > 0) {
+            list = remote;
+          }
+        } catch {}
+        setCourses(list);
 
-      const matched = list.find((c) => String(c.id) === preferredCourseId) || list[0] || null;
-      if (matched) {
-        setSelectedCourseId(String(matched.id));
-        await loadQuizForCourse(matched);
-      } else if (enrolled) {
-        await loadQuizForCourse(null);
+        const preferredCourseId =
+          localStorage.getItem(`sg-${prefix}-selected-quiz-course-id`) ||
+          (getActiveCourse()?.id ? String(getActiveCourse()?.id) : "") ||
+          (list[0]?.id ? String(list[0].id) : "");
+
+        const matched = list.find((c) => String(c.id) === preferredCourseId) || list[0] || null;
+        if (matched) {
+          setSelectedCourseId(String(matched.id));
+          await loadQuizForCourse(matched, String(matched.id) === String(localMatched?.id || "") ? seededKitId : null);
+        } else if (enrolled) {
+          await loadQuizForCourse(null, seededKitId);
+        }
+      } finally {
+        setLoadingQuiz(false);
       }
     };
 
     init();
-  }, [loadQuizForCourse]);
+  }, [loadQuizForCourse, resetSessionState]);
 
   const handleSelectQuizKit = (opt: CourseQuizOption) => {
     const serverId = opt.kitId && !opt.kitId.startsWith("local-") ? opt.kitId : null;
@@ -743,9 +805,28 @@ function Quiz() {
       const prefix = getUserStoragePrefix();
       localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, nextId);
       const nextCourse = courses.find((c) => String(c.id) === nextId) || null;
-      await loadQuizForCourse(nextCourse);
+      const cached = readCachedCourseQuiz(nextId, nextCourse?.name);
+      if (cached) {
+        setCourseQuizzes([cached]);
+        setKitId(cached.kitId.startsWith("local-") ? null : cached.kitId);
+        if (cached.language === "ar" || cached.language === "en") {
+          setKitLang(cached.language);
+        }
+        setAllQuizQuestions(cached.questions);
+        resetSessionState(cached.questions, false);
+        setLoadingQuiz(false);
+        await loadQuizForCourse(nextCourse, cached.kitId);
+      } else {
+        setLoadingQuiz(true);
+        resetSessionState([], false);
+        try {
+          await loadQuizForCourse(nextCourse);
+        } finally {
+          setLoadingQuiz(false);
+        }
+      }
     },
-    [courses, loadQuizForCourse]
+    [courses, loadQuizForCourse, resetSessionState]
   );
 
   const daysUntilExam = useMemo(() => {
@@ -861,6 +942,22 @@ function Quiz() {
       )}
     </div>
   );
+
+  if (loadingQuiz && (!questions || questions.length === 0)) {
+    return (
+      <div className="mx-auto max-w-xl" data-testid="quiz-loading-screen">
+        <PageTitle title="Quiz" sub="Active Recall Practice" />
+        {courseSwitcher}
+        <Card className="flex flex-col items-center justify-center py-16 text-center">
+          <Loader2 className="mb-4 h-8 w-8 animate-spin text-primary" />
+          <h2 className="text-lg font-semibold text-foreground">Loading Quiz...</h2>
+          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+            Preparing your latest course questions.
+          </p>
+        </Card>
+      </div>
+    );
+  }
 
   if (!questions || questions.length === 0) {
     return (

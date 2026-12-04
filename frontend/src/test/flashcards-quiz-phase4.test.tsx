@@ -349,4 +349,98 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
       expect(container.textContent).toContain("Card 2 of 2");
     });
   });
+
+  it("shows loading state instead of flashing old quiz history while fetching quiz, and seeds cached quiz immediately", async () => {
+    const course = { id: 20, name: "Databases", status: "ready" as const, topics: [{ id: 2, name: "SQL" }] };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([course]));
+    localStorage.setItem(
+      "sg-guest-quiz-scores",
+      JSON.stringify([
+        { id: "old-1", courseName: "Old Course", score: 2, total: 5, percentage: 40, date: new Date().toISOString() },
+      ])
+    );
+
+    let resolveKits!: (val: any) => void;
+    const deferredKits = new Promise((resolve) => {
+      resolveKits = resolve;
+    });
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([course]);
+    vi.mocked(studyService.getStudyKits).mockReturnValueOnce(deferredKits as Promise<any>);
+
+    const { Route } = await import("@/routes/_shell.quiz");
+    const QuizComponent = (Route as any).component;
+    const queryClient = new QueryClient();
+    const { container, unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <AppProvider>
+          <QuizComponent />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    // Must show Loading Quiz instead of flashing Saved Quiz History / No active quizzes
+    expect(screen.getByTestId("quiz-loading-screen")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("Saved Quiz History");
+    expect(container.textContent).not.toContain("No active quizzes for this course");
+
+    resolveKits([
+      {
+        kitId: "kit-db-20",
+        courseId: 20,
+        language: "en",
+        topics: [
+          {
+            ref: "2",
+            chapterTitle: "SQL Joins",
+            flashcards: [],
+            quiz: [{ questionId: "q1", type: "MCQ", question: "What is INNER JOIN?", options: ["Intersection", "Union"] }],
+          },
+        ],
+      },
+    ]);
+
+    await screen.findByRole("button", { name: /I'm Ready/i });
+    expect(screen.queryByTestId("quiz-loading-screen")).not.toBeInTheDocument();
+    unmount();
+
+    // When cached course quiz exists in localStorage, render QuizIntro immediately without loading/history flash
+    localStorage.setItem(
+      "sg-guest-course-quiz-20",
+      JSON.stringify({
+        kitId: "kit-db-20",
+        courseId: 20,
+        courseName: "Databases",
+        chapterTitle: "SQL Joins",
+        language: "en",
+        questions: [{ id: "q1", type: "MCQ", q: "What is INNER JOIN?", options: ["Intersection", "Union"] }],
+      })
+    );
+    vi.mocked(studyService.getStudyKits).mockResolvedValueOnce([
+      {
+        kitId: "kit-db-20",
+        courseId: 20,
+        language: "en",
+        topics: [
+          {
+            ref: "2",
+            chapterTitle: "SQL Joins",
+            flashcards: [],
+            quiz: [{ questionId: "q1", type: "MCQ", question: "What is INNER JOIN?", options: ["Intersection", "Union"] }],
+          },
+        ],
+      },
+    ]);
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AppProvider>
+          <QuizComponent />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByRole("button", { name: /I'm Ready/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("quiz-loading-screen")).not.toBeInTheDocument();
+  });
 });
