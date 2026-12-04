@@ -372,9 +372,9 @@ function Dashboard() {
 
 
 
-    setCampusInfo({
+    setCampusInfo((prev) => ({
 
-      uni: uniName || "Your University",
+      uni: user?.universityName || prev.uni || uniName || "Your University",
 
       col: colName || "Your College",
 
@@ -382,7 +382,7 @@ function Dashboard() {
 
       colId: collegeId,
 
-    });
+    }));
 
 
 
