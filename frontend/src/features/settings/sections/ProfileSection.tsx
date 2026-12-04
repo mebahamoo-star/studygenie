@@ -438,24 +438,16 @@ export function ProfileSection({
             placeholder={t("profile.displayNamePlaceholder")}
             className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/60 dark:disabled:text-slate-400 sm:w-80"
           />
-          <div
-            className={
-              usernameCooldown.isLocked
-                ? "mt-2.5 flex w-full items-start gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 sm:w-80"
-                : "mt-2.5 flex w-full items-start gap-2 rounded-[10px] border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400 sm:w-80"
-            }
-          >
-            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {usernameCooldown.isLocked
-                ? isRtl
+          {usernameCooldown.isLocked && (
+            <div className="mt-2.5 flex w-full items-start gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 sm:w-80">
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isRtl
                   ? `تم قفل تغيير اسم المستخدم لمدة أسبوعين. يمكنك تغييره مجدداً خلال ${usernameCooldown.remainingDays} يوم (${usernameCooldown.nextDateLabel}).`
-                  : `Username changes are locked for 2 weeks. You can change it again in ${usernameCooldown.remainingDays} day(s) (on ${usernameCooldown.nextDateLabel}).`
-                : isRtl
-                  ? "تنبيه: يمكنك تغيير اسم المستخدم مرة واحدة فقط كل أسبوعين (14 يوماً)."
-                  : "Heads up: You can only change your username once every 2 weeks (14 days)."}
-            </span>
-          </div>
+                  : `Username changes are locked for 2 weeks. You can change it again in ${usernameCooldown.remainingDays} day(s) (on ${usernameCooldown.nextDateLabel}).`}
+              </span>
+            </div>
+          )}
         </SettingRow>
 
         {/* University Email Row */}
