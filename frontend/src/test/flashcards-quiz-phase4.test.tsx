@@ -443,4 +443,76 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
     expect(screen.getByRole("button", { name: /I'm Ready/i })).toBeInTheDocument();
     expect(screen.queryByTestId("quiz-loading-screen")).not.toBeInTheDocument();
   });
+
+  it("lets user pick whole-quiz minutes up to 30 and keeps timer running across questions", async () => {
+    const course = { id: 20, name: "Databases", status: "ready" as const, topics: [{ id: 2, name: "SQL Joins" }] };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([course]));
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([course]);
+    vi.mocked(studyService.getStudyKits).mockResolvedValue([
+      {
+        kitId: "kit-db-20",
+        courseId: 20,
+        language: "en",
+        topics: [
+          {
+            ref: "2",
+            chapterTitle: "SQL Joins",
+            flashcards: [],
+            quiz: [
+              { questionId: "q1", type: "MCQ", question: "What is INNER JOIN?", options: ["Intersection", "Union"] },
+              { questionId: "q2", type: "MCQ", question: "What is DDL?", options: ["Data Definition", "Data Delete"] },
+            ],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(studyService.checkQuizAnswer).mockResolvedValueOnce({
+      questionId: "q1",
+      correct: true,
+      correctOptionIndex: 0,
+      correctAnswerText: "Intersection",
+      explanation: "INNER JOIN keeps matching rows.",
+    });
+
+    const { Route } = await import("@/routes/_shell.quiz");
+    const QuizComponent = (Route as any).component;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AppProvider>
+          <QuizComponent />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    await screen.findAllByText(/2 Questions/i);
+    const minutesInput = (await screen.findByLabelText(/Quiz time in minutes/i)) as HTMLInputElement;
+    expect(minutesInput.value).toBe("10");
+
+    // Attempting > 30 minutes clamps to 30
+    fireEvent.change(minutesInput, { target: { value: "45" } });
+    expect(minutesInput.value).toBe("30");
+    expect(screen.getByLabelText(/Increase quiz minutes/i)).toBeDisabled();
+
+    // Selecting 5m preset updates whole-quiz time
+    fireEvent.click(screen.getByRole("button", { name: "5m" }));
+    expect(minutesInput.value).toBe("5");
+
+    // Set to 1 minute, start quiz, and verify timer starts at 1:00 and does not reset on Next
+    fireEvent.change(minutesInput, { target: { value: "1" } });
+    expect(minutesInput.value).toBe("1");
+
+    fireEvent.click(screen.getByRole("button", { name: /I'm Ready/i }));
+    const opt1 = await screen.findByText("Intersection", {}, { timeout: 7000 });
+    expect(screen.getByText(/^(1:00|0:5\d)$/)).toBeInTheDocument();
+
+    await new Promise((r) => setTimeout(r, 1100));
+    fireEvent.click(opt1);
+    await screen.findByText(/Correct!/);
+    fireEvent.click(screen.getByRole("button", { name: /^Next$/i }));
+
+    await screen.findByText("What is DDL?");
+    // Whole-quiz timer should remain below 1:00 (not reset back to 1:00)
+    expect(screen.getByText(/^0:5\d$/)).toBeInTheDocument();
+  }, 15000);
 });

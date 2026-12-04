@@ -10,8 +10,13 @@ export interface QuizTimerProps {
 export function QuizTimer({ timeLeft, totalTime }: QuizTimerProps) {
   const prefersReduced = useReducedMotion();
   const safeTotal = Math.max(1, totalTime);
-  const ratio = Math.max(0, Math.min(1, timeLeft / safeTotal));
-  const isDanger = timeLeft <= 10;
+  const clampedLeft = Math.max(0, timeLeft);
+  const ratio = Math.max(0, Math.min(1, clampedLeft / safeTotal));
+  const isDanger = clampedLeft <= Math.min(30, Math.max(10, Math.round(safeTotal * 0.1)));
+  const displayTime =
+    safeTotal >= 60
+      ? `${Math.floor(clampedLeft / 60)}:${String(clampedLeft % 60).padStart(2, "0")}`
+      : `${clampedLeft}s`;
 
   const radius = 18;
   const circumference = 2 * Math.PI * radius;
@@ -54,7 +59,7 @@ export function QuizTimer({ timeLeft, totalTime }: QuizTimerProps) {
         </svg>
         <Clock className="absolute h-3 w-3" aria-hidden="true" />
       </div>
-      <span className="tabular-nums text-sm">{timeLeft}s</span>
+      <span className="tabular-nums text-sm">{displayTime}</span>
     </div>
   );
 }

@@ -3,7 +3,16 @@ import { Check, Clock, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type QuizMode = "timed" | "relax";
-export type TimedDuration = 15 | 30 | 60;
+export type TimedDuration = number;
+
+export const MIN_TIMED_MINUTES = 1;
+export const MAX_TIMED_MINUTES = 30;
+export const DEFAULT_TIMED_MINUTES = 10;
+
+export function clampTimedMinutes(minutes: number): number {
+  if (!Number.isFinite(minutes)) return DEFAULT_TIMED_MINUTES;
+  return Math.max(MIN_TIMED_MINUTES, Math.min(MAX_TIMED_MINUTES, Math.round(minutes)));
+}
 
 export interface ModeSelectorProps {
   mode: QuizMode;
@@ -13,7 +22,7 @@ export interface ModeSelectorProps {
   onPlayClick?: () => void;
 }
 
-const DURATIONS: TimedDuration[] = [15, 30, 60];
+const PRESET_MINUTES: number[] = [5, 10, 15, 30];
 
 export function ModeSelector({
   mode,
@@ -75,37 +84,104 @@ export function ModeSelector({
           )}
         </div>
 
-        <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
-          <Clock className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-semibold">Time per question:</span>
+        <div className="mt-3 flex items-center justify-between gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <span className="flex items-center gap-1.5 font-semibold">
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span>Whole quiz time limit:</span>
+          </span>
+          <span className="text-[11px] font-medium text-muted-foreground">Max 30 min</span>
         </div>
 
         <div
-          className="mt-2 flex items-center gap-2"
+          className="mt-2 space-y-2.5"
           onClick={(e) => e.stopPropagation()}
         >
-          {DURATIONS.map((sec) => {
-            const active = duration === sec;
-            return (
-              <button
-                key={sec}
-                type="button"
-                onClick={() => {
-                  onPlayClick?.();
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-background/80 px-2.5 py-1.5">
+            <button
+              type="button"
+              aria-label="Decrease quiz minutes"
+              disabled={duration <= MIN_TIMED_MINUTES}
+              onClick={() => {
+                onPlayClick?.();
+                onSelectMode("timed");
+                onSelectDuration(clampTimedMinutes(duration - 1));
+              }}
+              className="grid h-7 w-7 place-items-center rounded-lg border border-border/70 bg-muted/60 text-sm font-bold text-foreground transition hover:border-amber-400 disabled:opacity-40"
+            >
+              -
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={MIN_TIMED_MINUTES}
+                max={MAX_TIMED_MINUTES}
+                value={duration}
+                aria-label="Quiz time in minutes"
+                onChange={(e) => {
                   onSelectMode("timed");
-                  onSelectDuration(sec);
+                  const parsed = Number(e.target.value);
+                  if (!Number.isNaN(parsed)) {
+                    onSelectDuration(clampTimedMinutes(parsed));
+                  }
                 }}
-                className={cn(
-                  "flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition",
-                  active && mode === "timed"
-                    ? "border-amber-500 bg-amber-500 text-white shadow-xs"
-                    : "border-border/80 bg-background/80 text-foreground hover:border-amber-400"
-                )}
-              >
-                {sec}s
-              </button>
-            );
-          })}
+                className="w-12 rounded-md border border-border/60 bg-background px-1.5 py-0.5 text-center text-sm font-bold tabular-nums text-foreground focus:border-amber-500 focus:outline-none"
+              />
+              <span className="text-xs font-semibold text-muted-foreground">min</span>
+            </div>
+
+            <button
+              type="button"
+              aria-label="Increase quiz minutes"
+              disabled={duration >= MAX_TIMED_MINUTES}
+              onClick={() => {
+                onPlayClick?.();
+                onSelectMode("timed");
+                onSelectDuration(clampTimedMinutes(duration + 1));
+              }}
+              className="grid h-7 w-7 place-items-center rounded-lg border border-border/70 bg-muted/60 text-sm font-bold text-foreground transition hover:border-amber-400 disabled:opacity-40"
+            >
+              +
+            </button>
+          </div>
+
+          <input
+            type="range"
+            min={MIN_TIMED_MINUTES}
+            max={MAX_TIMED_MINUTES}
+            value={duration}
+            aria-label="Quiz minutes slider"
+            onChange={(e) => {
+              onSelectMode("timed");
+              onSelectDuration(clampTimedMinutes(Number(e.target.value)));
+            }}
+            className="h-1.5 w-full cursor-pointer accent-amber-500"
+          />
+
+          <div className="flex items-center gap-1.5">
+            {PRESET_MINUTES.map((mins) => {
+              const active = duration === mins;
+              return (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => {
+                    onPlayClick?.();
+                    onSelectMode("timed");
+                    onSelectDuration(mins);
+                  }}
+                  className={cn(
+                    "flex-1 rounded-lg border px-2 py-1 text-xs font-bold transition",
+                    active && mode === "timed"
+                      ? "border-amber-500 bg-amber-500 text-white shadow-xs"
+                      : "border-border/80 bg-background/80 text-foreground hover:border-amber-400"
+                  )}
+                >
+                  {mins}m
+                </button>
+              );
+            })}
+          </div>
         </div>
       </motion.div>
 

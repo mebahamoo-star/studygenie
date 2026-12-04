@@ -38,7 +38,12 @@ import { QuizIntro } from "./-quiz/QuizIntro";
 import { QuizCountdown } from "./-quiz/QuizCountdown";
 import { QuizTimer } from "./-quiz/QuizTimer";
 import { QuizResults } from "./-quiz/QuizResults";
-import type { QuizMode, TimedDuration } from "./-quiz/ModeSelector";
+import {
+  clampTimedMinutes,
+  DEFAULT_TIMED_MINUTES,
+  type QuizMode,
+  type TimedDuration,
+} from "./-quiz/ModeSelector";
 import { getCourseTheme } from "./-quiz/courseTheme";
 import { SoundToggle } from "./-quiz/SoundToggle";
 import { useSound } from "./-quiz/useSound";
@@ -46,7 +51,7 @@ import { useSound } from "./-quiz/useSound";
 type QuizPhase = "intro" | "countdown" | "playing" | "results";
 
 const MODE_STORAGE_KEY = "sg-quiz-mode";
-const DURATION_STORAGE_KEY = "sg-quiz-duration";
+const DURATION_STORAGE_KEY = "sg-quiz-duration-minutes";
 
 const CORRECT_MESSAGES = ["Nice one! 🎉", "You nailed it! 🔥", "Genius! 🧠"];
 const WRONG_MESSAGES = [
@@ -64,12 +69,17 @@ function readSavedMode(): QuizMode {
 
 function readSavedDuration(): TimedDuration {
   try {
-    const raw = Number(localStorage.getItem(DURATION_STORAGE_KEY));
-    if (raw === 15 || raw === 30 || raw === 60) return raw;
+    const raw = localStorage.getItem(DURATION_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 1) {
+        return clampTimedMinutes(parsed);
+      }
+    }
   } catch {
     // ignore
   }
-  return 30;
+  return DEFAULT_TIMED_MINUTES;
 }
 
 export const Route = createFileRoute("/_shell/quiz")({
@@ -141,7 +151,9 @@ function Quiz() {
   const [quizPhase, setQuizPhase] = useState<QuizPhase>("intro");
   const [quizMode, setQuizMode] = useState<QuizMode>(readSavedMode);
   const [timedDuration, setTimedDuration] = useState<TimedDuration>(readSavedDuration);
-  const [timeLeft, setTimeLeft] = useState<number>(readSavedDuration);
+  const timedDurationRef = useRef<TimedDuration>(timedDuration);
+  timedDurationRef.current = timedDuration;
+  const [timeLeft, setTimeLeft] = useState<number>(() => readSavedDuration() * 60);
   const [currentStreak, setCurrentStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
   const [fastBonusXp, setFastBonusXp] = useState(0);
@@ -184,10 +196,11 @@ function Quiz() {
   }, []);
 
   const handleSelectDuration = useCallback((nextDuration: TimedDuration) => {
-    setTimedDuration(nextDuration);
-    setTimeLeft(nextDuration);
+    const clamped = clampTimedMinutes(nextDuration);
+    setTimedDuration(clamped);
+    setTimeLeft(clamped * 60);
     try {
-      localStorage.setItem(DURATION_STORAGE_KEY, String(nextDuration));
+      localStorage.setItem(DURATION_STORAGE_KEY, String(clamped));
     } catch {
       // ignore
     }
@@ -214,13 +227,13 @@ function Quiz() {
       setFastBonusXp(0);
       setAverageTimeSeconds(null);
       setFeedbackBanner("");
-      setTimeLeft(timedDuration);
+      setTimeLeft(timedDurationRef.current * 60);
       questionDurationsRef.current = [];
       questionStartRef.current = Date.now();
       setQuizPhase(nextPhase);
       isFinishingRef.current = false;
     },
-    [timedDuration]
+    []
   );
 
   const loadQuizForCourse = useCallback(
@@ -546,7 +559,11 @@ function Quiz() {
         } else {
           play("correct");
         }
-        if (quizMode === "timed" && elapsedSec <= timedDuration * 0.5) {
+        const perQuestionBudgetSec = Math.max(
+          10,
+          (timedDuration * 60) / Math.max(1, questions.length)
+        );
+        if (quizMode === "timed" && elapsedSec <= perQuestionBudgetSec * 0.5) {
           setFastBonusXp((prev) => prev + 10);
         }
         setFeedbackBanner(
@@ -560,7 +577,7 @@ function Quiz() {
         );
       }
     },
-    [currentStreak, play, quizMode, timedDuration]
+    [currentStreak, play, questions.length, quizMode, timedDuration]
   );
 
   const handleAdvanceQuestion = useCallback(() => {
@@ -572,10 +589,9 @@ function Quiz() {
       setShortInput("");
       setShortSubmitted(false);
       setFeedbackBanner("");
-      setTimeLeft(timedDuration);
       questionStartRef.current = Date.now();
     }
-  }, [i, questions.length, timedDuration]);
+  }, [i, questions.length]);
 
   const handlePickOption = useCallback(
     async (idx: number) => {
@@ -689,15 +705,12 @@ function Quiz() {
     }
   }, [activeQuestion, kitId, activeResult, gradingQuestion, shortInput, play]);
 
-  // Timed Challenge countdown
+  const handleFinishRef = useRef(handleFinish);
+  handleFinishRef.current = handleFinish;
+
+  // Whole-quiz Timed Challenge countdown
   useEffect(() => {
-    if (
-      quizPhase !== "playing" ||
-      quizMode !== "timed" ||
-      !activeQuestion ||
-      isActiveAnswered ||
-      gradingQuestion
-    ) {
+    if (quizPhase !== "playing" || quizMode !== "timed") {
       return;
     }
 
@@ -705,25 +718,15 @@ function Quiz() {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(id);
-          questionDurationsRef.current.push(timedDuration);
-          setCurrentStreak(0);
           play("wrong");
-          setQuestionResults((r) => ({
-            ...r,
-            [activeQuestion.id]: {
-              questionId: activeQuestion.id,
-              correct: false,
-              explanation: "Time ran out — take a breath and keep going!",
-            },
-          }));
-          toast("Time's up! Moving to the next question 💪");
+          toast("Time's up! Finishing your quiz ⏱️");
           window.setTimeout(() => {
-            handleAdvanceQuestion();
-          }, 450);
+            handleFinishRef.current();
+          }, 250);
           return 0;
         }
         const next = prev - 1;
-        if (next <= 5 && next > 0) {
+        if (next <= 10 && next > 0) {
           play("warning");
         }
         return next;
@@ -731,16 +734,7 @@ function Quiz() {
     }, 1000);
 
     return () => window.clearInterval(id);
-  }, [
-    quizPhase,
-    quizMode,
-    activeQuestion,
-    isActiveAnswered,
-    gradingQuestion,
-    timedDuration,
-    play,
-    handleAdvanceQuestion,
-  ]);
+  }, [quizPhase, quizMode, play]);
 
   // Keyboard shortcuts during quiz (1-4 / A-D to answer, Enter to continue)
   useEffect(() => {
@@ -845,8 +839,8 @@ function Quiz() {
   }, [questions]);
 
   const estimatedMinutes = useMemo(() => {
-    const secs = quizMode === "timed" ? questions.length * timedDuration : questions.length * 35;
-    return Math.max(1, Math.ceil(secs / 60));
+    if (quizMode === "timed") return timedDuration;
+    return Math.max(1, Math.ceil((questions.length * 35) / 60));
   }, [questions.length, quizMode, timedDuration]);
 
   if (hasCourses === false) {
@@ -1040,7 +1034,7 @@ function Quiz() {
         onPlayClick={() => play("click")}
         onStart={() => {
           play("click");
-          setTimeLeft(timedDuration);
+          setTimeLeft(timedDuration * 60);
           questionStartRef.current = Date.now();
           setQuizPhase("countdown");
         }}
@@ -1056,7 +1050,7 @@ function Quiz() {
         onToggleMute={toggleMute}
         onPlaySound={play}
         onComplete={() => {
-          setTimeLeft(timedDuration);
+          setTimeLeft(timedDuration * 60);
           questionStartRef.current = Date.now();
           setQuizPhase("playing");
         }}
@@ -1186,7 +1180,7 @@ function Quiz() {
                   {i + 1} / {questions.length}
                 </span>
                 {quizMode === "timed" && (
-                  <QuizTimer timeLeft={timeLeft} totalTime={timedDuration} />
+                  <QuizTimer timeLeft={timeLeft} totalTime={timedDuration * 60} />
                 )}
               </div>
             </div>
