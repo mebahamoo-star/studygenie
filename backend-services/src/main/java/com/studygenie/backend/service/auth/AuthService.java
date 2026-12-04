@@ -240,10 +240,27 @@ public class AuthService {
         return toUserSummary(user);
     }
 
+    public static final long USERNAME_CHANGE_COOLDOWN_DAYS = 14L;
+
     public UserSummary updateProfile(Long userId, UpdateProfileRequest request) {
         UserAccount user = requireActiveUser(userId);
         String trimmedName = request.fullName().trim();
-        userStore.updateFullName(user.id(), trimmedName);
+        if (trimmedName.equals(user.fullName())) {
+            return toUserSummary(user);
+        }
+        if (user.fullNameUpdatedAt() != null) {
+            Instant now = clock.instant();
+            Instant availableAt = user.fullNameUpdatedAt().plus(java.time.Duration.ofDays(USERNAME_CHANGE_COOLDOWN_DAYS));
+            if (now.isBefore(availableAt)) {
+                long remainingSeconds = java.time.Duration.between(now, availableAt).getSeconds();
+                long remainingDays = Math.max(1L, (remainingSeconds + 86399L) / 86400L);
+                throw new BadRequestException(
+                        "You can only change your username once every 14 days. Try again in " + remainingDays + " day(s)."
+                );
+            }
+        }
+        Instant updatedAt = clock.instant();
+        userStore.updateFullName(user.id(), trimmedName, updatedAt);
         return new UserSummary(
                 user.id(),
                 trimmedName,
@@ -251,7 +268,10 @@ public class AuthService {
                 user.role().name(),
                 user.status().name(),
                 user.avatarUrl(),
-                user.avatarUpdatedAt()
+                user.avatarUpdatedAt(),
+                user.universityId(),
+                user.universityName(),
+                updatedAt
         );
     }
 
@@ -269,7 +289,10 @@ public class AuthService {
                 user.role().name(),
                 user.status().name(),
                 avatarUrl,
-                updatedAt
+                updatedAt,
+                user.universityId(),
+                user.universityName(),
+                user.fullNameUpdatedAt()
         );
     }
 
@@ -286,7 +309,10 @@ public class AuthService {
                 user.role().name(),
                 user.status().name(),
                 user.avatarUrl(),
-                user.avatarUpdatedAt()
+                user.avatarUpdatedAt(),
+                user.universityId(),
+                user.universityName(),
+                user.fullNameUpdatedAt()
         );
     }
 

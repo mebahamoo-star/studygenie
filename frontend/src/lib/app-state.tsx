@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, useCallback, type React
 import { useQueryClient } from "@tanstack/react-query";
 import { authService, browseService, gamificationService } from "./api/services";
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
-import { getUserStoragePrefix } from "./courses-util";
+import { getUserStoragePrefix, saveUserAcademicProfile } from "./courses-util";
 import type { UserSummary } from "./api/types";
 import { setAppLanguage } from "./i18n";
 import { setSettingsLanguage } from "@/features/settings/i18n";
@@ -147,12 +147,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const syncAcademicUniversity = (me: UserSummary) => {
+    if (me.universityName) {
+      saveUserAcademicProfile({
+        uni: {
+          ...(me.universityId != null ? { id: me.universityId } : {}),
+          name: me.universityName,
+        },
+      });
+    }
+  };
+
   const refreshUser = useCallback(async () => {
     if (!getStoredAccessToken()) return;
     try {
       const me = await authService.getMe();
       if (me) {
         setUser(me);
+        syncAcademicUniversity(me);
         setIsBackendOnline(true);
         try {
           localStorage.setItem("sg_user", JSON.stringify(me));
@@ -177,6 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           .then((me) => {
             if (active && me) {
               setUser(me);
+              syncAcademicUniversity(me);
               setIsBackendOnline(true);
               try {
                 localStorage.setItem("sg_user", JSON.stringify(me));
@@ -214,6 +227,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const customEvent = e as CustomEvent<UserSummary>;
         if (customEvent.detail) {
           setUser(customEvent.detail);
+          syncAcademicUniversity(customEvent.detail);
           try {
             localStorage.setItem("sg_user", JSON.stringify(customEvent.detail));
           } catch {}

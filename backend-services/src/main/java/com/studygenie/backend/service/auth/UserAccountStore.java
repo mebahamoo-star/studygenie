@@ -23,6 +23,10 @@ public interface UserAccountStore {
     default void updateFullName(Long userId, String fullName) {
     }
 
+    default void updateFullName(Long userId, String fullName, Instant fullNameUpdatedAt) {
+        updateFullName(userId, fullName);
+    }
+
     default void updateAvatarUrl(Long userId, String avatarUrl) {
         updateAvatar(userId, avatarUrl, null, avatarUrl != null ? Instant.now() : null);
     }

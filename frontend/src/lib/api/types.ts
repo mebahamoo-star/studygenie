@@ -23,6 +23,9 @@ export interface UserSummary {
   status?: AccountStatus;
   avatarUrl?: string | null;
   avatarUpdatedAt?: string | null;
+  fullNameUpdatedAt?: string | null;
+  universityId?: number | null;
+  universityName?: string | null;
 }
 
 export interface AuthResponse {

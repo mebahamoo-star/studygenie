@@ -16,7 +16,7 @@ export function resolveAvatarUrl(avatarUrl?: string | null): string | null {
   if (!avatarUrl) return null;
   const trimmed = avatarUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("/uploads/")) {
+  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/api/")) {
     const base = getApiBaseUrl();
     return base ? `${base}${trimmed}` : trimmed;
   }

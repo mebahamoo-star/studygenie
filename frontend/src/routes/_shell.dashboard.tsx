@@ -328,6 +328,14 @@ function Dashboard() {
 
   });
 
+  useEffect(() => {
+    if (user?.universityName) {
+      setCampusInfo((prev) =>
+        prev.uni === user.universityName ? prev : { ...prev, uni: user.universityName! }
+      );
+    }
+  }, [user?.universityName]);
+
 
 
   const loadChallenges = async (currentEnrolledCourses: Course[], currentExams: Exam[]) => {
@@ -348,7 +356,11 @@ function Dashboard() {
 
       const profile = getUserAcademicProfile();
 
-      if (profile.uni?.name) uniName = profile.uni.name;
+      if (user?.universityName) {
+        uniName = user.universityName;
+      } else if (profile.uni?.name) {
+        uniName = profile.uni.name;
+      }
 
       if (profile.col?.name) colName = profile.col.name;
 

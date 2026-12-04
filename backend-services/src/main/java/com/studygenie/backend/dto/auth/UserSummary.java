@@ -9,7 +9,10 @@ public record UserSummary(
         String role,
         String status,
         String avatarUrl,
-        Instant avatarUpdatedAt
+        Instant avatarUpdatedAt,
+        Long universityId,
+        String universityName,
+        Instant fullNameUpdatedAt
 ) {
     public UserSummary {
         role = (role != null && !role.isBlank()) ? role : "STUDENT";
@@ -17,18 +20,26 @@ public record UserSummary(
     }
 
     public UserSummary(Long id, String fullName, String email) {
-        this(id, fullName, email, "STUDENT", "ACTIVE", null, null);
+        this(id, fullName, email, "STUDENT", "ACTIVE", null, null, null, null, null);
     }
 
     public UserSummary(Long id, String fullName, String email, String role) {
-        this(id, fullName, email, role, "ACTIVE", null, null);
+        this(id, fullName, email, role, "ACTIVE", null, null, null, null, null);
     }
 
     public UserSummary(Long id, String fullName, String email, String role, String status) {
-        this(id, fullName, email, role, status, null, null);
+        this(id, fullName, email, role, status, null, null, null, null, null);
     }
 
     public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl) {
-        this(id, fullName, email, role, status, avatarUrl, null);
+        this(id, fullName, email, role, status, avatarUrl, null, null, null, null);
+    }
+
+    public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl, Instant avatarUpdatedAt) {
+        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, null, null, null);
+    }
+
+    public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl, Instant avatarUpdatedAt, Long universityId, String universityName) {
+        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, universityId, universityName, null);
     }
 }

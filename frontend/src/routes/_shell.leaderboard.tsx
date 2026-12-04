@@ -184,6 +184,7 @@ export function Leaderboard() {
       baseList[existingMeIdx] = {
         ...baseList[existingMeIdx],
         ...meItem,
+        avatarUrl: meItem.avatarUrl || baseList[existingMeIdx].avatarUrl || null,
         pts: Math.max(baseList[existingMeIdx].pts, userEffectiveXp),
       };
     } else {

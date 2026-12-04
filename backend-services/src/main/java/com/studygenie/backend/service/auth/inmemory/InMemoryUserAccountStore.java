@@ -99,6 +99,11 @@ public class InMemoryUserAccountStore implements UserAccountStore {
 
     @Override
     public void updateFullName(Long userId, String fullName) {
+        updateFullName(userId, fullName, clock.instant());
+    }
+
+    @Override
+    public void updateFullName(Long userId, String fullName, Instant fullNameUpdatedAt) {
         UserAccount existing = usersById.get(userId);
         if (existing != null) {
             UserAccount updated = new UserAccount(
@@ -112,7 +117,10 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.avatarUrl(),
                     existing.avatarPath(),
                     existing.avatarUpdatedAt(),
-                    existing.emailVerified()
+                    existing.emailVerified(),
+                    existing.universityId(),
+                    existing.universityName(),
+                    fullNameUpdatedAt
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);

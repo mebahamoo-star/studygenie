@@ -31,11 +31,21 @@ function getCoursesStorageKey(): string {
   return `sg_${prefix}_enrolled_courses_v2`;
 }
 
+function resolveUniversityId(uniName?: string | null): string | undefined {
+  if (!uniName) return undefined;
+  const lower = uniName.trim().toLowerCase();
+  const matched = UNIVERSITIES_CATALOG.find(
+    (u) => u.nameEn.toLowerCase().includes(lower) || lower.includes(u.nameEn.toLowerCase()) || u.nameAr.includes(uniName)
+  );
+  return matched ? matched.id : uniName;
+}
+
 function loadPersistedSettings(): UserSettingsPayload {
   try {
     const raw = localStorage.getItem(getSettingsStorageKey());
     const storedUser = getStoredUser();
     const academic = getUserAcademicProfile();
+    const resolvedUniId = resolveUniversityId(storedUser?.universityName || academic.uni?.name);
 
     if (raw) {
       const parsed = JSON.parse(raw) as UserSettingsPayload;
@@ -50,26 +60,19 @@ function loadPersistedSettings(): UserSettingsPayload {
             parsed.profile?.displayName ||
             storedUser?.fullName ||
             DEFAULT_USER_SETTINGS.profile.displayName,
+          universityId:
+            resolvedUniId || parsed.profile?.universityId || DEFAULT_USER_SETTINGS.profile.universityId,
         },
       };
     }
 
     // Seed from currently authenticated user if available
-    let seededUniId = DEFAULT_USER_SETTINGS.profile.universityId;
+    let seededUniId = resolvedUniId || DEFAULT_USER_SETTINGS.profile.universityId;
     let seededColId = DEFAULT_USER_SETTINGS.profile.collegeId;
 
-    if (academic.uni?.name) {
-      const matchedUni = UNIVERSITIES_CATALOG.find(
-        (u) =>
-          u.nameEn.toLowerCase().includes(academic.uni!.name.toLowerCase()) ||
-          u.nameAr.includes(academic.uni!.name)
-      );
-      if (matchedUni) {
-        seededUniId = matchedUni.id;
-        if (matchedUni.colleges[0]) {
-          seededColId = matchedUni.colleges[0].id;
-        }
-      }
+    const matchedUni = UNIVERSITIES_CATALOG.find((u) => u.id === seededUniId);
+    if (matchedUni?.colleges[0]) {
+      seededColId = matchedUni.colleges[0].id;
     }
 
     const initial: UserSettingsPayload = {

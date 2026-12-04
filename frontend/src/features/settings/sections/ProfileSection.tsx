@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
   Camera,
   Crop,
   GraduationCap,
@@ -11,6 +12,7 @@ import {
   Lock,
   Save,
   Trash2,
+  X,
 } from "lucide-react";
 import { SettingsCard } from "../components/SettingsCard";
 import { SettingRow } from "../components/SettingRow";
@@ -19,6 +21,7 @@ import {
   type CroppedAvatarResult,
 } from "../components/AvatarCropModal";
 import { UserAvatar } from "@/components/UserAvatar";
+import { getStoredUser } from "@/lib/api/client";
 import {
   createProfileSchema,
   type ProfileFormValues,
@@ -62,6 +65,46 @@ export function ProfileSection({
   const [rawUploadSrc, setRawUploadSrc] = useState<string | null>(null);
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [isAvatarBusy, setIsAvatarBusy] = useState(false);
+  const [pendingProfileValues, setPendingProfileValues] =
+    useState<ProfileFormValues | null>(null);
+  const [isConfirmSaving, setIsConfirmSaving] = useState(false);
+  const [fullNameUpdatedAt, setFullNameUpdatedAt] = useState<string | null>(
+    () => getStoredUser()?.fullNameUpdatedAt ?? null,
+  );
+
+  useEffect(() => {
+    setFullNameUpdatedAt(getStoredUser()?.fullNameUpdatedAt ?? null);
+  }, [profile.displayName]);
+
+  useEffect(() => {
+    const onUserSync = () => {
+      setFullNameUpdatedAt(getStoredUser()?.fullNameUpdatedAt ?? null);
+    };
+    window.addEventListener("sg-user-sync", onUserSync);
+    return () => window.removeEventListener("sg-user-sync", onUserSync);
+  }, []);
+
+  const usernameCooldown = useMemo(() => {
+    if (!fullNameUpdatedAt) {
+      return { isLocked: false, remainingDays: 0, nextDateLabel: "" };
+    }
+    const updatedMs = new Date(fullNameUpdatedAt).getTime();
+    if (Number.isNaN(updatedMs)) {
+      return { isLocked: false, remainingDays: 0, nextDateLabel: "" };
+    }
+    const cooldownMs = 14 * 24 * 60 * 60 * 1000;
+    const nextAllowedMs = updatedMs + cooldownMs;
+    const diffMs = nextAllowedMs - Date.now();
+    if (diffMs <= 0) {
+      return { isLocked: false, remainingDays: 0, nextDateLabel: "" };
+    }
+    const remainingDays = Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+    const nextDateLabel = new Date(nextAllowedMs).toLocaleDateString(
+      isRtl ? "ar-SA" : "en-US",
+      { year: "numeric", month: "short", day: "numeric" },
+    );
+    return { isLocked: true, remainingDays, nextDateLabel };
+  }, [fullNameUpdatedAt, isRtl]);
 
   const schema = useMemo(() => createProfileSchema(t), [t]);
 
@@ -105,14 +148,17 @@ export function ProfileSection({
   }, [hasChanges, onDirtyChange]);
 
   const resolvedAcademicAffiliation = useMemo(() => {
+    const storedUniName = getStoredUser()?.universityName;
     const uni = UNIVERSITIES_CATALOG.find((u) => u.id === profile.universityId);
-    const col = uni?.colleges.find((c) => c.id === profile.collegeId);
+    const col =
+      uni?.colleges.find((c) => c.id === profile.collegeId) ||
+      UNIVERSITIES_CATALOG.flatMap((u) => u.colleges).find((c) => c.id === profile.collegeId);
     return {
       universityLabel: uni
         ? isRtl
           ? uni.nameAr
           : uni.nameEn
-        : profile.universityId || "—",
+        : storedUniName || profile.universityId || "—",
       collegeLabel: col
         ? isRtl
           ? col.nameAr
@@ -221,7 +267,7 @@ export function ProfileSection({
     setRawUploadSrc(null);
   };
 
-  const onSubmit = async (values: ProfileFormValues) => {
+  const executeSaveProfile = async (values: ProfileFormValues) => {
     const trimmedName = values.displayName.trim();
     try {
       await onSaveProfile({
@@ -245,6 +291,27 @@ export function ProfileSection({
         });
       }
       onShowToast("error", apiErr.message || t("toasts.saveError"));
+    }
+  };
+
+  const onSubmit = async (values: ProfileFormValues) => {
+    const trimmedName = values.displayName.trim();
+    const nameChanged = trimmedName !== (profile.displayName ?? "").trim();
+    if (nameChanged) {
+      setPendingProfileValues(values);
+      return;
+    }
+    await executeSaveProfile(values);
+  };
+
+  const handleConfirmUsernameChange = async () => {
+    if (!pendingProfileValues || isConfirmSaving) return;
+    setIsConfirmSaving(true);
+    try {
+      await executeSaveProfile(pendingProfileValues);
+      setPendingProfileValues(null);
+    } finally {
+      setIsConfirmSaving(false);
     }
   };
 
@@ -360,6 +427,7 @@ export function ProfileSection({
           <input
             id="profile-display-name"
             type="text"
+            disabled={usernameCooldown.isLocked || isSubmitting}
             value={currentDisplayName ?? ""}
             onChange={(e) =>
               setValue("displayName", e.target.value, {
@@ -368,8 +436,26 @@ export function ProfileSection({
               })
             }
             placeholder={t("profile.displayNamePlaceholder")}
-            className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-80"
+            className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/60 dark:disabled:text-slate-400 sm:w-80"
           />
+          <div
+            className={
+              usernameCooldown.isLocked
+                ? "mt-2.5 flex w-full items-start gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 sm:w-80"
+                : "mt-2.5 flex w-full items-start gap-2 rounded-[10px] border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400 sm:w-80"
+            }
+          >
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {usernameCooldown.isLocked
+                ? isRtl
+                  ? `تم قفل تغيير اسم المستخدم لمدة أسبوعين. يمكنك تغييره مجدداً خلال ${usernameCooldown.remainingDays} يوم (${usernameCooldown.nextDateLabel}).`
+                  : `Username changes are locked for 2 weeks. You can change it again in ${usernameCooldown.remainingDays} day(s) (on ${usernameCooldown.nextDateLabel}).`
+                : isRtl
+                  ? "تنبيه: يمكنك تغيير اسم المستخدم مرة واحدة فقط كل أسبوعين (14 يوماً)."
+                  : "Heads up: You can only change your username once every 2 weeks (14 days)."}
+            </span>
+          </div>
         </SettingRow>
 
         {/* University Email Row */}
@@ -438,6 +524,94 @@ export function ProfileSection({
         onApply={handleApplyCroppedAvatar}
         onClose={() => setIsCropModalOpen(false)}
       />
+
+      {/* Modern In-App Username Change Warning Modal */}
+      {pendingProfileValues && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="username-warning-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600 dark:bg-amber-950/70 dark:text-amber-400">
+                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3
+                    id="username-warning-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    {isRtl ? "تأكيد تغيير اسم المستخدم" : "Confirm Username Change"}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isRtl ? "قفل لمدة أسبوعين (14 يوماً)" : "2-week (14-day) cooldown"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isConfirmSaving}
+                onClick={() => setPendingProfileValues(null)}
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                aria-label={t("page.cancel")}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                {isRtl
+                  ? "بعد تغيير اسم المستخدم، لن تتمكن من تغييره مرة أخرى إلا بعد مرور أسبوعين (14 يوماً)."
+                  : "Once you change your username, you won't be able to change it again for 2 weeks (14 days)."}
+              </p>
+
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/60">
+                <span className="truncate text-slate-500 line-through dark:text-slate-400">
+                  {profile.displayName}
+                </span>
+                <span className="shrink-0 text-slate-400">→</span>
+                <span className="truncate font-semibold text-indigo-600 dark:text-indigo-400">
+                  {pendingProfileValues.displayName.trim()}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isConfirmSaving}
+                onClick={() => setPendingProfileValues(null)}
+                className="rounded-[12px] border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {t("page.cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={isConfirmSaving}
+                onClick={handleConfirmUsernameChange}
+                className="inline-flex items-center gap-1.5 rounded-[12px] bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {isConfirmSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {isConfirmSaving
+                    ? t("page.saving")
+                    : isRtl
+                      ? "تأكيد التغيير"
+                      : "Confirm & Change"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }

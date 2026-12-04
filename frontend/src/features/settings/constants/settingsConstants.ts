@@ -194,6 +194,38 @@ export interface UniversityOption {
 
 export const UNIVERSITIES_CATALOG: UniversityOption[] = [
   {
+    id: "mutah",
+    nameEn: "M'utah university",
+    nameAr: "جامعة مؤتة",
+    colleges: [
+      {
+        id: "mutah_it",
+        nameEn: "Faculty of Information Technology",
+        nameAr: "كلية تكنولوجيا المعلومات",
+      },
+      {
+        id: "mutah_eng",
+        nameEn: "Faculty of Engineering",
+        nameAr: "كلية الهندسة",
+      },
+      {
+        id: "mutah_sci",
+        nameEn: "Faculty of Science",
+        nameAr: "كلية العلوم",
+      },
+      {
+        id: "mutah_med",
+        nameEn: "Faculty of Medicine",
+        nameAr: "كلية الطب",
+      },
+      {
+        id: "mutah_bus",
+        nameEn: "Faculty of Business",
+        nameAr: "كلية الأعمال",
+      },
+    ],
+  },
+  {
     id: "ksu",
     nameEn: "King Saud University (KSU)",
     nameAr: "جامعة الملك سعود",
