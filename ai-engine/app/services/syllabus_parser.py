@@ -14,7 +14,9 @@ from app.schemas.common import ResponseMeta, UsageMeta
 from app.schemas.parse import (
     CourseAnalysisResult,
     FlashcardItem,
+    KeyTermItem,
     ParseResponseData,
+    QuickCheckQuestion,
     TopicCategory,
     TopicItem,
 )
@@ -87,6 +89,7 @@ async def parse_syllabus(
     duration_ms = int((time.time() - start_t) * 1000)
 
     # Normalization of Topics
+    COMPLEXITY_NORMAL_MINUTES = {"light": 5, "medium": 10, "heavy": 15}
     seen_titles = set()
     normalized_topics: list[TopicItem] = []
 
@@ -95,15 +98,36 @@ async def parse_syllabus(
     for t in raw_topics:
         category_title = ""
         subtopics_objs = []
+        raw_key_points = []
+        raw_key_terms = []
+        raw_quick_check = None
+        raw_complexity = "medium"
+        raw_is_core = True
+
         if isinstance(t, TopicCategory):
             category_title = t.categoryTitle.strip()
             subtopics_objs = t.subtopics
+            raw_key_points = t.keyPoints or []
+            raw_key_terms = t.keyTerms or []
+            raw_quick_check = t.quickCheckQuestion
+            raw_complexity = (t.complexity or "medium").lower().strip()
+            raw_is_core = bool(t.isCore)
         elif isinstance(t, dict):
             category_title = str(t.get("categoryTitle") or t.get("chapter_title") or t.get("title") or "").strip()
             subtopics_objs = t.get("subtopics") or []
+            raw_key_points = t.get("keyPoints") or t.get("key_points") or []
+            raw_key_terms = t.get("keyTerms") or t.get("key_terms") or []
+            raw_quick_check = t.get("quickCheckQuestion") or t.get("quick_check_question")
+            raw_complexity = str(t.get("complexity") or "medium").lower().strip()
+            raw_is_core = bool(t.get("isCore", t.get("is_core", True)))
         elif hasattr(t, "chapter_title"):
             category_title = getattr(t, "chapter_title", "").strip()
             subtopics_objs = getattr(t, "subtopics", [])
+            raw_key_points = getattr(t, "key_points", []) or []
+            raw_key_terms = getattr(t, "key_terms", []) or []
+            raw_quick_check = getattr(t, "quick_check_question", None)
+            raw_complexity = str(getattr(t, "complexity", "medium") or "medium").lower().strip()
+            raw_is_core = bool(getattr(t, "is_core", True))
 
         if not category_title:
             continue
@@ -113,6 +137,47 @@ async def parse_syllabus(
         if norm_key in seen_titles:
             continue
         seen_titles.add(norm_key)
+
+        if raw_complexity not in COMPLEXITY_NORMAL_MINUTES:
+            raw_complexity = "medium"
+
+        # Normalize key points (3-5 concise points)
+        key_points: list[str] = []
+        for kp in raw_key_points:
+            kp_str = str(kp).strip()
+            if kp_str:
+                key_points.append(kp_str[:300])
+        key_points = key_points[:5]
+
+        # Normalize key terms
+        key_terms: list[KeyTermItem] = []
+        for kt in raw_key_terms:
+            if isinstance(kt, KeyTermItem):
+                if kt.term.strip():
+                    key_terms.append(KeyTermItem(term=kt.term.strip()[:120], definition=kt.definition.strip()[:300]))
+            elif isinstance(kt, dict):
+                term_s = str(kt.get("term") or "").strip()
+                def_s = str(kt.get("definition") or "").strip()
+                if term_s:
+                    key_terms.append(KeyTermItem(term=term_s[:120], definition=def_s[:300]))
+        key_terms = key_terms[:8]
+
+        # Normalize quick check question
+        quick_check: QuickCheckQuestion | None = None
+        if isinstance(raw_quick_check, QuickCheckQuestion):
+            if raw_quick_check.question.strip():
+                quick_check = raw_quick_check
+        elif isinstance(raw_quick_check, dict) and str(raw_quick_check.get("question") or "").strip():
+            opts = [str(o).strip() for o in (raw_quick_check.get("options") or []) if str(o).strip()][:4]
+            idx = int(raw_quick_check.get("correctOptionIndex", raw_quick_check.get("correct_option_index", 0)) or 0)
+            if opts:
+                idx = max(0, min(len(opts) - 1, idx))
+            quick_check = QuickCheckQuestion(
+                question=str(raw_quick_check.get("question")).strip(),
+                options=opts,
+                correctOptionIndex=idx,
+                explanation=str(raw_quick_check.get("explanation") or "").strip(),
+            )
 
         sub_titles = []
         sub_summaries = []
@@ -137,40 +202,46 @@ async def parse_syllabus(
                     sub_summaries.append(st_title)
                     sub_objects.append({"title": st_title, "summary": ""})
 
+        # Populate fallback key points from subtopics if AI returned subtopics only
+        if not key_points and sub_titles:
+            key_points = [s for s in sub_summaries[:5]]
+
         sub_titles = sub_titles[:15]
         sub_objects = sub_objects[:15]
-        content_excerpt = "\n\n".join(sub_summaries)[:15000]
 
-        given_hours = 0.0
-        given_minutes = 0.0
+        excerpt_parts = []
+        if key_points:
+            excerpt_parts.append("\n".join(f"• {kp}" for kp in key_points))
+        if key_terms:
+            excerpt_parts.append("\n".join(f"{kt.term}: {kt.definition}" for kt in key_terms))
+        if not excerpt_parts and sub_summaries:
+            excerpt_parts.append("\n\n".join(sub_summaries))
+        content_excerpt = "\n\n".join(excerpt_parts)[:15000]
+
         given_imp = 3
         if isinstance(t, dict):
-            given_minutes = float(t.get("estimated_minutes") or t.get("minutes") or 0.0)
-            given_hours = float(t.get("estimated_hours") or t.get("hours") or 0.0)
             given_imp = int(t.get("importance") or 3)
         else:
-            given_minutes = float(getattr(t, "estimated_minutes", 0.0) or 0.0)
-            given_hours = float(getattr(t, "estimated_hours", 0.0) or 0.0)
             given_imp = int(getattr(t, "importance", 3) or 3)
 
-        if given_minutes > 0:
-            computed_hours = max(0.08, min(40.0, round(given_minutes / 60.0, 2)))
-        elif given_hours > 0:
-            computed_hours = max(0.08, min(40.0, round(given_hours, 2)))
-        else:
-            # Fallback based on subtopic depth: brief topic = 0.17h (10 mins), standard = 0.35h-0.5h
-            computed_hours = max(0.17, min(3.0, round(max(1, len(sub_titles)) * 0.25, 2)))
-
         final_importance = max(1, min(5, given_imp))
+        # Deterministic time assignment in code: Normal = 5 / 10 / 15 min
+        assigned_minutes = COMPLEXITY_NORMAL_MINUTES[raw_complexity]
+        computed_hours = round(assigned_minutes / 60.0, 2)
 
         normalized_topics.append(
             TopicItem(
                 order_index=len(normalized_topics) + 1,
                 chapter_title=category_title,
                 category_title=category_title,
+                complexity=raw_complexity,
+                is_core=raw_is_core,
                 estimated_hours=computed_hours,
                 importance=final_importance,
                 subtopics=sub_objects if sub_objects else sub_titles,
+                key_points=key_points,
+                key_terms=key_terms,
+                quick_check_question=quick_check,
                 content_excerpt=content_excerpt,
             )
         )

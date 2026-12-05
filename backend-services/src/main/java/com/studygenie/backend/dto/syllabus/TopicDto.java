@@ -7,10 +7,18 @@ public record TopicDto(
     String chapterTitle,
     Integer orderIndex,
     Double estimatedHours,
-    String contentExcerpt
+    String contentExcerpt,
+    String complexity,
+    Boolean isCore,
+    Integer customMinutes,
+    String reviewDataJson
 ) {
     public TopicDto(Long id, String chapterTitle, Integer orderIndex, Double estimatedHours) {
-        this(id, chapterTitle, orderIndex, estimatedHours, null);
+        this(id, chapterTitle, orderIndex, estimatedHours, null, "medium", true, null, null);
+    }
+
+    public TopicDto(Long id, String chapterTitle, Integer orderIndex, Double estimatedHours, String contentExcerpt) {
+        this(id, chapterTitle, orderIndex, estimatedHours, contentExcerpt, "medium", true, null, null);
     }
 
     @JsonProperty("title")

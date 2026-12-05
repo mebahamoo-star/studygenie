@@ -215,6 +215,59 @@ public class CourseController {
 
     }
 
+    @Operation(summary = "Get completed reading topic IDs for current user in a course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/topics/completed")
+    public ResponseEntity<ApiResponse<List<Long>>> getCompletedTopics(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Completed topics fetched successfully",
+                courseService.getCompletedTopicIds(courseId, requireUserId(userDetails))));
+    }
+
+    @Operation(summary = "Mark a reading topic as completed with self-rating and award XP once per topic")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/topics/{topicId}/complete")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseService.TopicCompletionResult>> completeTopic(
+            @PathVariable Long courseId,
+            @PathVariable Long topicId,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        String rating = body != null ? body.get("rating") : "GOT_IT";
+        var result = courseService.completeReadingTopic(courseId, topicId, requireUserId(userDetails), rating);
+        String msg = result.xpGranted() ? "XP_GRANTED" : "Topic already completed";
+        return ResponseEntity.ok(ApiResponse.ok(msg, result));
+    }
+
+    @Operation(summary = "Update user-edited duration (minutes) for a topic")
+    @SecurityRequirement(name = "bearerAuth")
+    @PatchMapping("/courses/{courseId}/topics/{topicId}")
+    public ResponseEntity<ApiResponse<TopicDto>> updateTopicDuration(
+            @PathVariable Long courseId,
+            @PathVariable Long topicId,
+            @RequestBody java.util.Map<String, Integer> body) {
+        Integer minutes = body != null ? body.get("minutes") : null;
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Topic duration updated",
+                courseService.updateTopicDuration(courseId, topicId, minutes)));
+    }
+
+    @Operation(summary = "Serve stored syllabus/chapter PDF file for a course")
+    @GetMapping("/courses/{courseId}/files/{fileName}")
+    public ResponseEntity<byte[]> getSyllabusFile(
+            @PathVariable Long courseId,
+            @PathVariable String fileName) {
+        var file = courseService.getSyllabusFile(courseId, fileName);
+        String contentType = file.getContentType() != null && !file.getContentType().isBlank()
+                ? file.getContentType()
+                : "application/pdf";
+        return ResponseEntity.ok()
+                .header("Content-Type", contentType)
+                .header("Content-Disposition", "inline; filename=\"" + file.getFileName().replace("\"", "") + "\"")
+                .body(file.getContent());
+    }
+
 
 
     @Operation(summary = "Add a topic to a course manually")

@@ -65,6 +65,18 @@ export interface Topic {
   name: string;
   weekNumber?: number;
   importance?: number;
+  complexity?: "light" | "medium" | "heavy" | string;
+  isCore?: boolean;
+  customMinutes?: number | null;
+  reviewDataJson?: string | null;
+  keyPoints?: string[];
+  keyTerms?: { term: string; definition: string }[];
+  quickCheckQuestion?: {
+    question: string;
+    options: string[];
+    correctOptionIndex: number;
+    explanation: string;
+  } | null;
   durationMinutes?: number;
   subtopics?: string[] | any[];
   contentExcerpt?: string;

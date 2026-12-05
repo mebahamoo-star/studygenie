@@ -1,4 +1,4 @@
-import { fetchApi, clearAuthSession, getStoredRefreshToken, saveAuthSession } from "./client";
+import { fetchApi, getApiBaseUrl, clearAuthSession, getStoredRefreshToken, saveAuthSession } from "./client";
 
 import type {
   AccountStatus,
@@ -392,11 +392,14 @@ export const browseService = {
 
     return (res.data || []).map((t: any) => ({
       id: t.id || t.orderIndex,
-
       name: t.chapterTitle || t.name,
-
-      durationMinutes: Math.round((t.estimatedHours || 2) * 60),
-
+      complexity: t.complexity || "medium",
+      isCore: t.isCore ?? true,
+      customMinutes: t.customMinutes ?? null,
+      reviewDataJson: t.reviewDataJson ?? null,
+      durationMinutes: t.customMinutes && t.customMinutes > 0
+        ? t.customMinutes
+        : Math.round((t.estimatedHours || 0.17) * 60),
       contentExcerpt: t.contentExcerpt || t.content_excerpt,
     }));
   },
@@ -427,6 +430,61 @@ export const browseService = {
     await fetchApi<void>(`/api/v1/courses/${courseId}/topics/${topicId}`, {
       method: "DELETE",
     });
+  },
+
+  async getCompletedTopics(courseId: number | string): Promise<number[]> {
+    const res = await fetchApi<number[]>(`/api/v1/courses/${courseId}/topics/completed`);
+    return res.data || [];
+  },
+
+  async completeReadingTopic(
+    courseId: number | string,
+    topicId: number | string,
+    rating: "GOT_IT" | "REVIEW_AGAIN" | "HARD" = "GOT_IT",
+  ): Promise<{
+    topicId: number;
+    completed: boolean;
+    xpGranted: boolean;
+    totalPoints: number;
+    scheduledReviewDate?: string | null;
+  }> {
+    const res = await fetchApi<{
+      topicId: number;
+      completed: boolean;
+      xpGranted: boolean;
+      totalPoints: number;
+      scheduledReviewDate?: string | null;
+    }>(`/api/v1/courses/${courseId}/topics/${topicId}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ rating }),
+    });
+    return res.data!;
+  },
+
+  async updateTopicDuration(
+    courseId: number | string,
+    topicId: number | string,
+    minutes: number,
+  ): Promise<Topic> {
+    const res = await fetchApi<any>(`/api/v1/courses/${courseId}/topics/${topicId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ minutes }),
+    });
+    const t = res.data!;
+    return {
+      id: t.id || t.orderIndex,
+      name: t.chapterTitle || t.name,
+      complexity: t.complexity || "medium",
+      isCore: t.isCore ?? true,
+      customMinutes: t.customMinutes ?? minutes,
+      reviewDataJson: t.reviewDataJson ?? null,
+      durationMinutes: t.customMinutes ?? minutes,
+      contentExcerpt: t.contentExcerpt || t.content_excerpt,
+    };
+  },
+
+  getSyllabusFileUrl(courseId: number | string, fileName: string): string {
+    return `${getApiBaseUrl()}/api/v1/courses/${courseId}/files/${encodeURIComponent(fileName || "syllabus.pdf")}`;
   },
 
   async createCourse(collegeId: number | string, name: string): Promise<Course> {

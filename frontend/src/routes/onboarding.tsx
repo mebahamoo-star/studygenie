@@ -258,6 +258,10 @@ function Onboarding() {
         } catch {}
       }
 
+      if (finalUni?.id && !String(finalUni.id).startsWith("uni-")) {
+        await browseService.setMyUniversity(finalUni.id).catch(() => {});
+      }
+
       let finalCol = selectedCol;
       if (selectedCol && String(selectedCol.id).startsWith("col-") && finalUni?.id && !String(finalUni.id).startsWith("uni-")) {
         try {

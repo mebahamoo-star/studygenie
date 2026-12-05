@@ -20,8 +20,10 @@ import com.studygenie.backend.entity.PlanTask;
 import com.studygenie.backend.entity.QuizAttempt;
 import com.studygenie.backend.entity.QuizQuestion;
 import com.studygenie.backend.entity.Student;
+import com.studygenie.backend.entity.StudentTopicCompletion;
 import com.studygenie.backend.entity.StudyPlan;
 import com.studygenie.backend.entity.Syllabus;
+import com.studygenie.backend.entity.SyllabusFile;
 import com.studygenie.backend.entity.Topic;
 import com.studygenie.backend.entity.University;
 import com.studygenie.backend.entity.enums.CourseStatus;
@@ -38,7 +40,9 @@ import com.studygenie.backend.repository.PlanTaskRepository;
 import com.studygenie.backend.repository.QuizAttemptRepository;
 import com.studygenie.backend.repository.QuizQuestionRepository;
 import com.studygenie.backend.repository.StudentRepository;
+import com.studygenie.backend.repository.StudentTopicCompletionRepository;
 import com.studygenie.backend.repository.StudyPlanRepository;
+import com.studygenie.backend.repository.SyllabusFileRepository;
 import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
 import com.studygenie.backend.repository.UniversityRepository;
@@ -82,6 +86,8 @@ public class CourseService {
     private final QuizQuestionRepository quizQuestionRepository;
     private final QuizAttemptRepository quizAttemptRepository;
     private final ExamRepository examRepository;
+    private final StudentTopicCompletionRepository studentTopicCompletionRepository;
+    private final SyllabusFileRepository syllabusFileRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public CourseService(CourseRepository courseRepository,
@@ -97,7 +103,9 @@ public class CourseService {
                          FlashcardReviewRepository flashcardReviewRepository,
                          QuizQuestionRepository quizQuestionRepository,
                          QuizAttemptRepository quizAttemptRepository,
-                         ExamRepository examRepository) {
+                         ExamRepository examRepository,
+                         StudentTopicCompletionRepository studentTopicCompletionRepository,
+                         SyllabusFileRepository syllabusFileRepository) {
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
         this.universityRepository = universityRepository;
@@ -112,6 +120,8 @@ public class CourseService {
         this.quizQuestionRepository = quizQuestionRepository;
         this.quizAttemptRepository = quizAttemptRepository;
         this.examRepository = examRepository;
+        this.studentTopicCompletionRepository = studentTopicCompletionRepository;
+        this.syllabusFileRepository = syllabusFileRepository;
     }
 
     public void clearCoursesCache() {
@@ -292,8 +302,47 @@ public class CourseService {
                         t.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim(),
                         t.getOrderIndex(),
                         t.getEstimatedHours(),
-                        t.getContentExcerpt()))
+                        t.getContentExcerpt(),
+                        t.getComplexity() != null ? t.getComplexity() : "medium",
+                        t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3),
+                        t.getCustomMinutes(),
+                        t.getReviewDataJson()))
                 .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public TopicDto updateTopicDuration(Long courseId, Long topicId, Integer minutes) {
+        Topic topic = topicRepository.findById(topicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Topic not found"));
+        if (topic.getSyllabus() == null
+                || topic.getSyllabus().getCourse() == null
+                || !topic.getSyllabus().getCourse().getId().equals(courseId)) {
+            throw new BadRequestException("Topic does not belong to the specified course");
+        }
+        int safeMins = Math.max(1, Math.min(240, minutes != null ? minutes : 10));
+        topic.setCustomMinutes(safeMins);
+        topic.setEstimatedHours(Math.round((safeMins / 60.0) * 100.0) / 100.0);
+        topic = topicRepository.save(topic);
+        return new TopicDto(
+                topic.getId(),
+                topic.getChapterTitle(),
+                topic.getOrderIndex(),
+                topic.getEstimatedHours(),
+                topic.getContentExcerpt(),
+                topic.getComplexity() != null ? topic.getComplexity() : "medium",
+                topic.getIsCore() != null ? topic.getIsCore() : true,
+                topic.getCustomMinutes(),
+                topic.getReviewDataJson());
+    }
+
+    @Transactional(readOnly = true)
+    public SyllabusFile getSyllabusFile(Long courseId, String fileName) {
+        if (fileName != null && !fileName.isBlank()) {
+            var exact = syllabusFileRepository.findByCourseIdAndFileNameIgnoreCase(courseId, fileName.trim());
+            if (exact.isPresent()) return exact.get();
+        }
+        return syllabusFileRepository.findFirstByCourseIdOrderByUploadedAtDesc(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("PDF file not found for this course"));
     }
 
     @Transactional
@@ -619,7 +668,10 @@ public class CourseService {
                             .ref(String.valueOf(t.getId()))
                             .chapterTitle(t.getChapterTitle())
                             .orderIndex(t.getOrderIndex())
-                            .estimatedHours(t.getEstimatedHours() != null && t.getEstimatedHours() > 0 ? t.getEstimatedHours() : 0.5)
+                            .complexity(t.getComplexity() != null ? t.getComplexity() : "medium")
+                            .isCore(t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3))
+                            .customMinutes(t.getCustomMinutes())
+                            .estimatedHours(t.getEstimatedHours() != null && t.getEstimatedHours() > 0 ? t.getEstimatedHours() : 0.17)
                             .importance(t.getImportance() != null && t.getImportance() > 0 ? t.getImportance() : 3)
                             .subtopics(extractSubtopicLabels(t.getContentExcerpt()))
                             .isWeakQuiz(isWeak)
@@ -795,6 +847,9 @@ public class CourseService {
                     .ref(String.valueOf(t.getId()))
                     .chapterTitle(t.getChapterTitle())
                     .orderIndex(t.getOrderIndex())
+                    .complexity(t.getComplexity() != null ? t.getComplexity() : "medium")
+                    .isCore(t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3))
+                    .customMinutes(t.getCustomMinutes())
                     .estimatedHours(remHours)
                     .importance(t.getImportance() != null && t.getImportance() > 0 ? t.getImportance() : 3)
                     .subtopics(extractSubtopicLabels(t.getContentExcerpt()))
@@ -918,7 +973,130 @@ public class CourseService {
             studentRepository.save(student);
         }
         pt = planTaskRepository.save(pt);
+
+        // Keep Reading/Review Mode topic completion synced when a study plan task is checked off
+        if (completed && pt.getTopic() != null && !studentTopicCompletionRepository.existsByStudentIdAndTopicId(userId, pt.getTopic().getId())) {
+            try {
+                StudentTopicCompletion completion = StudentTopicCompletion.builder()
+                        .student(pt.getStudyPlan().getStudent())
+                        .topic(pt.getTopic())
+                        .courseId(courseId)
+                        .xpAwarded(true)
+                        .completedAt(LocalDateTime.now())
+                        .build();
+                studentTopicCompletionRepository.saveAndFlush(completion);
+            } catch (DataIntegrityViolationException ignored) {}
+        }
+
         return toTaskDto(pt, grantXpNow);
+    }
+
+    public record TopicCompletionResult(Long topicId, boolean completed, boolean xpGranted, long totalPoints, String scheduledReviewDate) {}
+
+    @Transactional
+    public TopicCompletionResult completeReadingTopic(Long courseId, Long topicId, Long userId, String rating) {
+        Topic topic = topicRepository.findById(topicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Topic not found"));
+        if (topic.getSyllabus() == null
+                || topic.getSyllabus().getCourse() == null
+                || !topic.getSyllabus().getCourse().getId().equals(courseId)) {
+            throw new BadRequestException("Topic does not belong to the specified course");
+        }
+
+        Student student = studentRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+
+        boolean xpGranted = false;
+        if (!studentTopicCompletionRepository.existsByStudentIdAndTopicId(userId, topicId)) {
+            try {
+                StudentTopicCompletion completion = StudentTopicCompletion.builder()
+                        .student(student)
+                        .topic(topic)
+                        .courseId(courseId)
+                        .xpAwarded(true)
+                        .completedAt(LocalDateTime.now())
+                        .build();
+                studentTopicCompletionRepository.saveAndFlush(completion);
+                student.setGeniePoints(student.getGeniePoints() + 15);
+                studentRepository.save(student);
+                xpGranted = true;
+            } catch (DataIntegrityViolationException ex) {
+                xpGranted = false;
+            }
+        }
+
+        // Sync matching incomplete study-plan tasks & optionally schedule follow-up review
+        String scheduledReviewDate = null;
+        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId).orElse(null);
+        if (studyPlan != null) {
+            List<PlanTask> planTasks = planTaskRepository.findByStudyPlanId(studyPlan.getId());
+            LocalDateTime now = LocalDateTime.now();
+            for (PlanTask pt : planTasks) {
+                if (pt.getTopic() != null && pt.getTopic().getId().equals(topicId) && !Boolean.TRUE.equals(pt.getIsCompleted())) {
+                    pt.setIsCompleted(true);
+                    pt.setCompletedAt(now);
+                    pt.setXpAwarded(true);
+                    planTaskRepository.save(pt);
+                }
+            }
+
+            String normRating = rating != null ? rating.trim().toUpperCase() : "GOT_IT";
+            if (("REVIEW_AGAIN".equals(normRating) || "HARD".equals(normRating))
+                    && studyPlan.getExamDate() != null
+                    && studyPlan.getExamDate().isAfter(LocalDate.now())) {
+                Set<Integer> restDays = new HashSet<>(parseRestWeekdays(studyPlan.getRestWeekdays()));
+                LocalDate today = LocalDate.now();
+                LocalDate lastPossible = studyPlan.getExamDate().minusDays(1);
+                int idealOffset = "HARD".equals(normRating) ? 1 : 2;
+                LocalDate targetDate = today.plusDays(idealOffset);
+                if (targetDate.isAfter(lastPossible)) {
+                    targetDate = lastPossible;
+                }
+
+                // Find nearest available study day within [today+1 .. lastPossible]
+                LocalDate chosen = null;
+                for (LocalDate d = targetDate; !d.isAfter(lastPossible); d = d.plusDays(1)) {
+                    int pyWeekday = d.getDayOfWeek().getValue() - 1; // 0=Mon..6=Sun
+                    if (!restDays.contains(pyWeekday)) {
+                        chosen = d;
+                        break;
+                    }
+                }
+                if (chosen == null) {
+                    for (LocalDate d = targetDate; d.isAfter(today); d = d.minusDays(1)) {
+                        int pyWeekday = d.getDayOfWeek().getValue() - 1;
+                        if (!restDays.contains(pyWeekday)) {
+                            chosen = d;
+                            break;
+                        }
+                    }
+                }
+                if (chosen == null) {
+                    chosen = lastPossible.isAfter(today) ? lastPossible : today;
+                }
+
+                int reviewMins = "HARD".equals(normRating) ? 10 : 5;
+                PlanTask followUp = PlanTask.builder()
+                        .studyPlan(studyPlan)
+                        .topic(topic)
+                        .taskType("REVIEW")
+                        .scheduledDate(chosen)
+                        .minutes(reviewMins)
+                        .description("Review " + topic.getChapterTitle() + " (" + ("HARD".equals(normRating) ? "Hard" : "Review again") + ")")
+                        .isCompleted(false)
+                        .xpAwarded(false)
+                        .build();
+                planTaskRepository.save(followUp);
+                scheduledReviewDate = chosen.toString();
+            }
+        }
+
+        return new TopicCompletionResult(topicId, true, xpGranted, student.getGeniePoints(), scheduledReviewDate);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Long> getCompletedTopicIds(Long courseId, Long userId) {
+        return studentTopicCompletionRepository.findCompletedTopicIdsByStudentIdAndCourseId(userId, courseId);
     }
 
     @Transactional

@@ -8,7 +8,10 @@ class TopicPlanInput(BaseModel):
     ref: str
     chapter_title: str
     order_index: int = 1
-    estimated_hours: float = Field(default=1.0, ge=0.05, le=60)
+    complexity: str = Field(default="medium")
+    is_core: bool = True
+    custom_minutes: int | None = None
+    estimated_hours: float = Field(default=0.17, ge=0.05, le=60)
     importance: int = Field(default=3, ge=1, le=5)
     subtopics: list[str] = Field(default_factory=list)
     is_heavily_tested: bool = False
@@ -88,10 +91,27 @@ class TopicPlanInput(BaseModel):
                 except (ValueError, TypeError):
                     quiz_score = None
 
+            raw_complexity = str(data.get("complexity") or "medium").lower().strip()
+            if raw_complexity not in ("light", "medium", "heavy"):
+                raw_complexity = "medium"
+            raw_is_core = bool(data.get("is_core", data.get("isCore", imp >= 3)))
+            raw_custom_mins = data.get("custom_minutes", data.get("customMinutes"))
+            custom_minutes: int | None = None
+            if raw_custom_mins is not None:
+                try:
+                    cm = int(raw_custom_mins)
+                    if cm > 0:
+                        custom_minutes = min(240, cm)
+                except (ValueError, TypeError):
+                    custom_minutes = None
+
             return {
                 "ref": str(ref),
                 "chapter_title": str(title),
                 "order_index": order,
+                "complexity": raw_complexity,
+                "is_core": raw_is_core,
+                "custom_minutes": custom_minutes,
                 "estimated_hours": hours,
                 "importance": imp,
                 "subtopics": subtopics,

@@ -2,6 +2,7 @@ import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { useGenie } from "@/lib/genie-context";
 import {
+  AlertTriangle,
   BookOpen,
   Brain,
   Flame,
@@ -144,53 +145,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, [path]);
 
-  // Determine overall exam ticker urgency:
-  // - green: no exams within 30 days (all > 30 days or no exams)
-  // - orange: any exam within 15 to 30 days
-  // - red: any exam less than 15 days away
-  const upcomingExamDays = exams
-    .map((ex) =>
-      Math.ceil(
+  // Only show a static alert line in the top bar when an exam is within 3 days
+  const urgentExams = exams
+    .map((ex) => ({
+      exam: ex,
+      days: Math.ceil(
         (new Date(ex.date + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) /
           (1000 * 60 * 60 * 24)
-      )
-    )
-    .filter((d) => d >= 0);
+      ),
+    }))
+    .filter((item) => item.days >= 0 && item.days <= 3)
+    .sort((a, b) => a.days - b.days);
 
-  const minDays = upcomingExamDays.length > 0 ? Math.min(...upcomingExamDays) : null;
-
-  const tickerStatus: "green" | "orange" | "red" =
-    minDays === null || minDays > 30
-      ? "green"
-      : minDays >= 15
-        ? "orange"
-        : "red";
-
-  const tickerBadgeStyle =
-    tickerStatus === "red"
-      ? "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400"
-      : tickerStatus === "orange"
-        ? "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400"
-        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
-
-  const tickerPointConfig =
-    tickerStatus === "red"
-      ? {
-          pingClass: "animate-ping-fast bg-red-400 opacity-75",
-          dotClass: "animate-flash-fast bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]",
-          showPing: true,
-        }
-      : tickerStatus === "orange"
-        ? {
-            pingClass: "animate-ping-slow bg-amber-400 opacity-60",
-            dotClass: "animate-flash-slow bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)]",
-            showPing: true,
-          }
-        : {
-            pingClass: "",
-            dotClass: "bg-emerald-500 shadow-sm",
-            showPing: false,
-          };
+  const nearestUrgentExam = urgentExams[0] ?? null;
 
   const initials = (user?.fullName || "Scholar")
     .split(" ")
@@ -353,7 +320,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <SidebarInset className="min-w-0 max-w-full overflow-x-hidden">
         <header className="sticky top-0 z-20 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/80 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-hidden">
-          {/* Start Header Area: Mobile Brand Logo / Desktop Live Exam News Ticker */}
+          {/* Start Header Area: Mobile Brand Logo / Static Urgent Exam Alert (<= 3 days) */}
           <div className="flex min-w-0 flex-1 items-center gap-3 me-4">
             <SidebarTrigger className="-ms-1 hidden md:flex" />
             <Link to="/dashboard" className="flex md:hidden items-center gap-2 shrink-0">
@@ -364,88 +331,27 @@ export function AppShell({ children }: { children: ReactNode }) {
                 StudyGenie
               </span>
             </Link>
-            <Separator orientation="vertical" className="me-1 h-5 hidden md:block" />
 
-            {/* Desktop-only Exam News Bar (hidden on mobile) */}
-            <div className={cn("hidden md:flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold shadow-sm transition-colors", tickerBadgeStyle)}>
-              <span className="relative flex h-2 w-2 items-center justify-center">
-                {tickerPointConfig.showPing && (
-                  <span className={cn("absolute inline-flex h-full w-full rounded-full", tickerPointConfig.pingClass)}></span>
-                )}
-                <span className={cn("relative inline-flex h-2 w-2 rounded-full", tickerPointConfig.dotClass)}></span>
-              </span>
-              <span className="tracking-wider uppercase text-[10px]">
-                {tickerStatus === "red"
-                  ? t("topbar.tickerDanger")
-                  : tickerStatus === "orange"
-                    ? t("topbar.tickerModerate")
-                    : t("topbar.tickerSafe")}
-              </span>
-            </div>
-
-            {exams.length > 0 ? (
-              <div className="hidden md:flex relative flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]">
-                <div className="animate-ticker flex items-center gap-6 py-1 whitespace-nowrap">
-                  {(exams.length === 1
-                    ? [...exams, ...exams, ...exams, ...exams]
-                    : exams.length === 2
-                      ? [...exams, ...exams, ...exams]
-                      : [...exams, ...exams]
-                  ).map((ex, idx) => {
-                    const days = Math.ceil(
-                      (new Date(ex.date + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) /
-                        (1000 * 60 * 60 * 24)
-                    );
-                    return (
-                      <Link
-                        key={`${ex.id || ex.course}-${idx}`}
-                        to="/dashboard"
-                        className="group inline-flex items-center gap-2 text-xs font-medium text-foreground/90 transition hover:text-primary cursor-pointer"
-                        title={`${ex.course} · ${ex.type} · ${ex.date}`}
-                      >
-                        <span className="font-bold text-foreground group-hover:text-primary transition">
-                          <bdi>{ex.course}</bdi>
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          <bdi>{ex.type}</bdi>
-                        </span>
-                        <span
-                          className={cn(
-                            "rounded-full px-2 py-0.5 text-[10px] font-bold border",
-                            days < 15
-                              ? "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 animate-pulse-soft"
-                              : days <= 30
-                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
-                                : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                          )}
-                        >
-                          {days === 0
-                            ? t("topbar.todayUrgent")
-                            : days === 1
-                              ? t("topbar.tomorrowUrgent")
-                              : days < 0
-                                ? t("topbar.passed")
-                                : t("topbar.daysLeft", { count: days })}
-                        </span>
-                        <span className="ms-3 text-muted-foreground/30 font-bold">✦</span>
-                      </Link>
-                    );
-                  })}
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary/80">
-                    <Sparkles className="h-3 w-3 text-gold" /> {t("topbar.studyTip")}
-                    <span className="ms-3 text-muted-foreground/30 font-bold">✦</span>
+            {nearestUrgentExam && (
+              <>
+                <Separator orientation="vertical" className="me-1 h-5 hidden md:block" />
+                <Link
+                  to="/dashboard"
+                  className="hidden md:inline-flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 transition hover:bg-red-500/15"
+                  title={`${nearestUrgentExam.exam.course} (${nearestUrgentExam.exam.type}) · ${nearestUrgentExam.exam.date}`}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    <bdi>{nearestUrgentExam.exam.course}</bdi> ({nearestUrgentExam.exam.type}) —{" "}
+                    {nearestUrgentExam.days === 0
+                      ? t("topbar.todayUrgent")
+                      : nearestUrgentExam.days === 1
+                        ? t("topbar.tomorrowUrgent")
+                        : t("topbar.daysLeft", { count: nearestUrgentExam.days })}
+                    {urgentExams.length > 1 ? ` (+${urgentExams.length - 1})` : ""}
                   </span>
-                </div>
-              </div>
-            ) : (
-              <div className="hidden md:flex items-center gap-2 text-xs text-muted-foreground truncate">
-                <span className="flex h-2 w-2 rounded-full bg-emerald-500 shadow-sm" />
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">{t("topbar.allClear")}</span>
-                <span className="text-muted-foreground/50">•</span>
-                <span className="truncate">
-                  {t("topbar.noExamsSoon")}
-                </span>
-              </div>
+                </Link>
+              </>
             )}
           </div>
 

@@ -2,9 +2,20 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CalendarIcon, Clock, Flame, Plus, RotateCcw, Shield, Trash2, Upload, Wand2, BookOpen, ChevronDown, ChevronUp, Sparkles, Loader2, Flag, User, Brain, HelpCircle, Check, Pencil, MoreHorizontal } from "lucide-react";
+import { CalendarIcon, Clock, Flame, Plus, RotateCcw, Shield, Trash2, Upload, Wand2, BookOpen, ChevronDown, ChevronRight, FileText, Sparkles, Loader2, Flag, User, Brain, HelpCircle, Check, Pencil, MoreHorizontal } from "lucide-react";
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 import { ReportCourseDialog } from "@/components/ReportCourseDialog";
 
@@ -15,6 +26,13 @@ import { Card, PageTitle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
 
 import { MagicLoader, type UploadFileStatusItem } from "@/components/MagicLoader";
+
+function formatChapterHours(minutes: number): string {
+  if (!minutes || minutes <= 0) return "0h";
+  const hours = minutes / 60;
+  const rounded = Math.round(hours * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}h`;
+}
 
 function formatUploadFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -81,6 +99,8 @@ import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button";
 
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 
+import { extractTopicSubtopics, getTopicMinutes, groupTopicsIntoChapters, type ChapterFileGroup } from "@/lib/chapter-utils";
+import { cacheLocalSyllabusFile } from "@/lib/file-cache";
 import type { Course, CourseStatus, Topic } from "@/lib/api/types";
 
 import { cn } from "@/lib/utils";
@@ -687,7 +707,7 @@ function CoursesPage() {
   }, [courseList, sel]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle title="My Courses" sub="Manage your courses and study materials" />
 
@@ -787,7 +807,7 @@ function CoursesPage() {
       {/* Horizontal Course Tabs Bar */}
       {courseList.length > 0 && (
         <div className="flex items-center gap-2 border-b border-border/70 pb-3 overflow-x-auto no-scrollbar">
-          {visibleCourses.map((c) => {
+          {courseList.map((c) => {
             const isSelected = String(sel) === String(c.id);
             return (
               <div key={c.id} className="relative group shrink-0">
@@ -812,10 +832,7 @@ function CoursesPage() {
                     )}
                     title={c.status === "ready" ? "Syllabus ready" : c.status === "processing" ? "Processing" : "No syllabus uploaded"}
                   />
-                  {c.code && c.code.toUpperCase() !== "CUSTOM" && (
-                    <span className="font-mono text-[11px] opacity-75">{c.code}</span>
-                  )}
-                  <span className="truncate max-w-[120px] sm:max-w-[170px]">{c.name}</span>
+                  <span className="truncate max-w-[140px] sm:max-w-[200px]">{c.name}</span>
                 </button>
 
                 {/* Tab More Menu (Delete Course) */}
@@ -847,69 +864,6 @@ function CoursesPage() {
               </div>
             );
           })}
-
-          {/* Overflow courses dropdown if > 5 */}
-          {overflowCourses.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-9 gap-1.5 rounded-xl text-xs font-semibold shrink-0">
-                  <span>+{overflowCourses.length} more</span>
-                  <ChevronDown className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60 max-h-72 overflow-y-auto">
-                {overflowCourses.map((oc) => {
-                  const isSelected = String(sel) === String(oc.id);
-                  return (
-                    <DropdownMenuItem
-                      key={oc.id}
-                      onClick={() => setSel(String(oc.id))}
-                      className={cn(
-                        "flex items-center justify-between text-xs cursor-pointer py-2",
-                        isSelected && "font-bold text-primary bg-primary/5"
-                      )}
-                    >
-                      <div className="flex items-center gap-2 truncate pr-2">
-                        <span
-                          className={cn(
-                            "h-2 w-2 rounded-full shrink-0",
-                            oc.status === "ready"
-                              ? "bg-emerald-500"
-                              : oc.status === "processing"
-                                ? "bg-amber-500"
-                                : "bg-muted-foreground/40"
-                          )}
-                        />
-                        <span className="truncate">{oc.name}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="h-6 w-6 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive flex items-center justify-center shrink-0"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteCourse(oc.id);
-                        }}
-                        title="Delete course"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {/* Quick Add Course Button in Tab Row */}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-9 w-9 p-0 rounded-xl border-dashed border-border/80 hover:border-primary text-muted-foreground hover:text-primary shrink-0"
-            onClick={() => setOpen(true)}
-            title="Add another course"
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
         </div>
       )}
 
@@ -1103,6 +1057,7 @@ function EmptyUpload({
         let parsed: any;
         try {
           parsed = await syllabusService.parseSyllabus(file, course?.name, targetCourseId);
+          await cacheLocalSyllabusFile(targetCourseId || course?.name || "course", file.name, file);
         } finally {
           clearTimeout(extractTimer);
         }
@@ -1502,250 +1457,6 @@ function EmptyUpload({
 
 
 
-interface TopicSubtopicItem {
-  id: string;
-  title: string;
-  explanation: string;
-}
-
-interface ChapterFileGroup {
-  id: string;
-  chapterNumber: number;
-  fileName: string;
-  chapterTitle: string;
-  durationMinutes: number;
-  topics: Topic[];
-}
-
-function findAnalysisInExcerpt(topicTitle: string, excerpt: string): string {
-  if (!topicTitle || !excerpt) return "";
-  const normTitle = topicTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!normTitle) return "";
-  const blocks = excerpt.split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
-  for (const block of blocks) {
-    const colonIdx = block.indexOf(":");
-    if (colonIdx > 0) {
-      const header = block.substring(0, colonIdx).toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (header.includes(normTitle) || normTitle.includes(header)) {
-        return block.substring(colonIdx + 1).trim();
-      }
-    }
-  }
-  const lines = excerpt.split("\n").map((l) => l.trim()).filter(Boolean);
-  for (const line of lines) {
-    const colonIdx = line.indexOf(":");
-    if (colonIdx > 0) {
-      const header = line.substring(0, colonIdx).toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (header.includes(normTitle) || normTitle.includes(header)) {
-        return line.substring(colonIdx + 1).trim();
-      }
-    }
-  }
-  return "";
-}
-
-function extractTopicSubtopics(topic: Topic, topicIdx: number): TopicSubtopicItem[] {
-  const result: TopicSubtopicItem[] = [];
-  const seenTitles = new Set<string>();
-
-  // 1. If topic.subtopics has items
-  if (Array.isArray(topic.subtopics) && topic.subtopics.length > 0) {
-    topic.subtopics.forEach((sub: any, sIdx: number) => {
-      let title = "";
-      let explanation = "";
-
-      if (typeof sub === "object" && sub !== null) {
-        title = (sub.title || sub.name || `Subtopic ${sIdx + 1}`).trim();
-        explanation = (sub.summary || sub.analysis || sub.explanation || sub.description || "").trim();
-      } else if (typeof sub === "string") {
-        const trimmed = sub.trim();
-        const colonIdx = trimmed.indexOf(":");
-        if (colonIdx > 0 && colonIdx < 120 && colonIdx < trimmed.length - 1) {
-          title = trimmed.substring(0, colonIdx).trim();
-          explanation = trimmed.substring(colonIdx + 1).trim();
-        } else {
-          title = trimmed;
-        }
-      }
-
-      title = title.replace(/^[-•*]\s*/, "").replace(/^\d+[\.\)]\s*/, "").trim();
-
-      if (title && !seenTitles.has(title.toLowerCase())) {
-        seenTitles.add(title.toLowerCase());
-        if (!explanation && topic.contentExcerpt) {
-          explanation = findAnalysisInExcerpt(title, topic.contentExcerpt);
-        }
-        result.push({
-          id: `sub-${topic.id ?? topicIdx}-${sIdx}`,
-          title,
-          explanation: explanation || `Core conceptual breakdown, key formulas, and exam preparation takeaways for "${title}".`,
-        });
-      }
-    });
-  }
-
-  // 2. If subtopics didn't yield items, parse from contentExcerpt
-  if (result.length === 0 && topic.contentExcerpt) {
-    const blocks = topic.contentExcerpt
-      .split(/\n\s*\n+/)
-      .map((b) => b.trim())
-      .filter(Boolean);
-
-    blocks.forEach((block, bIdx) => {
-      let title = "";
-      let explanation = "";
-      const colonIdx = block.indexOf(":");
-      if (colonIdx > 0 && colonIdx < 120 && colonIdx < block.length - 1) {
-        title = block.substring(0, colonIdx).trim();
-        explanation = block.substring(colonIdx + 1).trim();
-      } else {
-        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
-        if (lines.length > 1) {
-          title = lines[0];
-          explanation = lines.slice(1).join("\n");
-        } else {
-          title = block.length > 70 ? block.substring(0, 67) + "..." : block;
-          explanation = block;
-        }
-      }
-
-      title = title.replace(/^[-•*]\s*/, "").replace(/^\d+[\.\)]\s*/, "").trim();
-      if (title && !seenTitles.has(title.toLowerCase())) {
-        seenTitles.add(title.toLowerCase());
-        result.push({
-          id: `sub-excerpt-${topic.id ?? topicIdx}-${bIdx}`,
-          title,
-          explanation: explanation || block,
-        });
-      }
-    });
-  }
-
-  // 3. Fallback
-  if (result.length === 0) {
-    result.push({
-      id: `sub-core-${topic.id ?? topicIdx}-0`,
-      title: `${topic.name} - Core Principles`,
-      explanation: topic.contentExcerpt || `Foundational principles, core terminology, definitions, and high-yield examination preparation points for ${topic.name}.`,
-    });
-  }
-
-  return result;
-}
-
-function groupTopicsIntoChapters(topics: Topic[], courseName?: string): ChapterFileGroup[] {
-  if (!topics || topics.length === 0) return [];
-
-  // 1. Group by explicit chapter file tracking (fileName and fileIndex)
-  const fileBuckets = new Map<string, { fileName: string; fileIndex: number; topics: Topic[] }>();
-  const hasFileMarkers = topics.some((t) => (t.fileName && t.fileName.trim().length > 0) || (t.fileIndex && t.fileIndex > 1));
-
-  if (hasFileMarkers) {
-    topics.forEach((t) => {
-      let fn = t.fileName?.trim();
-      let fi = t.fileIndex;
-
-      // Topics without explicit file markers default to Chapter 1
-      if (!fn && (!fi || fi === 1)) {
-        fn = `${courseName || "Course"}_Chapter_1.pdf`;
-        fi = 1;
-      } else if (!fn && fi) {
-        fn = `Chapter_${fi}.pdf`;
-      } else if (fn && !fi) {
-        let existingFi: number | undefined;
-        fileBuckets.forEach((b) => {
-          if (b.fileName.toLowerCase() === fn!.toLowerCase()) existingFi = b.fileIndex;
-        });
-        fi = existingFi || (fileBuckets.size + 1);
-      }
-
-      const bucketKey = `f_${fi}_${fn}`;
-      if (!fileBuckets.has(bucketKey)) {
-        fileBuckets.set(bucketKey, { fileName: fn!, fileIndex: fi!, topics: [] });
-      }
-      fileBuckets.get(bucketKey)!.topics.push({
-        ...t,
-        fileName: fn,
-        fileIndex: fi,
-      });
-    });
-
-    const groups: ChapterFileGroup[] = [];
-    let chapNumber = 1;
-
-    fileBuckets.forEach(({ fileName, fileIndex, topics: fileTopics }) => {
-      const totalMins = fileTopics.reduce((sum, t) => sum + (t.durationMinutes || 120), 0);
-      const cleanName = fileName.replace(/\.[^/.]+$/, "").replace(/^[_-]+|[_-]+$/g, "");
-      const isNamedChapter = /^(chapter|lecture|unit|module|week)\s*\d+/i.test(cleanName);
-      const displayTitle = isNamedChapter ? cleanName : `Chapter ${chapNumber}: ${cleanName}`;
-
-      groups.push({
-        id: `chap-${chapNumber}-${fileName.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-        chapterNumber: chapNumber,
-        fileName,
-        chapterTitle: displayTitle,
-        durationMinutes: totalMins,
-        topics: fileTopics,
-      });
-      chapNumber++;
-    });
-
-    return groups;
-  }
-
-  // 2. Fallback: check if topic titles explicitly indicate chapters (e.g. Chapter 1, Chapter 2)
-  const chapterNamed = topics.filter((t) =>
-    /^(chapter|lecture|unit|module|week)\s*\d+/i.test(t.name)
-  );
-  if (chapterNamed.length >= 2) {
-    const titleBuckets = new Map<string, { title: string; num: number; topics: Topic[] }>();
-    topics.forEach((t) => {
-      const match = t.name.match(/^(chapter|lecture|unit|module|week)\s*(\d+)[:\s.-]*(.*)/i);
-      const num = match ? parseInt(match[2], 10) : 1;
-      const key = `ch_${num}`;
-      if (!titleBuckets.has(key)) {
-        titleBuckets.set(key, {
-          title: match ? `${match[1]} ${match[2]}${match[3] ? `: ${match[3].trim()}` : ""}` : `Chapter ${num}`,
-          num,
-          topics: [],
-        });
-      }
-      titleBuckets.get(key)!.topics.push(t);
-    });
-
-    const groups: ChapterFileGroup[] = [];
-    let idx = 1;
-    titleBuckets.forEach(({ title, num, topics: fileTopics }) => {
-      const totalMins = fileTopics.reduce((sum, t) => sum + (t.durationMinutes || 120), 0);
-      const fn = `Chapter_${num}.pdf`;
-      groups.push({
-        id: `chap-${idx}-${fn}`,
-        chapterNumber: idx,
-        fileName: fn,
-        chapterTitle: title,
-        durationMinutes: totalMins,
-        topics: fileTopics.map((t) => ({ ...t, fileName: fn, fileIndex: idx })),
-      });
-      idx++;
-    });
-    return groups;
-  }
-
-  // 3. Fallback: single chapter for initial material
-  const totalMins = topics.reduce((sum, t) => sum + (t.durationMinutes || 120), 0);
-  const defaultFn = `${courseName || "Course_Material"}_Chapter_1.pdf`;
-  return [
-    {
-      id: "chap-1-default",
-      chapterNumber: 1,
-      fileName: defaultFn,
-      chapterTitle: `Chapter 1: ${courseName || "Course Material"}`,
-      durationMinutes: totalMins,
-      topics: topics.map((t) => ({ ...t, fileName: defaultFn, fileIndex: 1 })),
-    },
-  ];
-}
-
 const DEFAULT_WEEKDAY_HOURS: Record<number, number> = {
   0: 2.5,
   1: 2.5,
@@ -1783,14 +1494,19 @@ function JoinChallenge({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const allExams = loadExams();
-  const courseExam = allExams.find(
-    (e) => (course.id && e.courseId && String(e.courseId) === String(course.id)) ||
-           e.course.toLowerCase().trim() === course.name.toLowerCase().trim()
+  const matchingExams = allExams.filter(
+    (e) =>
+      (course.id && e.courseId && String(e.courseId) === String(course.id)) ||
+      e.course.toLowerCase().trim() === course.name.toLowerCase().trim()
   );
+  const nearestUpcomingExam = matchingExams
+    .filter((e) => daysUntil(e.date) >= 0)
+    .sort((a, b) => daysUntil(a.date) - daysUntil(b.date))[0];
+  const courseExam = nearestUpcomingExam || matchingExams[0];
 
   const [date, setDate] = useState<Date | undefined>(() => {
-    if (courseExam?.date) {
-      const parsed = new Date(courseExam.date);
+    if (nearestUpcomingExam?.date) {
+      const parsed = new Date(nearestUpcomingExam.date + "T00:00:00");
       if (!isNaN(parsed.getTime())) return parsed;
     }
     const d = new Date();
@@ -1907,18 +1623,30 @@ function JoinChallenge({
   // Topics state declared before any usage
   const [topics, setTopics] = useState<Topic[]>(() => course.topics || []);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [deleteCourseDialogOpen, setDeleteCourseDialogOpen] = useState(false);
+  const [chapterToDelete, setChapterToDelete] = useState<ChapterFileGroup | null>(null);
+  const [editingTimeChapter, setEditingTimeChapter] = useState<ChapterFileGroup | null>(null);
+  const [editedMinutesMap, setEditedMinutesMap] = useState<Record<string, number>>({});
+  const [savingTimeEdits, setSavingTimeEdits] = useState(false);
 
   // Group topics into chapters (where each chapter is an uploaded material file)
   const chapters = useMemo(() => groupTopicsIntoChapters(topics, course.name), [topics, course.name]);
 
-  // Chapter selection state (checkbox is for the CHAPTER / FILE, not individual topics)
-  const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(() => {
-    return new Set(groupTopicsIntoChapters(course.topics || [], course.name).map((c) => c.id));
-  });
+  // Chapter selection state: unselected by default
+  const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(() => new Set());
 
-  // Smooth expand/collapse state for chapter files
-  const [expandedChapterIds, setExpandedChapterIds] = useState<Set<string>>(() => {
-    return new Set(groupTopicsIntoChapters(course.topics || [], course.name).map((c) => c.id));
+  // Reading progress per topic (shared with Stage 2 Reading Mode)
+  const [completedTopicKeys, setCompletedTopicKeys] = useState<Set<string>>(() => {
+    try {
+      const prefix = getUserStoragePrefix();
+      const raw = localStorage.getItem(`sg-${prefix}-reading-done-${course.id || course.name}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map(String));
+      }
+    } catch {}
+    return new Set();
   });
 
   const toggleChapterKey = (chapterId: string) => {
@@ -1935,23 +1663,6 @@ function JoinChallenge({
       setSelectedChapterIds(new Set());
     } else {
       setSelectedChapterIds(new Set(chapters.map((c) => c.id)));
-    }
-  };
-
-  const toggleExpandChapter = (chapterId: string) => {
-    setExpandedChapterIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(chapterId)) next.delete(chapterId);
-      else next.add(chapterId);
-      return next;
-    });
-  };
-
-  const toggleExpandAllChapters = () => {
-    if (expandedChapterIds.size === chapters.length) {
-      setExpandedChapterIds(new Set());
-    } else {
-      setExpandedChapterIds(new Set(chapters.map((c) => c.id)));
     }
   };
 
@@ -2314,21 +2025,34 @@ function JoinChallenge({
   }, [course.id, course.topics]);
 
   useEffect(() => {
-    if (topics && topics.length > 0) {
-      const newChapters = groupTopicsIntoChapters(topics, course.name);
-      setSelectedChapterIds((prev) => {
-        const next = new Set(prev);
-        newChapters.forEach((c) => next.add(c.id));
-        return next;
-      });
+    const isRealId = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
+    if (!isRealId || !getStoredAccessToken()) return;
+    browseService
+      .getCompletedTopics(course.id)
+      .then((ids) => {
+        if (Array.isArray(ids) && ids.length > 0) {
+          setCompletedTopicKeys((prev) => {
+            const next = new Set(prev);
+            ids.forEach((id) => next.add(String(id)));
+            try {
+              const prefix = getUserStoragePrefix();
+              localStorage.setItem(`sg-${prefix}-reading-done-${course.id || course.name}`, JSON.stringify(Array.from(next)));
+            } catch {}
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+  }, [course.id, course.name]);
 
-      setExpandedChapterIds((prev) => {
-        const next = new Set(prev);
-        newChapters.forEach((c) => next.add(c.id));
-        return next;
-      });
-    }
-  }, [topics, course.name]);
+  // Keep selectedChapterIds pruned if chapters are deleted, without auto-selecting new ones
+  useEffect(() => {
+    const validIds = new Set(chapters.map((c) => c.id));
+    setSelectedChapterIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => validIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [chapters]);
 
   const handleUploadMoreChapters = async (fileList?: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -2411,6 +2135,7 @@ function JoinChallenge({
         let parsed: any;
         try {
           parsed = await syllabusService.parseSyllabus(currentFile, course.name, course.id);
+          await cacheLocalSyllabusFile(course.id || course.name, currentFile.name, currentFile);
         } finally {
           clearTimeout(extractTimer);
         }
@@ -2518,10 +2243,8 @@ function JoinChallenge({
       );
       saveUserCourses(updatedCourses);
 
-      // Auto-expand and select all chapters including the newly uploaded one
-      const updatedChapters = groupTopicsIntoChapters(combinedTopics, course.name);
-      setSelectedChapterIds(new Set(updatedChapters.map((c) => c.id)));
-      setExpandedChapterIds(new Set(updatedChapters.map((c) => c.id)));
+      // Refresh chapter list (chapters remain unselected by default)
+      groupTopicsIntoChapters(combinedTopics, course.name);
 
       setUploadStatusText("Upload complete! Chapters added ✨");
       setUploadMoreFinished(true);
@@ -2930,141 +2653,82 @@ function JoinChallenge({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
 
         <div>
-
           <h2 className="text-2xl font-semibold">{course.name}</h2>
-
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
-
             <p className="text-sm text-muted-foreground">
-
-              {topics.length > 0 ? `${topics.length} chapters / topics ready` : "No chapters added yet"}
-
+              {chapters.length > 0
+                ? `${chapters.length} ${chapters.length === 1 ? "chapter" : "chapters"} · ${topics.length} ${topics.length === 1 ? "topic" : "topics"}`
+                : "No chapters added yet"}
             </p>
-
             {courseExam?.uploaderName && courseExam.uploaderName !== "You" && (
-
               <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 border border-primary/20 px-2.5 py-0.5 text-xs font-semibold text-primary">
-
                 <User className="h-3 w-3" /> Uploaded by: {courseExam.uploaderName}
-
               </span>
-
             )}
-
           </div>
-
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-
+        <div className="flex items-center gap-2">
           <input
-
             ref={fileInputRef}
-
             type="file"
-
             multiple
-
             accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
-
             className="hidden"
-
             onChange={(e) => handleUploadMoreChapters(e.target.files)}
-
           />
 
           <Button
-
             size="sm"
-
-            variant="outline"
-
-            className="gap-1.5"
-
+            variant="magic"
+            className="gap-1.5 rounded-xl font-semibold"
             disabled={uploadingMore}
-
             onClick={() => fileInputRef.current?.click()}
-
           >
-
             <Upload className="h-4 w-4" />
-
-            {uploadingMore ? "Parsing..." : "+ Upload Chapter / Slides"}
-
+            {uploadingMore ? "Parsing..." : "Upload Chapter / Slides"}
           </Button>
 
-
-
-          <Button
-
-            size="sm"
-
-            variant="outline"
-
-            className="gap-1.5 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/10 font-semibold"
-
-            onClick={() => setReportDialogOpen(true)}
-
-            title="Report this course if syllabus or details are incorrect"
-
-          >
-
-            <Flag className="h-3.5 w-3.5 text-amber-500" /> Report Course
-
-          </Button>
-
-
-
-          {onResetChapters && (
-
-            <Button
-
-              size="sm"
-
-              variant="outline"
-
-              className="gap-1.5 text-muted-foreground hover:text-foreground"
-
-              onClick={async () => {
-
-                if (window.confirm(`Reset syllabus for "${course.name}"? You will be able to upload fresh materials or syllabus.`)) {
-
-                  await onResetChapters();
-
-                }
-
-              }}
-
-              title="Reset chapters and upload fresh materials"
-
-            >
-
-              <RotateCcw className="h-4 w-4" /> Reset Materials
-
-            </Button>
-
-          )}
-
-
-
-          {onDeleteCourse && (
-
-            <HoldToConfirmButton
-
-              duration={1500}
-
-              onConfirm={() => onDeleteCourse()}
-
-              className="h-8 gap-1.5"
-
-            >
-
-              <Trash2 className="h-3.5 w-3.5" /> Hold to Delete
-
-            </HoldToConfirmButton>
-
-          )}
-
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-9 w-9 rounded-xl"
+                aria-label="Course options"
+                title="Course options"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem
+                onClick={() => setReportDialogOpen(true)}
+                className="cursor-pointer gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400 focus:text-amber-600"
+              >
+                <Flag className="h-3.5 w-3.5" /> Report Course
+              </DropdownMenuItem>
+              {onResetChapters && (
+                <DropdownMenuItem
+                  onClick={() => setResetConfirmOpen(true)}
+                  className="cursor-pointer gap-2 text-xs font-semibold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset Materials
+                </DropdownMenuItem>
+              )}
+              {onDeleteCourse && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setDeleteCourseDialogOpen(true)}
+                    className="cursor-pointer gap-2 text-xs font-semibold text-destructive focus:bg-destructive/10 focus:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Course
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
       </div>
@@ -3188,426 +2852,428 @@ function JoinChallenge({
         )}
       </div>
 
-      {/* Chapter Selection & Batch Generation Toolbar (Sticky) */}
-      <div className="sticky top-2 z-20 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/95 backdrop-blur-md p-3 shadow-md">
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 cursor-pointer select-none text-sm font-semibold text-foreground hover:text-primary transition">
-            <input
-              type="checkbox"
-              checked={selectedChapterIds.size === chapters.length && chapters.length > 0}
-              ref={(el) => {
-                if (el) {
-                  el.indeterminate = selectedChapterIds.size > 0 && selectedChapterIds.size < chapters.length;
-                }
-              }}
-              onChange={toggleSelectAllChapters}
-              className="h-4 w-4 rounded border-border text-primary focus:ring-primary cursor-pointer accent-primary"
-            />
-            <span>Select All</span>
-          </label>
-          <span className="text-xs font-semibold text-muted-foreground">
-            ({selectedChapterIds.size} of {chapters.length} chapters selected)
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="default"
-            className="h-8 gap-1.5 text-xs font-semibold shadow-soft"
-            disabled={selectedChapterIds.size === 0}
-            onClick={() => {
-              if (selectedChapterIds.size === 0) {
-                toast.warning("Please select at least one chapter file to generate a plan.");
-                return;
-              }
-              setPlanModalOpen(true);
-            }}
-            title="Generate study plan for selected chapters"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            Generate Plan ({selectedChapterIds.size})
-          </Button>
-
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-            disabled={selectedChapterIds.size === 0 || loadingQuiz}
-            onClick={() => setQuizFormatDialogOpen(true)}
-            title="Generate practice quiz for selected chapters"
-          >
-            {loadingQuiz ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <HelpCircle className="h-3.5 w-3.5" />}
-            Practice Quiz ({selectedChapterIds.size})
-          </Button>
-
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10"
-            disabled={selectedChapterIds.size === 0 || loadingCards}
-            onClick={handleReviewFlashcards}
-            title="Generate flashcards for selected chapters"
-          >
-            {loadingCards ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
-            Review Flashcards ({selectedChapterIds.size})
-          </Button>
-
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
-            onClick={toggleExpandAllChapters}
-            title={expandedChapterIds.size === chapters.length ? "Collapse all chapter files" : "Expand all chapter files"}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            {expandedChapterIds.size === chapters.length ? "Collapse All" : "Expand All"}
-          </Button>
-        </div>
-      </div>
-
       {/* Chapters (Material Files) List */}
       {chapters.length > 0 ? (
-        <div className="grid gap-4">
+        <div className="grid gap-3 pb-4">
           {chapters.map((chap) => {
             const isSelected = selectedChapterIds.has(chap.id);
-            const isExpanded = expandedChapterIds.has(chap.id);
+            const completedCount = chap.topics.filter((t, idx) =>
+              completedTopicKeys.has(String(t.id || `${chap.id}-topic-${idx}`))
+            ).length;
+            const progressPct =
+              chap.topics.length > 0 ? Math.round((completedCount / chap.topics.length) * 100) : 0;
+
+            const openChapterReview = () => {
+              const courseWithTopics = { ...course, topics };
+              saveActiveCourse(courseWithTopics);
+              try {
+                const pfx = getUserStoragePrefix();
+                localStorage.setItem(
+                  `sg-${pfx}-active-chapter-${course.id || course.name}-${chap.chapterNumber}`,
+                  JSON.stringify(chap)
+                );
+              } catch {}
+              nav({
+                to: "/courses/$courseId/chapters/$chapterId",
+                params: {
+                  courseId: String(course.id || course.name),
+                  chapterId: String(chap.chapterNumber),
+                },
+              } as any);
+            };
 
             return (
               <div
                 key={chap.id}
+                role="button"
+                tabIndex={0}
+                onClick={openChapterReview}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openChapterReview();
+                  }
+                }}
                 className={cn(
-                  "rounded-2xl border transition-all duration-300 shadow-sm",
+                  "group flex flex-col gap-3 rounded-2xl border p-4 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                   isSelected
-                    ? "border-primary/50 bg-card shadow-soft ring-1 ring-primary/20"
-                    : "border-border/60 bg-card/60 opacity-80 hover:opacity-100"
+                    ? "border-primary/60 bg-primary/5 shadow-soft ring-1 ring-primary/20"
+                    : "border-border/60 bg-card hover:border-primary/40 hover:shadow-soft"
                 )}
               >
-                <div className="p-4 sm:p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    {/* Left: Chapter Checkbox, Badge, File Title & Metadata */}
-                    <div className="flex items-start gap-3.5 flex-1 min-w-0">
-                      <div className="pt-1">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleChapterKey(chap.id)}
-                          className="h-4 w-4 rounded border-border text-primary focus:ring-primary cursor-pointer accent-primary"
-                          title={isSelected ? "Uncheck chapter file" : "Check chapter file to include in plan/quiz/cards"}
-                        />
-                      </div>
-
-                      <span
-                        className={cn(
-                          "grid h-8 w-8 shrink-0 place-items-center rounded-xl font-display font-bold text-sm mt-0.5 transition-colors",
-                          isSelected ? "bg-primary text-primary-foreground shadow-xs" : "bg-muted text-muted-foreground"
-                        )}
-                      >
-                        {chap.chapterNumber}
-                      </span>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-primary/80">
-                            Chapter {chap.chapterNumber}
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded-md bg-muted/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground border border-border/40">
-                            <Upload className="h-3 w-3 text-primary/70" /> {chap.fileName}
-                          </span>
-                          {isSelected && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                              <Check className="h-3 w-3" /> Selected for Study Kit
-                            </span>
-                          )}
-                        </div>
-
-                        <h4 className="font-semibold text-foreground text-base sm:text-lg leading-snug mt-1 break-words">
-                          {chap.chapterTitle}
-                        </h4>
-
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          {chap.durationMinutes > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-medium">
-                              <Clock className="h-3 w-3 text-primary" /> {chap.durationMinutes}m est.
-                            </span>
-                          )}
-                          <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 text-primary px-2 py-0.5 font-medium">
-                            <BookOpen className="h-3 w-3" /> {chap.topics.length} {chap.topics.length === 1 ? "Topic" : "Topics"}
-                          </span>
-                        </div>
-                      </div>
+                <div className="flex items-center justify-between gap-3">
+                  {/* Left: Checkbox, Number, Title & Meta */}
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div
+                      className="shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleChapterKey(chap.id)}
+                        aria-label={`Select Chapter ${chap.chapterNumber}: ${chap.chapterTitle}`}
+                        className="h-4 w-4 rounded border-border text-primary focus:ring-primary cursor-pointer accent-primary"
+                      />
                     </div>
 
-                    {/* Right: Expand/Collapse & Delete */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => toggleExpandChapter(chap.id)}
-                        className={cn(
-                          "h-8 gap-1.5 text-xs font-semibold rounded-lg transition-colors",
-                          isExpanded ? "bg-accent/60 text-foreground" : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        <span>{isExpanded ? "Hide Topics" : `View Topics (${chap.topics.length})`}</span>
-                        <ChevronDown
-                          className={cn(
-                            "h-3.5 w-3.5 transition-transform duration-300 ease-in-out",
-                            isExpanded && "rotate-180"
-                          )}
-                        />
-                      </Button>
+                    <span
+                      className={cn(
+                        "grid h-8 w-8 shrink-0 place-items-center rounded-xl font-display font-bold text-sm transition-colors",
+                        isSelected
+                          ? "bg-primary text-primary-foreground shadow-xs"
+                          : "bg-muted text-muted-foreground"
+                      )}
+                    >
+                      {chap.chapterNumber}
+                    </span>
 
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground opacity-60 transition hover:bg-destructive/10 hover:text-destructive rounded-lg"
-                        onClick={() => handleDeleteChapterFile(chap)}
-                        title="Remove chapter material file"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                    <div className="flex-1 min-w-0">
+                      <h4 className="font-semibold text-foreground text-sm sm:text-base leading-snug truncate group-hover:text-primary transition-colors">
+                        {chap.chapterTitle}
+                      </h4>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 font-medium text-primary">
+                          <BookOpen className="h-3.5 w-3.5" />
+                          {chap.topics.length} {chap.topics.length === 1 ? "topic" : "topics"}
+                        </span>
+                        {(() => {
+                          const chapMins = chap.topics.reduce(
+                            (sum, t) => sum + getTopicMinutes(t, mode),
+                            0
+                          );
+                          return chapMins > 0 ? (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                              {formatChapterHours(chapMins)}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Smooth Collapsible Container for Topics inside this Chapter */}
-                  <div
-                    className={cn(
-                      "grid transition-[grid-template-rows,opacity] duration-300 ease-in-out",
-                      isExpanded ? "grid-rows-[1fr] opacity-100 mt-4 pt-4 border-t border-border/40" : "grid-rows-[0fr] opacity-0"
-                    )}
-                  >
-                    <div className="overflow-hidden space-y-3.5">
-                      <div className="text-xs font-semibold text-muted-foreground px-1 flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <Sparkles className="h-3.5 w-3.5 text-primary" /> Topics in this Material:
-                        </span>
-                        <span className="text-[11px] font-normal text-muted-foreground">
-                          Click any subtopic to view its explanation
-                        </span>
-                      </div>
+                  {/* Right: Reading chevron & ⋯ menu */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <ChevronRight className="h-4 w-4 text-muted-foreground/60 group-hover:text-primary group-hover:translate-x-0.5 transition-all hidden sm:block" />
 
-                      {chap.topics.map((topic, topicIdx) => {
-                        const subtopics = extractTopicSubtopics(topic, topicIdx);
-
-                        return (
-                          <div
-                            key={topic.id || topicIdx}
-                            className="rounded-xl border border-border/60 bg-muted/20 p-3.5 sm:p-4 space-y-2.5"
-                          >
-                            {/* Topic Header */}
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary text-[11px] font-bold">
-                                  {topicIdx + 1}
-                                </span>
-                                <h5 className="font-semibold text-foreground text-sm sm:text-base leading-snug">
-                                  {topic.name}
-                                </h5>
-                              </div>
-                              {topic.durationMinutes && (
-                                <span className="text-[11px] text-muted-foreground shrink-0 font-medium">
-                                  {topic.durationMinutes}m
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Subtopics with Explanations Accordion */}
-                            {subtopics.length > 0 && (
-                              <div className="pt-1">
-                                <Accordion
-                                  multiple
-                                  defaultValue={[subtopics[0]?.id].filter(Boolean)}
-                                  className="w-full rounded-lg border border-border/50 bg-background/70 divide-y divide-border/40"
-                                >
-                                  {subtopics.map((sub, sIdx) => (
-                                    <AccordionItem key={sub.id} value={sub.id} className="px-3 py-0.5">
-                                      <AccordionTrigger className="text-xs sm:text-sm font-medium text-foreground hover:text-primary py-2">
-                                        <div className="flex items-center gap-2 text-left">
-                                          <span className="text-[11px] text-muted-foreground font-mono">
-                                            {topicIdx + 1}.{sIdx + 1}
-                                          </span>
-                                          <span className="font-medium text-foreground/90">{sub.title}</span>
-                                        </div>
-                                      </AccordionTrigger>
-                                      <AccordionContent className="pt-0 pb-2.5 text-xs leading-relaxed text-muted-foreground">
-                                        <div className="rounded-md bg-accent/30 border border-border/50 p-2.5 text-xs text-foreground/85 leading-relaxed font-normal">
-                                          <div className="text-[10px] font-bold uppercase tracking-wider text-primary/90 mb-1 flex items-center gap-1">
-                                            <Sparkles className="h-2.5 w-2.5" /> Explanation & Core Takeaways:
-                                          </div>
-                                          <p className="whitespace-pre-line leading-relaxed">
-                                            {sub.explanation}
-                                          </p>
-                                        </div>
-                                      </AccordionContent>
-                                    </AccordionItem>
-                                  ))}
-                                </Accordion>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Chapter ${chap.chapterNumber} options`}
+                          className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-56" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenuLabel className="flex items-center gap-2 text-xs font-medium text-muted-foreground truncate">
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
+                          <span className="truncate" title={chap.fileName}>{chap.fileName}</span>
+                        </DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => {
+                            const initMap: Record<string, number> = {};
+                            chap.topics.forEach((t, idx) => {
+                              initMap[String(t.id || idx)] = getTopicMinutes(t, mode);
+                            });
+                            setEditedMinutesMap(initMap);
+                            setEditingTimeChapter(chap);
+                          }}
+                          className="cursor-pointer gap-2 text-xs font-semibold"
+                        >
+                          <Clock className="h-3.5 w-3.5" /> Edit Time Estimates
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setChapterToDelete(chap)}
+                          className="cursor-pointer gap-2 text-xs font-semibold text-destructive focus:bg-destructive/10 focus:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete Chapter
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
+                </div>
+
+                {/* Chapter Progress Bar */}
+                <div className="flex items-center gap-2.5 pl-7 sm:pl-11">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all duration-300",
+                        progressPct === 100 ? "bg-emerald-500" : "bg-gradient-magic"
+                      )}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
+                    {progressPct}%
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
       ) : (
-
-        <div className="rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">
-
-          No chapters added yet. Upload PowerPoint slides or syllabus above to generate your plan.
-
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            handleUploadMoreChapters(e.dataTransfer.files);
+          }}
+          onClick={() => fileInputRef.current?.click()}
+          className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-primary/30 bg-primary/5 py-12 px-6 text-center cursor-pointer transition hover:border-primary hover:bg-primary/10"
+        >
+          <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-primary/15 text-primary">
+            <Upload className="h-6 w-6" />
+          </div>
+          <h3 className="font-display text-base font-bold text-foreground">
+            Drag & drop PDF or slides here
+          </h3>
+          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+            Upload your course syllabus, lecture slides, or notes to unlock chapters, Reading Mode, and study tools.
+          </p>
+          <Button type="button" variant="outline" size="sm" className="mt-4 rounded-xl text-xs font-semibold">
+            Browse Files
+          </Button>
         </div>
-
       )}
 
-
-
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-
-        <div>
-
-          <div className="mb-2 text-sm font-bold">Target exam date</div>
-
-          <Popover>
-
-            <PopoverTrigger asChild>
-
-              <Button variant="outline" className="w-full justify-start">
-
-                <CalendarIcon /> {date ? date.toDateString() : "Pick a date"}
-
-              </Button>
-
-            </PopoverTrigger>
-
-            <PopoverContent className="w-auto p-0">
-
-              <Calendar
-
-                mode="single"
-
-                selected={date}
-
-                onSelect={(newDate) => {
-
-                  if (newDate) {
-
-                    const today = new Date();
-
-                    today.setHours(0, 0, 0, 0);
-
-                    if (newDate.getTime() <= today.getTime()) {
-
-                      toast.info("Please pick a future date for your exam.");
-
-                      return;
-
-                    }
-
-                    handleUpdateTargetExamDate(newDate);
-
-                  }
-
-                }}
-
-                disabled={(d) => {
-
-                  const today = new Date();
-
-                  today.setHours(0, 0, 0, 0);
-
-                  return d.getTime() <= today.getTime();
-
-                }}
-
-                className="pointer-events-auto"
-
-              />
-
-            </PopoverContent>
-
-          </Popover>
-
-        </div>
-
-        <div>
-
-          <div className="mb-2 text-sm font-bold">Mode</div>
-
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
-
-            {(["normal", "survival"] as const).map((m) => (
-
-              <button
-
-                key={m}
-
-                onClick={() => setMode((prev) => (prev === m && m === "survival" ? "normal" : m))}
-
-                className={cn(
-
-                  "flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold capitalize transition",
-
-                  mode === m &&
-
-                    (m === "normal"
-
-                      ? "bg-card text-primary shadow-soft"
-
-                      : "bg-destructive text-destructive-foreground")
-
-                )}
-
-              >
-
-                {m === "normal" ? <Shield className="h-4 w-4" /> : <Flame className="h-4 w-4" />}
-
-                {m}
-
-              </button>
-
-            ))}
-
+      {/* Bottom Selection Action Bar (appears only when >= 1 chapter is selected) */}
+      {selectedChapterIds.size > 0 && (
+        <div className="sticky bottom-20 md:bottom-4 z-30 mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-primary/30 bg-background/95 p-3 shadow-lg backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            <span className="rounded-full bg-primary/15 px-2.5 py-1 text-xs font-bold text-primary tabular-nums">
+              {selectedChapterIds.size} selected
+            </span>
+            <button
+              type="button"
+              onClick={toggleSelectAllChapters}
+              className="text-xs font-semibold text-muted-foreground hover:text-primary transition underline-offset-2 hover:underline"
+            >
+              {selectedChapterIds.size === chapters.length ? "Deselect all" : "Select all"}
+            </button>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 gap-1.5 rounded-xl text-xs font-semibold"
+              disabled={loadingQuiz}
+              onClick={() => setQuizFormatDialogOpen(true)}
+            >
+              {loadingQuiz ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <HelpCircle className="h-3.5 w-3.5" />}
+              Quiz
+            </Button>
+
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 gap-1.5 rounded-xl text-xs font-semibold"
+              disabled={loadingCards}
+              onClick={handleReviewFlashcards}
+            >
+              {loadingCards ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
+              Flashcards
+            </Button>
+
+            <Button
+              size="sm"
+              variant="magic"
+              className="h-9 gap-1.5 rounded-xl text-xs font-semibold shadow-soft"
+              onClick={() => setPlanModalOpen(true)}
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              Make Plan
+            </Button>
+          </div>
         </div>
+      )}
 
-      </div>
+      {/* Reset Materials Confirmation Dialog */}
+      <AlertDialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset Course Materials?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will clear the current syllabus and chapters for{" "}
+              <span className="font-semibold text-foreground">{course.name}</span> so you can upload fresh materials.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                setResetConfirmOpen(false);
+                await onResetChapters?.();
+              }}
+            >
+              Reset Materials
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-      <Button
+      {/* Delete Course Confirmation Dialog (keeps Hold-to-Delete protection) */}
+      <Dialog open={deleteCourseDialogOpen} onOpenChange={setDeleteCourseDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-destructive flex items-center gap-2">
+              <Trash2 className="h-5 w-5" /> Delete Course
+            </DialogTitle>
+            <DialogDescription>
+              Hold the button below to permanently remove{" "}
+              <span className="font-semibold text-foreground">{course.name}</span> from your courses.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-between pt-2">
+            <Button variant="outline" onClick={() => setDeleteCourseDialogOpen(false)}>
+              Cancel
+            </Button>
+            {onDeleteCourse && (
+              <HoldToConfirmButton
+                duration={1500}
+                onConfirm={() => {
+                  setDeleteCourseDialogOpen(false);
+                  onDeleteCourse();
+                }}
+                className="h-9 gap-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Hold to Delete
+              </HoldToConfirmButton>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-        variant="magic"
+      {/* Delete Chapter Confirmation Dialog */}
+      <AlertDialog open={!!chapterToDelete} onOpenChange={(open) => !open && setChapterToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Chapter?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to remove{" "}
+              <span className="font-semibold text-foreground">
+                {chapterToDelete ? `Chapter ${chapterToDelete.chapterNumber}: ${chapterToDelete.chapterTitle}` : "this chapter"}
+              </span>{" "}
+              ({chapterToDelete?.fileName})?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={async () => {
+                if (chapterToDelete) {
+                  await handleDeleteChapterFile(chapterToDelete);
+                  setChapterToDelete(null);
+                }
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
-        size="lg"
-
-        className="mt-6 w-full gap-2 text-base font-bold shadow-soft"
-
-        onClick={() => {
-
-          const effective = topics.length > 0 ? topics : (course.topics || []);
-
-          if (!effective || effective.length === 0) {
-
-            toast.warning("Cannot generate study plan: Please upload your syllabus or chapter documents first.");
-
-            return;
-
-          }
-
-          setPlanModalOpen(true);
-
-        }}
-
-      >
-
-        <Wand2 className="h-5 w-5" /> Generate My Plan
-
-      </Button>
+      {/* Edit Topic Time Estimates Dialog */}
+      <Dialog open={!!editingTimeChapter} onOpenChange={(open) => !open && setEditingTimeChapter(null)}>
+        <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Clock className="h-5 w-5 text-primary" />
+              Edit Time Estimates
+            </DialogTitle>
+            <DialogDescription>
+              Adjust revision minutes for topics in{" "}
+              <span className="font-semibold text-foreground">{editingTimeChapter?.chapterTitle}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {(editingTimeChapter?.topics || []).map((t, idx) => {
+              const key = String(t.id || idx);
+              const val = editedMinutesMap[key] ?? getTopicMinutes(t, mode);
+              return (
+                <div key={key} className="flex items-center justify-between gap-3 rounded-xl border p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-foreground truncate">{t.name}</p>
+                    <p className="text-[11px] text-muted-foreground capitalize">
+                      {t.complexity || "medium"} • {t.isCore === false ? "Optional" : "Core"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Input
+                      type="number"
+                      min={1}
+                      max={240}
+                      value={val}
+                      onChange={(e) => {
+                        const nextVal = Math.max(1, Math.min(240, parseInt(e.target.value, 10) || 1));
+                        setEditedMinutesMap((prev) => ({ ...prev, [key]: nextVal }));
+                      }}
+                      className="h-8 w-20 text-center text-xs font-mono"
+                    />
+                    <span className="text-xs text-muted-foreground">min</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setEditingTimeChapter(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="magic"
+              disabled={savingTimeEdits}
+              onClick={async () => {
+                if (!editingTimeChapter) return;
+                setSavingTimeEdits(true);
+                try {
+                  const isRealCourse =
+                    course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
+                  const updatedTopics = await Promise.all(
+                    topics.map(async (t, idx) => {
+                      const inChap = editingTimeChapter.topics.some(
+                        (ct) => (ct.id && t.id && ct.id === t.id) || ct.name === t.name
+                      );
+                      if (!inChap) return t;
+                      const key = String(t.id || idx);
+                      const newMins = editedMinutesMap[key];
+                      if (!newMins || newMins === getTopicMinutes(t, mode)) return t;
+                      if (isRealCourse && t.id && /^\d+$/.test(String(t.id)) && getStoredAccessToken()) {
+                        await browseService.updateTopicDuration(course.id, t.id, newMins).catch(() => {});
+                      }
+                      return { ...t, customMinutes: newMins, durationMinutes: newMins };
+                    })
+                  );
+                  setTopics(updatedTopics);
+                  onTopicsUpdated?.(updatedTopics);
+                  const curCourses = getUserCourses();
+                  saveUserCourses(
+                    curCourses.map((c) =>
+                      String(c.id) === String(course.id) || c.name.toLowerCase() === course.name.toLowerCase()
+                        ? { ...c, topics: updatedTopics }
+                        : c
+                    )
+                  );
+                  toast.success("Time estimates updated!");
+                  setEditingTimeChapter(null);
+                } finally {
+                  setSavingTimeEdits(false);
+                }
+              }}
+            >
+              {savingTimeEdits ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+              Save Minutes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
 
 

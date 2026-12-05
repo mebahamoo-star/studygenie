@@ -1,5 +1,6 @@
 package com.studygenie.backend.service.port;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studygenie.backend.dto.ai.FlashcardDto;
 import com.studygenie.backend.dto.ai.ParseResponseData;
 import com.studygenie.backend.dto.ai.TopicItem;
@@ -37,6 +38,7 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
     private final SyllabusRepository syllabusRepository;
     private final TopicRepository topicRepository;
     private final FlashcardRepository flashcardRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public JpaSyllabusResultStore(CourseRepository courseRepository,
                                   CollegeRepository collegeRepository,
@@ -130,14 +132,35 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
                 continue;
             }
 
-            double hrs = item.estimatedHours() > 0 ? item.estimatedHours() : 0.5;
+            double hrs = item.estimatedHours() > 0 ? item.estimatedHours() : 0.17;
             int imp = item.importance() > 0 ? item.importance() : 3;
+            String reviewJson = null;
+            try {
+                java.util.Map<String, Object> reviewPayload = new java.util.LinkedHashMap<>();
+                if (item.keyPoints() != null && !item.keyPoints().isEmpty()) {
+                    reviewPayload.put("keyPoints", item.keyPoints());
+                }
+                if (item.keyTerms() != null && !item.keyTerms().isEmpty()) {
+                    reviewPayload.put("keyTerms", item.keyTerms());
+                }
+                if (item.quickCheckQuestion() != null) {
+                    reviewPayload.put("quickCheckQuestion", item.quickCheckQuestion());
+                }
+                if (!reviewPayload.isEmpty()) {
+                    reviewJson = objectMapper.writeValueAsString(reviewPayload);
+                }
+            } catch (Exception ex) {
+                log.warn("Could not serialize reviewDataJson for topic '{}': {}", rawTitle, ex.getMessage());
+            }
             Topic topic = Topic.builder()
                     .syllabus(syllabus)
                     .chapterTitle(rawTitle)
                     .orderIndex(nextOrder++)
                     .estimatedHours(hrs)
                     .importance(imp)
+                    .complexity(item.getEffectiveComplexity())
+                    .isCore(item.getEffectiveIsCore())
+                    .reviewDataJson(reviewJson)
                     .contentExcerpt(item.contentExcerpt())
                     .build();
             Topic saved = topicRepository.save(topic);

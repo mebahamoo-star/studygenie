@@ -46,6 +46,20 @@ public class Topic {
     @Column(name = "content_excerpt", columnDefinition = "TEXT")
     private String contentExcerpt;
 
+    @Column(name = "complexity", length = 16)
+    @Builder.Default
+    private String complexity = "medium";
+
+    @Column(name = "is_core")
+    @Builder.Default
+    private Boolean isCore = true;
+
+    @Column(name = "custom_minutes")
+    private Integer customMinutes;
+
+    @Column(name = "review_data_json", columnDefinition = "TEXT")
+    private String reviewDataJson;
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

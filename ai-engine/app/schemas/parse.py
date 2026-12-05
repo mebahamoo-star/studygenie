@@ -3,6 +3,22 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.common import ResponseMeta
 
 
+class KeyTermItem(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    term: str = Field(description="Key term")
+    definition: str = Field(description="Concise 1-sentence definition")
+
+
+class QuickCheckQuestion(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    question: str = Field(description="Quick check question")
+    options: list[str] = Field(default_factory=list)
+    correctOptionIndex: int = Field(default=0, alias="correct_option_index")
+    explanation: str = Field(default="")
+
+
 class SubtopicItem(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -14,7 +30,12 @@ class TopicCategory(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
     categoryTitle: str = Field(description="Category or module title")
+    complexity: str = Field(default="medium")
+    isCore: bool = Field(default=True)
     subtopics: list[SubtopicItem] = Field(default_factory=list)
+    keyPoints: list[str] = Field(default_factory=list)
+    keyTerms: list[KeyTermItem] = Field(default_factory=list)
+    quickCheckQuestion: QuickCheckQuestion | None = None
     estimated_hours: float | None = None
     importance: int | None = None
 
@@ -42,9 +63,14 @@ class TopicItem(BaseModel):
     order_index: int = 1
     chapter_title: str = Field(default="Topic", max_length=255)
     category_title: str | None = Field(default=None, alias="categoryTitle")
-    estimated_hours: float = Field(default=1.0)
+    complexity: str = Field(default="medium")
+    is_core: bool = Field(default=True)
+    estimated_hours: float = Field(default=0.17)
     importance: int = Field(default=3)
     subtopics: list[Any] = Field(default_factory=list)
+    key_points: list[str] = Field(default_factory=list)
+    key_terms: list[KeyTermItem] = Field(default_factory=list)
+    quick_check_question: QuickCheckQuestion | None = None
     content_excerpt: str | None = Field(default=None)
 
     @model_validator(mode="before")

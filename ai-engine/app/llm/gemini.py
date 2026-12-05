@@ -132,8 +132,14 @@ class GeminiProvider(Provider):
 
     async def _execute_with_repair(self, payload: dict, model: str, schema: type[BaseModel]) -> tuple[BaseModel, dict[str, int], str]:
         candidates = [model]
-        if "gemini-3.5-flash-lite" not in candidates:
-            candidates.append("gemini-3.5-flash-lite")
+        for fallback in (
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash-lite",
+        ):
+            if fallback not in candidates:
+                candidates.append(fallback)
 
         last_exc = None
         for current_model in candidates:

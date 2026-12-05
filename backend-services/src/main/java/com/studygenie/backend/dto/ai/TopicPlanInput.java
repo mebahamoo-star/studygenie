@@ -37,6 +37,18 @@ public class TopicPlanInput {
     private int importance = 3;
 
     @Builder.Default
+    private String complexity = "medium";
+
+    @com.fasterxml.jackson.annotation.JsonProperty("is_core")
+    @JsonAlias({"is_core", "isCore"})
+    @Builder.Default
+    private Boolean isCore = true;
+
+    @com.fasterxml.jackson.annotation.JsonProperty("custom_minutes")
+    @JsonAlias({"custom_minutes", "customMinutes"})
+    private Integer customMinutes;
+
+    @Builder.Default
     private List<String> subtopics = new ArrayList<>();
 
     @com.fasterxml.jackson.annotation.JsonProperty("is_heavily_tested")
@@ -59,12 +71,12 @@ public class TopicPlanInput {
     private Double quizScore;
 
     public TopicPlanInput(String ref, String chapterTitle, int orderIndex, double estimatedHours, int importance) {
-        this(ref, chapterTitle, orderIndex, estimatedHours, importance, new ArrayList<>(), false, false, false, null);
+        this(ref, chapterTitle, orderIndex, estimatedHours, importance, "medium", true, null, new ArrayList<>(), false, false, false, null);
     }
 
     public TopicPlanInput(String ref, String chapterTitle, int orderIndex, double estimatedHours, int importance,
                           List<String> subtopics, Boolean isHeavilyTested, Boolean isHard) {
-        this(ref, chapterTitle, orderIndex, estimatedHours, importance, subtopics, isHeavilyTested, isHard, false, null);
+        this(ref, chapterTitle, orderIndex, estimatedHours, importance, "medium", true, null, subtopics, isHeavilyTested, isHard, false, null);
     }
 
     public boolean isHeavilyTested() {

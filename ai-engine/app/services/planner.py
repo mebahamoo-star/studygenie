@@ -81,15 +81,35 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
 
     warnings: list[str] = []
 
-    # Calibrate topics based on student exam feedback & quiz performance
+    NORMAL_MINUTES = {"light": 5, "medium": 10, "heavy": 15}
+    SURVIVAL_MINUTES = {"light": 3, "medium": 5, "heavy": 10}
+
+    # Calibrate topics based on deterministic complexity mapping & exam feedback
     calibrated_topics: list[TopicPlanInput] = []
+    pre_skipped: list[SkippedTopic] = []
     has_heavily_tested = False
     has_hard_topics = False
     has_weak_quiz = False
 
     for t in req.topics:
         imp = t.importance
-        hrs = t.estimated_hours
+        comp = (t.complexity or "medium").lower().strip()
+        if comp not in NORMAL_MINUTES:
+            comp = "medium"
+
+        # Survival mode includes core topics only
+        if req.mode == "SURVIVAL" and not t.is_core and imp < 3:
+            pre_skipped.append(SkippedTopic(ref=t.ref, reason="NOT_CORE"))
+            continue
+
+        if t.custom_minutes and t.custom_minutes > 0:
+            assigned_mins = t.custom_minutes
+        elif req.mode == "SURVIVAL":
+            assigned_mins = SURVIVAL_MINUTES[comp]
+        else:
+            assigned_mins = NORMAL_MINUTES[comp]
+
+        hrs = round(assigned_mins / 60.0, 2)
         is_weak = bool(t.is_weak_quiz or (t.quiz_score is not None and t.quiz_score < 60.0))
 
         # Boost priority of topics past students reported as heavily tested on exams
@@ -102,9 +122,7 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
             imp = min(5, imp + 1)
             has_weak_quiz = True
 
-        # Allocate +25% study time for topics rated hard to allow deeper practice
         if t.is_hard:
-            hrs = min(60.0, max(round(hrs * 1.25, 2), round(hrs + 0.25, 2)))
             has_hard_topics = True
 
         calibrated_topics.append(
@@ -112,6 +130,9 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
                 ref=t.ref,
                 chapter_title=t.chapter_title,
                 order_index=t.order_index,
+                complexity=comp,
+                is_core=t.is_core,
+                custom_minutes=assigned_mins,
                 estimated_hours=hrs,
                 importance=imp,
                 subtopics=t.subtopics or [],
@@ -121,6 +142,9 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
                 quiz_score=t.quiz_score,
             )
         )
+
+    if req.mode == "SURVIVAL" and pre_skipped:
+        warnings.append(f"Survival Mode: Focused on core topics only ({len(pre_skipped)} non-core topic(s) skipped).")
 
     if has_heavily_tested:
         warnings.append("Adaptive Planner: Prioritized high-yield topics heavily tested on past exams.")
@@ -210,7 +234,10 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
             day_study_cap_map[i] = max(0, d_cap - r_cap)
 
     total_capacity = sum(day_cap_map.values())
-    total_required_study_mins = sum(_round_to_5(t.estimated_hours * 60) for t in calibrated_topics)
+    total_required_study_mins = sum(
+        t.custom_minutes if (t.custom_minutes and t.custom_minutes > 0) else max(1, int(round(t.estimated_hours * 60)))
+        for t in calibrated_topics
+    )
 
     # Reserve final study day(s) exclusively for cumulative review when capacity allows
     if num_days >= 14 and sum(day_study_cap_map[i] for i in range(num_days - 2)) >= total_required_study_mins:
@@ -224,7 +251,7 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
     available_study_capacity = sum(day_study_cap_map[i] for i in range(study_window_days))
 
     tasks: list[Task] = []
-    skipped: list[SkippedTopic] = []
+    skipped: list[SkippedTopic] = list(pre_skipped)
     feasible = True
 
     # Importance-first selection whenever capacity is insufficient or in SURVIVAL mode
@@ -240,7 +267,7 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
         used_cap = 0
         skip_reason = "NOT_ESSENTIAL" if req.mode == "SURVIVAL" else "NO_CAPACITY"
         for t in priority_topics:
-            t_mins = _round_to_5(t.estimated_hours * 60)
+            t_mins = t.custom_minutes if (t.custom_minutes and t.custom_minutes > 0) else max(1, int(round(t.estimated_hours * 60)))
             if used_cap + t_mins <= available_study_capacity:
                 selected_topics.append(t)
                 used_cap += t_mins
@@ -265,7 +292,10 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
     planned_topics_count = len(selected_topics)
 
     # Load-balanced daily study budget across study_window_days weighted by per-day capacity
-    total_selected_study_mins = sum(_round_to_5(t.estimated_hours * 60) for t in selected_topics)
+    total_selected_study_mins = sum(
+        t.custom_minutes if (t.custom_minutes and t.custom_minutes > 0) else max(1, int(round(t.estimated_hours * 60)))
+        for t in selected_topics
+    )
     day_study_budget: dict[int, int] = {}
     rem_pool = total_selected_study_mins
     rem_cap_pool = sum(day_study_cap_map[d] for d in range(study_window_days))
@@ -295,7 +325,7 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
 
     day_idx = 0
     for t in selected_topics:
-        rem = _round_to_5(t.estimated_hours * 60)
+        rem = t.custom_minutes if (t.custom_minutes and t.custom_minutes > 0) else max(1, int(round(t.estimated_hours * 60)))
         subtopics_str = ", ".join(t.subtopics[:3]) if t.subtopics else ""
         desc = f"Study {t.chapter_title}"
         if t.is_heavily_tested:

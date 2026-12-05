@@ -288,11 +288,27 @@ public class ExamController {
             log.warn("Could not prefetch enrollment pairs: {}", e.getMessage());
         }
 
-        // Group exams by normalized course name
+        // Group exams by normalized course name, scoped to the current student's university
+        Long currentUniId = (student != null && student.getUniversity() != null)
+                ? student.getUniversity().getId()
+                : null;
 
         Map<String, List<Exam>> examsByCourse = new LinkedHashMap<>();
 
         for (Exam e : allExams) {
+            if (currentUniId != null) {
+                Long examUniId = (e.getStudent() != null && e.getStudent().getUniversity() != null)
+                        ? e.getStudent().getUniversity().getId()
+                        : null;
+                if (!currentUniId.equals(examUniId)) {
+                    continue;
+                }
+            } else {
+                // If the current student has no university attached yet, only show their own exams
+                if (currentStudentId == null || e.getStudent() == null || !currentStudentId.equals(e.getStudent().getId())) {
+                    continue;
+                }
+            }
 
             String courseName = e.getCourse() != null ? e.getCourse().trim() : "";
 

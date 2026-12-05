@@ -53,7 +53,7 @@ import { toast } from "sonner";
 import { daysUntil, fetchAndSyncExams, loadExamsForUser, saveExam, type Exam } from "@/lib/exam";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
 
-import { ExamHub } from "@/components/ExamHub";
+import { ExamsSection } from "@/components/ExamHub";
 
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 
@@ -74,6 +74,7 @@ import { useGenie } from "@/lib/genie-context";
 import { pageHead } from "@/lib/head";
 
 import { deduplicateTopics, getUserCourses, getUserStoragePrefix, getUserTaskKits, saveUserCourses, saveUserTaskKits, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, isCourseMaterialUploaded, hasUserUploadedMaterial } from "@/lib/courses-util";
+import { groupTopicsIntoChapters } from "@/lib/chapter-utils";
 
 import { browseService, examService, type CommunityChallenge } from "@/lib/api/services";
 
@@ -114,6 +115,8 @@ interface TaskItem {
   date: string;
 
   courseId?: string | number;
+
+  topicRef?: string;
 
 }
 
@@ -268,9 +271,9 @@ function Dashboard() {
 
   const [enrolledCount, setEnrolledCount] = useState<number>(0);
 
-  const [exams, setExams] = useState<Exam[]>([]);
+  const [enrolledCourses, setEnrolledCourses] = useState<Course[]>([]);
 
-  const [currentExamIndex, setCurrentExamIndex] = useState(0);
+  const [exams, setExams] = useState<Exam[]>([]);
 
 
 
@@ -593,8 +596,6 @@ function Dashboard() {
       const updatedExams = await fetchAndSyncExams();
 
       setExams(updatedExams);
-
-      setCurrentExamIndex(0);
 
 
 
@@ -981,9 +982,9 @@ function Dashboard() {
 
       setEnrolledCount(enrolled.length);
 
-      setExams(validExams);
+      setEnrolledCourses(enrolled);
 
-      setCurrentExamIndex(0);
+      setExams(validExams);
 
 
 
@@ -1065,29 +1066,7 @@ function Dashboard() {
 
 
 
-      if (activeCourse && validExams.length > 0) {
-
-        const matchingIdx = validExams.findIndex(
-
-          (e) => e.course.toLowerCase().trim() === activeCourse!.name.toLowerCase().trim()
-
-        );
-
-        if (matchingIdx >= 0) {
-
-          setCurrentExamIndex(matchingIdx);
-
-        }
-
-      }
-
-
-
-      const displayName = activeCourse.code && activeCourse.code.toUpperCase() !== "CUSTOM"
-
-        ? `${activeCourse.code} · ${activeCourse.name}`
-
-        : activeCourse.name;
+      const displayName = activeCourse.name;
 
       setCourseName(displayName);
 
@@ -1139,9 +1118,23 @@ function Dashboard() {
 
             try {
 
-              const remotePlan = await browseService.getCoursePlan(c.id);
+              let remotePlan = await browseService.getCoursePlan(c.id);
 
               if (remotePlan?.tasks && remotePlan.tasks.length > 0) {
+                const examDateStr = (remotePlan as any).exam_date || (remotePlan as any).examDate;
+                const hasPastUnfinished = remotePlan.tasks.some((t: any) => {
+                  const d = t.date || t.scheduledDate || t.scheduled_date;
+                  const doneFlag = Boolean(t.is_completed ?? t.isCompleted);
+                  return d && d < todayStr && !doneFlag;
+                });
+                if (hasPastUnfinished && examDateStr && examDateStr > todayStr) {
+                  try {
+                    const rescheduled = await browseService.rescheduleCoursePlan(c.id);
+                    if (rescheduled?.tasks?.length) {
+                      remotePlan = rescheduled;
+                    }
+                  } catch {}
+                }
 
                 localStorage.setItem(`sg-${prefix}-plan-${c.id}`, JSON.stringify(remotePlan));
 
@@ -1412,6 +1405,8 @@ function Dashboard() {
 
             courseId: plan.courseId,
 
+            topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
+
           });
 
         });
@@ -1554,7 +1549,7 @@ function Dashboard() {
     };
     window.addEventListener("sg-checklist-updated", handleChecklistSync);
 
-    return () => {
+  return () => {
       isMounted = false;
       window.removeEventListener("sg-checklist-updated", handleChecklistSync);
     };
@@ -1598,6 +1593,8 @@ function Dashboard() {
           date: targetDateStr,
 
           courseId: plan.courseId,
+
+          topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
 
         });
 
@@ -1758,6 +1755,18 @@ function Dashboard() {
         }
       }
       window.dispatchEvent(new CustomEvent("sg-checklist-updated", { detail: { date: dateToUse, list: nextList } }));
+
+      // Sync topic completion with Review Mode / chapter progress
+      if (nextCompleted && cid && matchedTask?.topicRef) {
+        const readingKey = `sg-${prefix}-reading-done-${cid}`;
+        let doneTopics: string[] = [];
+        try {
+          doneTopics = JSON.parse(localStorage.getItem(readingKey) || "[]");
+        } catch {}
+        if (!doneTopics.includes(matchedTask.topicRef)) {
+          localStorage.setItem(readingKey, JSON.stringify([...doneTopics, matchedTask.topicRef]));
+        }
+      }
     } catch {}
 
     // Persist to server if this task has a numeric database ID and real courseId
@@ -1833,1169 +1842,424 @@ function Dashboard() {
 
   const displayProgress = selectedDayInfo.today ? todayStats.percent : selectedDayStats.percent;
 
-
-
   const pose: GeniePose = displayProgress < 34 ? "low" : displayProgress < 67 ? "mid" : "high";
 
-  const line =
+  const hasAnyCourseOrExam = enrolledCount > 0 || exams.length > 0;
 
-    displayProgress === 0
-
-      ? "Welcome! Add your courses or exams to start your learning journey."
-
+  const line = !hasAnyCourseOrExam
+    ? "Add your courses or exams to start your learning journey."
+    : displayProgress === 0
+      ? "Ready to tackle today's study goals? Let's get started!"
       : {
-
           low: "Let's get going — one step at a time!",
-
           mid: "Nice pace! Keep that streak alive.",
-
           high: "Incredible! Your wish is almost granted.",
-
         }[pose];
-
-
 
   const firstName = user?.fullName ? user.fullName.split(" ")[0] : "Scholar";
 
-  const upcomingExams = exams.filter((ex) => daysUntil(ex.date) >= 0);
-
-  const activeExam = upcomingExams.length > 0 ? upcomingExams[Math.min(currentExamIndex, upcomingExams.length - 1)] : null;
-
   const todayDateStr = new Date().toLocaleDateString(undefined, {
-
     weekday: "short",
-
     month: "short",
-
     day: "numeric",
-
   });
 
+  const resolveCourseDisplayName = (rawName?: string, courseId?: string | number): string => {
+    if (courseId !== undefined && courseId !== null) {
+      const byId = enrolledCourses.find((c) => String(c.id) === String(courseId));
+      if (byId?.name) return byId.name;
+    }
+    const trimmed = (rawName || "").trim();
+    if (!trimmed) return "Course";
+    const byNameOrCode = enrolledCourses.find(
+      (c) =>
+        c.name.toLowerCase().trim() === trimmed.toLowerCase() ||
+        (c.code && c.code.toLowerCase().trim() === trimmed.toLowerCase())
+    );
+    if (byNameOrCode?.name) return byNameOrCode.name;
+    const codeMatch = trimmed.match(/^C-(\d+)$/i);
+    if (codeMatch) {
+      const byNumericId = enrolledCourses.find((c) => String(c.id) === codeMatch[1]);
+      if (byNumericId?.name) return byNumericId.name;
+    }
+    return trimmed;
+  };
 
+  const formatMinutes = (mins: number): string => {
+    if (mins <= 0) return "0m";
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+  };
+
+  const activeTaskCourses = Array.from(
+    new Set(
+      activeChecklistTasks
+        .map((t) => resolveCourseDisplayName(t.course, t.courseId))
+        .filter(Boolean)
+    )
+  );
+
+  const openTaskInReviewMode = (task: TaskItem) => {
+    const matchedCourse = enrolledCourses.find(
+      (c) =>
+        (task.courseId && String(c.id) === String(task.courseId)) ||
+        c.name.toLowerCase().trim() === task.course.toLowerCase().trim()
+    );
+    const cid = matchedCourse?.id || task.courseId || task.course;
+    if (matchedCourse) {
+      saveActiveCourse(matchedCourse);
+    }
+    const chaps = matchedCourse?.topics ? groupTopicsIntoChapters(matchedCourse.topics, matchedCourse.name) : [];
+    const targetChap = chaps.find((ch) =>
+      ch.topics.some(
+        (tp) =>
+          (task.topicRef && String(tp.id) === String(task.topicRef)) ||
+          tp.name.toLowerCase().trim() === task.label.toLowerCase().trim()
+      )
+    );
+    const chapterNum = targetChap?.chapterNumber || 1;
+    nav({
+      to: "/courses/$courseId/chapters/$chapterId",
+      params: { courseId: String(cid), chapterId: String(chapterNum) },
+      search: { topicId: task.topicRef || task.label },
+    } as any);
+  };
 
   return (
-
     <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-3">
-
-      {upcomingExams.length > 0 && activeExam ? (
-
-        <div className="lg:col-span-3 min-w-0 max-w-full flex flex-col gap-3">
-
-          {/* Header controls for scrolling between exams and adding more */}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-
-            <div className="flex items-center gap-2">
-
-              <span className="text-xs font-bold tracking-wider text-primary uppercase">
-
-                Upcoming Exams
-
-              </span>
-
-              <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-bold text-primary">
-
-                {upcomingExams.length} {upcomingExams.length === 1 ? "exam" : "exams"}
-
-              </span>
-
+      {/* 1. Compact Welcome Header */}
+      <Card className="lg:col-span-3 min-w-0 max-w-full p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+            <Genie pose={pose} className="h-14 w-14 sm:h-16 sm:w-16 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                {todayDateStr}
+              </div>
+              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight truncate">
+                Welcome back, {firstName}
+              </h1>
+              <p className="mt-0.5 text-xs sm:text-sm text-muted-foreground line-clamp-1">
+                {line}
+              </p>
             </div>
-
-
-
-            <div className="flex items-center gap-2">
-
-              {upcomingExams.length > 1 && (
-
-                <div className="flex items-center gap-1.5 rounded-xl border bg-card p-1 shadow-soft">
-
-                  <Button
-
-                    variant="ghost"
-
-                    size="sm"
-
-                    className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
-
-                    onClick={() =>
-
-                      setCurrentExamIndex((prev) => (prev > 0 ? prev - 1 : upcomingExams.length - 1))
-
-                    }
-
-                    title="Previous exam"
-
-                  >
-
-                    <ChevronLeft className="h-4 w-4" />
-
-                  </Button>
-
-                  <span className="text-xs font-semibold px-1 min-w-[3.5rem] text-center">
-
-                    {Math.min(currentExamIndex, upcomingExams.length - 1) + 1} of {upcomingExams.length}
-
-                  </span>
-
-                  <Button
-
-                    variant="ghost"
-
-                    size="sm"
-
-                    className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
-
-                    onClick={() =>
-
-                      setCurrentExamIndex((prev) => (prev < upcomingExams.length - 1 ? prev + 1 : 0))
-
-                    }
-
-                    title="Next exam"
-
-                  >
-
-                    <ChevronRight className="h-4 w-4" />
-
-                  </Button>
-
-                </div>
-
-              )}
-
-
-
-              <Button variant="outline" size="sm" asChild className="gap-1.5 h-8 rounded-xl">
-
-                <Link to="/exam-checkin">
-
-                  <Plus className="h-3.5 w-3.5" /> Add Exam
-
-                </Link>
-
-              </Button>
-
-            </div>
-
           </div>
 
-
-
-          {/* Quick horizontal scrollable exam selector tabs */}
-
-          {upcomingExams.length > 1 && (
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none w-full max-w-full min-w-0">
-
-              {upcomingExams.map((ex, idx) => {
-
-                const rawDays = daysUntil(ex.date);
-
-                const isToday = rawDays === 0;
-
-                const days = Math.abs(rawDays);
-
-                const active = idx === Math.min(currentExamIndex, upcomingExams.length - 1);
-
-                return (
-
-                  <button
-
-                    key={ex.id || idx}
-
-                    type="button"
-
-                    onClick={() => setCurrentExamIndex(idx)}
-
-                    className={cn(
-
-                      "flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition",
-
-                      active
-
-                        ? "border-primary bg-primary text-primary-foreground shadow-soft"
-
-                        : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-
-                    )}
-
-                  >
-
-                    <span className="font-bold">{ex.course}</span>
-
-                    <span className="opacity-80">({ex.type})</span>
-
-                    <span
-
-                      className={cn(
-
-                        "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
-
-                        active
-
-                          ? "bg-primary-foreground/20 text-primary-foreground"
-
-                          : "bg-muted text-muted-foreground"
-
-                      )}
-
-                    >
-
-                      {days > 0 ? (
-                        <><CountingNumber number={days} fromNumber={0} className="tabular-nums" />d</>
-                      ) : isToday ? (
-                        "Today"
-                      ) : (
-                        `${days}d ago`
-                      )}
-
-                    </span>
-
-                  </button>
-
-                );
-
-              })}
-
+          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end">
+            <div className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground">
+              <Check className="h-3.5 w-3.5 text-primary" />
+              <span>
+                {todayStats.total} {todayStats.total === 1 ? "task" : "tasks"} today
+              </span>
             </div>
-
-          )}
-
-
-
-          <ExamHub
-
-            key={activeExam.id || activeExam.course}
-
-            exam={activeExam}
-
-            onRemove={async () => {
-
-              const fresh = await fetchAndSyncExams();
-
-              setExams(fresh);
-
-              setCurrentExamIndex(0);
-
-            }}
-
-          />
-
+            <div className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground">
+              <Clock className="h-3.5 w-3.5 text-primary" />
+              <span>{formatMinutes(todayStats.totalMinutes)} study time</span>
+            </div>
+          </div>
         </div>
+      </Card>
 
-      ) : (
-
-        <Card className="lg:col-span-3 border-dashed bg-card/60 p-6">
-
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-
-            <div className="flex items-center gap-3">
-
-              <div className="rounded-xl bg-primary/10 p-3 text-primary">
-
-                <Calendar className="h-6 w-6" />
-
-              </div>
-
-              <div>
-
-                <h3 className="font-display text-lg font-bold">No upcoming exams scheduled</h3>
-
-                <p className="text-xs text-muted-foreground">
-
-                  Add your exam dates to get automated day-by-day countdowns, study plans, and spaced review kits.
-
-                </p>
-
-              </div>
-
-            </div>
-
-            <Button variant="magic" size="sm" asChild className="gap-1.5 rounded-xl shrink-0">
-
-              <Link to="/exam-checkin">
-
-                <Plus className="h-4 w-4" /> Add Exam Date
-
-              </Link>
-
-            </Button>
-
-          </div>
-
-        </Card>
-
-      )}
-
-
+      {/* 2. Exams Section (Upcoming / Passed tabs + horizontal cards) */}
+      <ExamsSection
+        exams={exams}
+        resolveCourseName={(c) => resolveCourseDisplayName(c)}
+        onRemove={async () => {
+          const fresh = await fetchAndSyncExams();
+          setExams(fresh);
+        }}
+      />
 
       {!hasMaterials && (
-
         <Card className="lg:col-span-3 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent p-5 shadow-soft">
-
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-
             <div className="flex items-start sm:items-center gap-3.5">
-
               <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
-
                 <AlertTriangle className="h-6 w-6" />
-
               </div>
-
               <div>
-
                 <div className="flex items-center gap-2">
-
                   <h3 className="font-display text-base font-bold text-foreground">
-
                     Action Required: Upload Course Material
-
                   </h3>
-
                   <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
-
                     Notice
-
                   </span>
-
                 </div>
-
                 <p className="mt-1 text-xs text-muted-foreground leading-relaxed max-w-2xl">
-
                   Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are currently locked. Upload your course syllabus, lecture slides, or PDF notes to activate them.
-
                 </p>
-
               </div>
-
             </div>
-
             <Button variant="magic" size="default" asChild className="shrink-0 gap-2 font-bold shadow-soft">
-
               <Link to="/courses">
-
                 <Upload className="h-4 w-4" /> Upload Material
-
               </Link>
-
             </Button>
-
           </div>
-
         </Card>
-
       )}
 
-
-
-      <Card className="lg:col-span-2 min-w-0 max-w-full">
-
-        <div className="flex flex-col sm:flex-row items-start justify-between gap-4 min-w-0 max-w-full">
-
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
-
-            <Genie pose={pose} className="h-16 w-16 sm:h-20 sm:w-20 shrink-0" />
-
-            <div className="min-w-0 flex-1">
-
-              <div className="text-xs font-bold uppercase tracking-wider text-primary">
-
-                {todayDateStr}
-
-              </div>
-
-              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight truncate">
-
-                Welcome back, {firstName}
-
-              </h1>
-
-              <p className="mt-1 text-xs sm:text-sm text-muted-foreground line-clamp-2">{line}</p>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-
-                <span className="text-xs font-semibold text-muted-foreground">Current Progress:</span>
-
-                <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary border border-primary/20">
-
-                  {displayProgress}% Complete
-
-                </span>
-
-                {courseName && (
-
-                  <span className="text-xs text-muted-foreground truncate max-w-[150px]">
-
-                    • {courseName}
-
-                  </span>
-
-                )}
-
-              </div>
-
-            </div>
-
-          </div>
-
-          <div className="flex items-center gap-4 shrink-0">
-
-            <ProgressRing value={displayProgress} size={84} stroke={8}>
-
-              <div className="flex flex-col items-center justify-center leading-none">
-
-                <span className="font-display text-base font-bold text-foreground">{displayProgress}%</span>
-
-                <span className="text-[8px] font-bold text-muted-foreground uppercase tracking-tight">Today</span>
-
-              </div>
-
-            </ProgressRing>
-
-          </div>
-
-        </div>
-
-      </Card>
-
-
-
-      <Card className="flex flex-col items-center justify-between p-5 text-center">
-
-        <div className="flex w-full items-center justify-between text-xs">
-
-          <span className="font-bold uppercase tracking-wider text-muted-foreground">
-
-            {selectedDayInfo.today ? "Daily Progress" : `${selectedDayInfo.d} Progress`}
-
-          </span>
-
-          <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary border border-primary/20">
-
-            {displayProgress}%
-
-          </span>
-
-        </div>
-
-
-
-        <div className="my-2 flex flex-col items-center justify-center">
-
-          <ProgressRing value={displayProgress} size={130} stroke={10}>
-
-            <div className="flex flex-col items-center justify-center">
-
-              <span className="font-display text-3xl font-bold tracking-tight text-foreground">
-
-                {displayProgress}%
-
+      {/* 3. Full-width "My Study Plan" Card (merges Today's Checklist + This Week) */}
+      <Card className="lg:col-span-3 min-w-0 max-w-full">
+        {/* Card Header */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-xl font-semibold">My Study Plan</h2>
+              <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-bold border border-primary/20">
+                {selectedDayInfo.today ? "Today" : selectedDayInfo.formattedLabel}
               </span>
-
-              <span className="text-[11px] font-semibold text-muted-foreground truncate max-w-[110px] mt-0.5">
-
-                {courseName || "Daily Goal"}
-
-              </span>
-
-            </div>
-
-          </ProgressRing>
-
-          <p className="mt-2 text-xs font-medium text-muted-foreground">
-
-            {displayProgress === 100 && selectedDayStats.total > 0
-
-              ? "🎉 Daily goals achieved!"
-
-              : displayProgress > 0
-
-                ? `${selectedDayStats.completed} of ${selectedDayStats.total} tasks completed`
-
-                : "No tasks completed yet"}
-
-          </p>
-
-        </div>
-
-
-
-        <div className="flex w-full items-center justify-between border-t pt-2.5 text-xs">
-
-          <div className="flex items-center gap-1 font-semibold text-foreground">
-
-            <span>🔥</span>
-
-            <span><CountingNumber number={streak || (user as any)?.streakCount || 1} fromNumber={0} className="tabular-nums" />d streak</span>
-
-          </div>
-
-          <div className="flex items-center gap-1 font-display font-semibold text-gold">
-
-            <span>⭐</span>
-
-            <span><CountingNumber number={points || (user as any)?.geniePoints || 0} fromNumber={0} className="tabular-nums" /> pts</span>
-
-          </div>
-
-        </div>
-
-      </Card>
-
-
-
-      <Card className="lg:col-span-2">
-
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-
-          <div>
-
-            <div className="flex items-center gap-2">
-
-              <h2 className="text-xl font-semibold">
-
-                {selectedDayInfo.today ? "Today's Checklist" : `${selectedDayInfo.formattedLabel} Checklist`}
-
-              </h2>
-
               {selectedDayInfo.today && checklistDateLabel !== "Today" && (
-
                 <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
-
                   Scheduled for {checklistDateLabel}
-
                 </span>
-
               )}
-
-              {!selectedDayInfo.today && (
-
-                <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-bold border border-primary/20">
-
-                  {selectedDayInfo.d} Schedule
-
-                </span>
-
-              )}
-
             </div>
-
-            <p className="text-xs text-muted-foreground">
-
+            <p className="mt-0.5 text-xs text-muted-foreground truncate">
               {!hasMaterials
-
                 ? "Upload your course material to generate your daily plan, flashcards, and quizzes."
-
-                : hasPlans && activeChecklistTasks.length > 0
-
-                  ? `Active courses: ${courseName}`
-
+                : activeTaskCourses.length > 0
+                  ? `Active courses: ${activeTaskCourses.join(", ")}`
                   : "Personalized tasks appear here once you generate a study plan."}
-
             </p>
-
           </div>
 
-          <div className="flex items-center gap-2">
-
+          <div className="flex flex-wrap items-center gap-2">
             {!selectedDayInfo.today && (
-
               <Button
-
                 variant="outline"
-
                 size="sm"
-
                 onClick={() => setSelectedDateStr(todayStr)}
-
-                className="gap-1 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10"
-
+                className="gap-1 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10 rounded-xl"
               >
-
                 Today ↩
-
               </Button>
-
             )}
-
             {hasPlans && hasMaterials && (
-
-              <Button size="sm" variant="secondary" asChild className="text-xs font-semibold">
-
+              <Button size="sm" variant="secondary" asChild className="text-xs font-semibold rounded-xl">
                 <Link to="/plan">View Full Plan</Link>
-
               </Button>
-
             )}
-
+            {selectedDayInfo.today && hasPlans && hasMaterials && activeChecklistTasks.length > 0 && (
+              <Button variant="magic" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                <Link to="/pomodoro">
+                  <Timer className="mr-1.5 h-3.5 w-3.5" /> Start Focus Session
+                </Link>
+              </Button>
+            )}
           </div>
-
         </div>
 
+        {/* Top: Week Strip (Mon-Sun) with small completion ring per day */}
+        <div className="grid grid-cols-7 gap-1.5 sm:gap-2 min-w-0 max-w-full mb-4">
+          {week.map((w) => {
+            const isSelected = w.dateStr === selectedDateStr;
+            const stats = getDayStats(w.dateStr, w.isPast);
+            const ringValue = stats.total > 0 ? stats.percent : 0;
 
+  return (
+              <button
+                key={w.dateStr}
+                type="button"
+                onClick={() => setSelectedDateStr(w.dateStr)}
+                className={cn(
+                  "group relative flex flex-col items-center gap-1 rounded-xl py-2 px-1 transition-all cursor-pointer border text-center select-none",
+                  isSelected
+                    ? "border-primary bg-primary/15 text-primary shadow-soft ring-2 ring-primary/30 font-bold"
+                    : w.today
+                      ? "border-primary/40 bg-primary/5 text-foreground font-semibold hover:bg-primary/10"
+                      : "border-border/50 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground hover:border-border"
+                )}
+                title={`${w.formattedLabel}: ${stats.completed}/${stats.total} tasks completed`}
+              >
+                <span className={cn("text-[10px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : "opacity-75")}>
+                  {w.d}
+                </span>
+                <ProgressRing value={ringValue} size={30} stroke={3}>
+                  <span className="font-display text-[11px] font-bold leading-none tabular-nums">
+                    {w.n}
+                  </span>
+                </ProgressRing>
+                <span className="text-[10px] font-medium text-muted-foreground hidden sm:inline tabular-nums">
+                  {stats.total > 0 ? `${stats.completed}/${stats.total}` : "—"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-        {!hasMaterials ? (
-
-          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 py-12 px-6 text-center">
-
-            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
-
-              <UploadCloud className="h-7 w-7" />
-
+        {/* Single Progress Bar for selected day */}
+        {hasMaterials && activeChecklistTasks.length > 0 && (
+          <div className="mb-4 rounded-xl border border-border/60 bg-muted/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
+              <span className="font-semibold text-foreground">
+                {selectedDayStats.completed} of {selectedDayStats.total} tasks done
+              </span>
+              <span className="text-muted-foreground font-medium tabular-nums">
+                {formatMinutes(selectedDayStats.completedMinutes)} / {formatMinutes(selectedDayStats.totalMinutes)} ({selectedDayStats.percent}%)
+              </span>
             </div>
-
-            <h3 className="font-display text-lg font-bold text-foreground">
-
-              {courseName && courseName !== "No active course"
-
-                ? `Course Material Not Uploaded for ${courseName}`
-
-                : "Course Material Not Uploaded Yet"}
-
-            </h3>
-
-            <p className="mt-2 max-w-md text-xs text-muted-foreground leading-relaxed">
-
-              Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are locked until you upload the course material. Upload your syllabus or lecture slides to automatically extract chapters and activate your study workflow.
-
-            </p>
-
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-
-              <Button variant="magic" size="default" asChild className="gap-2 font-bold shadow-soft">
-
-                <Link to="/courses">
-
-                  <Upload className="h-4 w-4" />
-
-                  Upload Course Material
-
-                </Link>
-
-              </Button>
-
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn(
+                  "h-full rounded-full transition-all duration-500",
+                  selectedDayStats.percent === 100 && selectedDayStats.total > 0
+                    ? "bg-emerald-500"
+                    : "bg-gradient-magic"
+                )}
+                style={{ width: `${selectedDayStats.percent}%` }}
+              />
             </div>
-
           </div>
+        )}
 
+        {/* Bottom: Selected Day Tasks */}
+        {!hasMaterials ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 py-10 px-6 text-center">
+            <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
+              <UploadCloud className="h-6 w-6" />
+            </div>
+            <h3 className="font-display text-base sm:text-lg font-bold text-foreground">
+              {courseName && courseName !== "No active course"
+                ? `Course Material Not Uploaded for ${courseName}`
+                : "Course Material Not Uploaded Yet"}
+            </h3>
+            <p className="mt-1.5 max-w-md text-xs text-muted-foreground leading-relaxed">
+              Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are locked until you upload course material.
+            </p>
+            <Button variant="magic" size="sm" asChild className="mt-4 gap-2 font-bold shadow-soft rounded-xl">
+              <Link to="/courses">
+                <Upload className="h-4 w-4" />
+                Upload Course Material
+              </Link>
+            </Button>
+          </div>
         ) : activeChecklistTasks.length > 0 ? (
-
           <div className="space-y-2">
-
             {activeChecklistTasks.map((task) => {
-
               const isDone = activeChecklistDone.includes(task.id);
+              const taskCourseName = resolveCourseDisplayName(task.course, task.courseId);
 
-              return (
-
+  return (
                 <div
-
                   key={task.id}
-
-                  onClick={() => toggleTask(task.id, selectedDateStr)}
-
+                  onClick={() => openTaskInReviewMode(task)}
                   className={cn(
-
-                    "group flex cursor-pointer items-start justify-between rounded-xl border p-3.5 transition",
-
+                    "group flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 transition",
                     isDone
-
-                      ? "border-transparent bg-muted/40 text-muted-foreground opacity-60"
-
+                      ? "border-transparent bg-muted/40 text-muted-foreground opacity-65"
                       : "border-border/60 bg-card hover:border-primary/50 hover:shadow-soft"
-
                   )}
-
                 >
-
-                  <div className="flex items-start gap-3">
-
+                  <div className="flex items-start gap-3 min-w-0">
                     <button
-
                       type="button"
-
                       aria-label="Toggle task"
-
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTask(task.id, selectedDateStr);
+                      }}
                       className={cn(
-
                         "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
-
                         isDone
-
                           ? "border-emerald-500 bg-emerald-500 text-white"
-
                           : "border-muted-foreground/30 hover:border-primary"
-
                       )}
-
                     >
-
                       {isDone && <Check className="h-3.5 w-3.5" />}
-
                     </button>
 
-                    <div>
-
+                    <div className="min-w-0">
                       <div className={cn("text-sm font-semibold", isDone && "line-through")}>
-
                         {task.label}
-
                       </div>
-
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-
-                        <span className="font-medium text-foreground/80">{task.course}</span>
-
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/80">{taskCourseName}</span>
                         <span>•</span>
-
-                        <span className="flex items-center gap-1">
-
+                        <span className="flex items-center gap-1 tabular-nums">
                           <Clock className="h-3 w-3" />
-
                           {task.min}m
-
                         </span>
-
                         {task.description && (
-
                           <>
-
-                            <span>•</span>
-
-                            <span className="line-clamp-1 max-w-[200px]">{task.description}</span>
-
+                            <span className="hidden sm:inline">•</span>
+                            <span className="hidden sm:inline line-clamp-1 max-w-[260px]">{task.description}</span>
                           </>
-
                         )}
-
                       </div>
-
                     </div>
-
                   </div>
 
-                  <div className="flex items-center gap-2">
-
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">
-
                       {task.tag}
-
                     </span>
-
-                    <Button
-
-                      variant="ghost"
-
-                      size="sm"
-
-                      asChild
-
-                      className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition"
-
-                      onClick={(e) => e.stopPropagation()}
-
-                    >
-
-                      <Link to="/pomodoro">
-
-                        <Play className="h-4 w-4 text-primary" />
-
-                      </Link>
-
-                    </Button>
-
-                  </div>
-
-                </div>
-
-              );
-
-            })}
-
-          </div>
-
-        ) : (
-
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed py-12 text-center text-muted-foreground">
-
-            <BookOpen className="mb-2 h-8 w-8 text-muted-foreground/50" />
-
-            <div className="text-sm font-semibold text-foreground">
-
-              {selectedDayInfo.today ? "No tasks scheduled for today" : `No tasks scheduled for ${selectedDayInfo.formattedLabel}`}
-
-            </div>
-
-            <p className="mt-1 max-w-xs text-xs">
-
-              {enrolledCount === 0
-
-                ? "Add a college course to upload syllabus and generate your personalized daily plan."
-
-                : selectedDayInfo.isPast
-
-                  ? "This was a rest day with no active study tasks recorded."
-
-                  : "Enjoy your rest day or jump into active recall with your flashcards and quizzes."}
-
-            </p>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-
-              {enrolledCount === 0 ? (
-
-                <Button
-
-                  variant="magic"
-
-                  size="sm"
-
-                  asChild
-
-                  className="gap-1.5 rounded-xl font-semibold"
-
-                >
-
-                  <Link to="/courses">
-
-                    Add First Course
-
-                    <ArrowRight className="h-3.5 w-3.5" />
-
-                  </Link>
-
-                </Button>
-
-              ) : (
-
-                <>
-
-                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold">
-
-                    <Link to="/flashcards">⚡ Review Flashcards</Link>
-
-                  </Button>
-
-                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold">
-
-                    <Link to="/quiz">🎯 Practice Quiz</Link>
-
-                  </Button>
-
-                  {!selectedDayInfo.today && (
-
-                    <Button
-
-                      variant="ghost"
-
-                      size="sm"
-
-                      onClick={() => setSelectedDateStr(todayStr)}
-
-                      className="text-xs font-semibold text-primary"
-
-                    >
-
-                      Jump to Today
-
-                    </Button>
-
-                  )}
-
-                </>
-
-              )}
-
-            </div>
-
-          </div>
-
-        )}
-
-
-
-        {hasPlans && hasMaterials && activeChecklistTasks.length > 0 && (
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-
-            <span className="text-xs text-muted-foreground">
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-foreground">
-                  ⏱️ Study Time: {activeChecklistTasks.filter(t => activeChecklistDone.includes(t.id)).reduce((acc, t) => acc + t.min, 0)}m / {activeChecklistTasks.reduce((acc, t) => acc + t.min, 0)}m
-                </span>
-                <span className="text-muted-foreground font-medium">
-                  ({activeChecklistTasks.reduce((acc, t) => acc + t.min, 0) > 0 ? Math.round((activeChecklistTasks.filter(t => activeChecklistDone.includes(t.id)).reduce((acc, t) => acc + t.min, 0) / activeChecklistTasks.reduce((acc, t) => acc + t.min, 0)) * 100) : 0}% done)
-                </span>
-              </div>
-
-            </span>
-
-            <Button variant="magic" size="sm" asChild>
-
-              <Link to="/pomodoro">
-
-                <Timer className="mr-1.5 h-3.5 w-3.5" /> Start Focus Session
-
-              </Link>
-
-            </Button>
-
-          </div>
-
-        )}
-
-      </Card>
-
-
-
-      <Card className="flex flex-col justify-between">
-
-        <div>
-
-          <div className="flex items-center justify-between mb-3">
-
-            <div>
-
-              <h2 className="text-xl font-semibold">This week</h2>
-
-              <p className="text-xs text-muted-foreground mt-0.5">Click any day to view your progress</p>
-
-            </div>
-
-            {selectedDateStr !== todayStr && (
-
-              <Button
-
-                variant="ghost"
-
-                size="sm"
-
-                onClick={() => setSelectedDateStr(todayStr)}
-
-                className="h-7 px-2 text-xs font-semibold text-primary hover:bg-primary/10 gap-1"
-
-                title="Return to today"
-
-              >
-
-                Today ↩
-
-              </Button>
-
-            )}
-
-          </div>
-
-
-
-          {/* 7 Days Interactive Strip */}
-
-          <div className="grid grid-cols-7 gap-1 sm:gap-1.5 min-w-0 max-w-full">
-
-            {week.map((w) => {
-
-              const isSelected = w.dateStr === selectedDateStr;
-
-              const stats = getDayStats(w.dateStr, w.isPast);
-
-              const isDone = stats.total > 0 && stats.completed === stats.total;
-
-              const hasProgress = stats.completed > 0 && stats.completed < stats.total;
-
-
-
-              return (
-
-                <button
-
-                  key={w.dateStr}
-
-                  type="button"
-
-                  onClick={() => setSelectedDateStr(w.dateStr)}
-
-                  className={cn(
-
-                    "group relative flex flex-col items-center gap-1 rounded-xl py-2 px-1 transition-all cursor-pointer border text-center select-none",
-
-                    isSelected
-
-                      ? "border-primary bg-primary/15 text-primary shadow-soft ring-2 ring-primary/40 font-bold scale-[1.03] z-10"
-
-                      : w.today
-
-                        ? "border-primary/40 bg-gradient-magic text-primary-foreground shadow-glow font-semibold"
-
-                        : "border-transparent bg-muted/60 text-muted-foreground hover:bg-accent hover:text-foreground hover:border-border"
-
-                  )}
-
-                  title={`${w.formattedLabel}: ${stats.completed}/${stats.total} tasks completed`}
-
-                >
-
-                  <span className={cn("text-[10px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : w.today ? "opacity-90" : "opacity-60")}>
-
-                    {w.d}
-
-                  </span>
-
-                  <span className="font-display text-base font-bold leading-none">
-
-                    {w.n}
-
-                  </span>
-
-                  <div className="mt-0.5 flex items-center justify-center h-2">
-
-                    {isDone ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50" />
-
-                    ) : hasProgress ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shadow-sm shadow-amber-500/50" />
-
-                    ) : stats.total > 0 ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary/40" />
-
-                    ) : (
-
-                      <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
-
+                    {selectedDayInfo.today && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        asChild
+                        className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Link to="/pomodoro" title="Start focus session">
+                          <Play className="h-4 w-4 text-primary" />
+                        </Link>
+                      </Button>
                     )}
-
                   </div>
-
-                </button>
-
+                </div>
               );
-
             })}
-
           </div>
-
-
-
-          {/* Selected Day Progress Details */}
-
-          <div className="mt-4 rounded-xl border border-border/70 bg-card p-3 shadow-sm">
-
-            <div className="flex items-center justify-between text-xs">
-
-              <span className="font-bold flex items-center gap-1.5 text-foreground">
-
-                <Calendar className="h-3.5 w-3.5 text-primary" />
-
-                {selectedDayInfo.formattedLabel}
-
-                {selectedDayInfo.today && (
-
-                  <span className="rounded-full bg-primary/10 text-primary px-1.5 py-0.2 text-[9px] font-bold uppercase">
-
-                    Today
-
-                  </span>
-
-                )}
-
-              </span>
-
-              <span className={cn("font-bold", selectedDayStats.percent === 100 && selectedDayStats.total > 0 ? "text-emerald-500" : "text-primary")}>
-
-                {selectedDayStats.percent}% complete
-
-              </span>
-
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed py-10 px-4 text-center text-muted-foreground">
+            <BookOpen className="mb-2 h-7 w-7 text-muted-foreground/50" />
+            <div className="text-sm font-semibold text-foreground">
+              {selectedDayInfo.today ? "No tasks scheduled for today" : `No tasks scheduled for ${selectedDayInfo.formattedLabel}`}
             </div>
-
-
-
-            {/* Progress bar */}
-
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
-
-              <div
-
-                className={cn(
-
-                  "h-full rounded-full transition-all duration-500",
-
-                  selectedDayStats.percent === 100 && selectedDayStats.total > 0
-
-                    ? "bg-emerald-500 shadow-sm shadow-emerald-500/50"
-
-                    : "bg-gradient-magic"
-
-                )}
-
-                style={{ width: `${selectedDayStats.percent}%` }}
-
-              />
-
-            </div>
-
-
-
-            <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs">
-
-              <div className="rounded-lg bg-accent/60 p-2">
-
-                <div className="font-display text-lg font-bold text-foreground">
-
-                  {selectedDayStats.completed} <span className="text-xs font-normal text-muted-foreground">/ {selectedDayStats.total}</span>
-
-                </div>
-
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">tasks completed</div>
-
-              </div>
-
-              <div className="rounded-lg bg-accent/60 p-2">
-
-                <div className="font-display text-lg font-bold text-foreground">
-
-                  {selectedDayStats.studiedHours}
-
-                </div>
-
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">
-
-                  {selectedDayInfo.today ? "studied today" : "study time"}
-
-                </div>
-
-              </div>
-
-            </div>
-
-
-
-            <p className="mt-2.5 text-[11px] text-muted-foreground text-center">
-
-              {selectedDayStats.total > 0
-
-                ? selectedDayStats.completed === selectedDayStats.total
-
-                  ? "🎉 All daily goals achieved! Fantastic job."
-
-                  : `${selectedDayStats.total - selectedDayStats.completed} tasks remaining for this day.`
-
+            <p className="mt-1 max-w-xs text-xs">
+              {enrolledCount === 0
+                ? "Add a college course to upload syllabus and generate your personalized daily plan."
                 : selectedDayInfo.isPast
-
-                  ? "Rest day • Past schedule"
-
-                  : "No tasks scheduled for this day • Rest or review flashcards ✨"}
-
+                  ? "This was a rest day with no active study tasks recorded."
+                  : "Enjoy your rest day or jump into active recall with your flashcards and quizzes."}
             </p>
-
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {enrolledCount === 0 ? (
+                <Button variant="magic" size="sm" asChild className="gap-1.5 rounded-xl font-semibold">
+                  <Link to="/courses">
+                    Add First Course
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                    <Link to="/flashcards">⚡ Review Flashcards</Link>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                    <Link to="/quiz">🎯 Practice Quiz</Link>
+                  </Button>
+                  {!selectedDayInfo.today && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedDateStr(todayStr)}
+                      className="text-xs font-semibold text-primary rounded-xl"
+                    >
+                      Jump to Today
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-
-        </div>
-
+        )}
       </Card>
 
 
@@ -3084,15 +2348,31 @@ function Dashboard() {
 
         ) : challenges.length === 0 ? (
 
-          <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">
-
-            <GraduationCap className="mx-auto h-8 w-8 text-primary/60 mb-2" />
-
-            <p className="text-sm font-semibold">No challenges yet in your catalog.</p>
-
-            <p className="text-xs mt-1">Upload a syllabus or add an exam to spark the first study challenge for your peers!</p>
-
-          </div>
+          <Card className="border-dashed bg-card/60 p-4 sm:p-5">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-primary/10 p-2.5 text-primary shrink-0">
+                  <GraduationCap className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">No classmate challenges yet in your catalog</p>
+                  <p className="text-xs text-muted-foreground">Upload a syllabus or add an exam to spark the first challenge for your peers.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button variant="outline" size="sm" asChild className="rounded-xl text-xs font-semibold">
+                  <Link to="/exam-checkin">
+                    <Plus className="mr-1 h-3.5 w-3.5" /> Add Exam
+                  </Link>
+                </Button>
+                <Button variant="magic" size="sm" asChild className="rounded-xl text-xs font-semibold">
+                  <Link to="/courses">
+                    <Upload className="mr-1 h-3.5 w-3.5" /> Upload Syllabus
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </Card>
 
         ) : (
 
@@ -3128,7 +2408,7 @@ function Dashboard() {
 
 
 
-              return (
+  return (
 
                 <Card
 

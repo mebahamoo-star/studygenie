@@ -34,6 +34,7 @@ import { Route as AdminAdminReportsRouteImport } from './routes/_admin.admin.rep
 import { Route as AdminAdminUsersRouteImport } from './routes/_admin.admin.users'
 import { Route as ShellSettingsTabRouteImport } from './routes/_shell.settings.$tab'
 import { Route as ShellCoursesIdReportRouteImport } from './routes/_shell.courses_.$id.report'
+import { Route as ShellCoursesCourseIdChaptersChapterIdRouteImport } from './routes/_shell.courses_.$courseId.chapters.$chapterId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -158,6 +159,12 @@ const ShellCoursesIdReportRoute = ShellCoursesIdReportRouteImport.update({
   path: '/courses/$id/report',
   getParentRoute: () => ShellRoute,
 } as any)
+const ShellCoursesCourseIdChaptersChapterIdRoute =
+  ShellCoursesCourseIdChaptersChapterIdRouteImport.update({
+    id: '/courses_/$courseId/chapters/$chapterId',
+    path: '/courses/$courseId/chapters/$chapterId',
+    getParentRoute: () => ShellRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -183,6 +190,7 @@ export interface FileRoutesByFullPath {
   '/settings/$tab': typeof ShellSettingsTabRoute
   '/admin/': typeof AdminAdminIndexRoute
   '/courses/$id/report': typeof ShellCoursesIdReportRoute
+  '/courses/$courseId/chapters/$chapterId': typeof ShellCoursesCourseIdChaptersChapterIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -208,6 +216,7 @@ export interface FileRoutesByTo {
   '/settings/$tab': typeof ShellSettingsTabRoute
   '/admin': typeof AdminAdminIndexRoute
   '/courses/$id/report': typeof ShellCoursesIdReportRoute
+  '/courses/$courseId/chapters/$chapterId': typeof ShellCoursesCourseIdChaptersChapterIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -236,6 +245,7 @@ export interface FileRoutesById {
   '/_shell/settings/$tab': typeof ShellSettingsTabRoute
   '/_admin/admin/': typeof AdminAdminIndexRoute
   '/_shell/courses_/$id/report': typeof ShellCoursesIdReportRoute
+  '/_shell/courses_/$courseId/chapters/$chapterId': typeof ShellCoursesCourseIdChaptersChapterIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -263,6 +273,7 @@ export interface FileRouteTypes {
     | '/settings/$tab'
     | '/admin/'
     | '/courses/$id/report'
+    | '/courses/$courseId/chapters/$chapterId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -288,6 +299,7 @@ export interface FileRouteTypes {
     | '/settings/$tab'
     | '/admin'
     | '/courses/$id/report'
+    | '/courses/$courseId/chapters/$chapterId'
   id:
     | '__root__'
     | '/'
@@ -315,6 +327,7 @@ export interface FileRouteTypes {
     | '/_shell/settings/$tab'
     | '/_admin/admin/'
     | '/_shell/courses_/$id/report'
+    | '/_shell/courses_/$courseId/chapters/$chapterId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -505,6 +518,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellCoursesIdReportRouteImport
       parentRoute: typeof ShellRoute
     }
+    '/_shell/courses_/$courseId/chapters/$chapterId': {
+      id: '/_shell/courses_/$courseId/chapters/$chapterId'
+      path: '/courses/$courseId/chapters/$chapterId'
+      fullPath: '/courses/$courseId/chapters/$chapterId'
+      preLoaderRoute: typeof ShellCoursesCourseIdChaptersChapterIdRouteImport
+      parentRoute: typeof ShellRoute
+    }
   }
 }
 
@@ -551,6 +571,7 @@ interface ShellRouteChildren {
   ShellQuizRoute: typeof ShellQuizRoute
   ShellSettingsRoute: typeof ShellSettingsRouteWithChildren
   ShellCoursesIdReportRoute: typeof ShellCoursesIdReportRoute
+  ShellCoursesCourseIdChaptersChapterIdRoute: typeof ShellCoursesCourseIdChaptersChapterIdRoute
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
@@ -564,6 +585,8 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellQuizRoute: ShellQuizRoute,
   ShellSettingsRoute: ShellSettingsRouteWithChildren,
   ShellCoursesIdReportRoute: ShellCoursesIdReportRoute,
+  ShellCoursesCourseIdChaptersChapterIdRoute:
+    ShellCoursesCourseIdChaptersChapterIdRoute,
 }
 
 const ShellRouteWithChildren = ShellRoute._addFileChildren(ShellRouteChildren)
