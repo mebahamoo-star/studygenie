@@ -280,6 +280,11 @@ async def parse_syllabus(
     normalized_flashcards = normalized_flashcards[:10]
 
     course_title = getattr(parsed_result, "courseTitle", None) or getattr(parsed_result, "course_title", None) or course_name or "Course"
+    suggested_course_type = (
+        getattr(parsed_result, "suggestedCourseType", None)
+        or getattr(parsed_result, "suggested_course_type", None)
+        or "THEORY"
+    )
 
     meta = ResponseMeta(
         model=model,
@@ -292,6 +297,8 @@ async def parse_syllabus(
     return ParseResponseData(
         course_title=course_title,
         courseTitle=course_title,
+        suggested_course_type=suggested_course_type,
+        suggestedCourseType=suggested_course_type,
         language="en",
         topics=normalized_topics,
         flashcards=normalized_flashcards,

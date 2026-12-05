@@ -51,12 +51,34 @@ export interface College {
 
 export type CourseStatus = "ready" | "none" | "processing";
 
+export type CourseType = "THEORY" | "PROBLEM_SOLVING" | "MIXED";
+
+export interface PracticeFileItem {
+  id: number;
+  courseId: number;
+  title: string;
+  fileType: "PROBLEM_SHEET" | "PAST_EXAM" | string;
+  fileName: string;
+  linkedTopicIds: number[];
+  questionCount?: number | null;
+  uploadedAt: string;
+}
+
+export interface PracticeLogResult {
+  task: PlanTask;
+  scorePct: number;
+  outcome: "EXTRA_PRACTICE_SOON" | "REVIEW_IN_FEW_DAYS" | "MASTERED" | string;
+  scheduledFollowUpDate?: string | null;
+  xpGranted: boolean;
+}
+
 export interface Course {
   id: string | number;
   name: string;
   code?: string;
   collegeId?: number;
   status: CourseStatus;
+  courseType?: CourseType;
   topics?: Topic[];
 }
 
@@ -82,6 +104,7 @@ export interface Topic {
   contentExcerpt?: string;
   fileName?: string;
   fileIndex?: number;
+  slideCount?: number;
 }
 
 export interface PlanTask {
@@ -102,6 +125,16 @@ export interface PlanTask {
   completedAt?: string | null;
   xp_awarded?: boolean;
   xpAwarded?: boolean;
+  practice_score_pct?: number | null;
+  practiceScorePct?: number | null;
+  practice_file_id?: number | null;
+  practiceFileId?: number | null;
+  practice_file_name?: string | null;
+  practiceFileName?: string | null;
+  question_start?: number | null;
+  questionStart?: number | null;
+  question_end?: number | null;
+  questionEnd?: number | null;
   // UI helper mappings:
   t?: string;
   tag?: string;
@@ -117,9 +150,38 @@ export interface PlanSummary {
   skipped_count: number;
   feasible: boolean;
   warnings?: string[];
+  archived?: boolean;
+  course_type?: CourseType | string;
+  courseType?: CourseType | string;
+  practice_total_attempts?: number;
+  practiceTotalAttempts?: number;
+  practice_accuracy_pct?: number | null;
+  practiceAccuracyPct?: number | null;
+  mastered_topics_count?: number;
+  masteredTopicsCount?: number;
+}
+
+export type PlanExamType = "FIRST" | "SECOND" | "MID" | "FINAL";
+
+export interface AutoDailyTimeEstimate {
+  totalMinutes: number;
+  studyDays: number;
+  dailyMinutes: number;
+  exceedsMax: boolean;
+  zeroStudyDays: boolean;
+  unfinishedTopicCount: number;
+  reviewMinutes?: number;
+  reviewShare?: number;
+  otherPlansDailyMinutes?: number;
 }
 
 export interface PlanResponseData {
+  plan_id?: number;
+  planId?: number;
+  exam_type?: PlanExamType | string;
+  examType?: PlanExamType | string;
+  selected_topic_ids?: number[];
+  selectedTopicIds?: number[];
   tasks: PlanTask[];
   skippedTopics?: any[];
   summary: PlanSummary;

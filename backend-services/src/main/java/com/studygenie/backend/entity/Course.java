@@ -1,6 +1,7 @@
 package com.studygenie.backend.entity;
 
 import com.studygenie.backend.entity.enums.CourseStatus;
+import com.studygenie.backend.entity.enums.CourseType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -40,6 +41,15 @@ public class Course {
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private CourseStatus status = CourseStatus.NO_SYLLABUS;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "course_type", length = 24)
+    @Builder.Default
+    private CourseType courseType = CourseType.THEORY;
+
+    public CourseType getEffectiveCourseType() {
+        return courseType != null ? courseType : CourseType.THEORY;
+    }
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)

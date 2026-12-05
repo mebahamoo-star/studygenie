@@ -57,6 +57,9 @@ public class Topic {
     @Column(name = "custom_minutes")
     private Integer customMinutes;
 
+    @Column(name = "slide_count")
+    private Integer slideCount;
+
     @Column(name = "review_data_json", columnDefinition = "TEXT")
     private String reviewDataJson;
 

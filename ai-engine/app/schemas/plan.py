@@ -123,11 +123,51 @@ class TopicPlanInput(BaseModel):
         return data
 
 
+class PracticeFilePlanInput(BaseModel):
+    id: int | str
+    title: str = ""
+    file_name: str
+    file_type: str = "PROBLEM_SHEET"  # PROBLEM_SHEET | PAST_EXAM
+    question_count: int = Field(default=10, ge=1, le=500)
+    linked_topic_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_practice_file(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            d = dict(data)
+            fid = d.get("id") if d.get("id") is not None else d.get("fileId")
+            fname = d.get("file_name") or d.get("fileName") or d.get("title") or "practice.pdf"
+            title = d.get("title") or fname
+            ftype = str(d.get("file_type") or d.get("fileType") or "PROBLEM_SHEET").strip().upper()
+            if "EXAM" in ftype:
+                ftype = "PAST_EXAM"
+            else:
+                ftype = "PROBLEM_SHEET"
+            raw_qc = d.get("question_count") if d.get("question_count") is not None else d.get("questionCount")
+            try:
+                qc = int(raw_qc) if raw_qc is not None else 10
+                qc = max(1, min(500, qc))
+            except (ValueError, TypeError):
+                qc = 10
+            raw_topics = d.get("linked_topic_ids") if "linked_topic_ids" in d else d.get("linkedTopicIds")
+            linked = [str(x) for x in raw_topics] if isinstance(raw_topics, list) else []
+            return {
+                "id": fid if fid is not None else 0,
+                "title": str(title),
+                "file_name": str(fname),
+                "file_type": ftype,
+                "question_count": qc,
+                "linked_topic_ids": linked,
+            }
+        return data
+
+
 class GeneratePlanRequest(BaseModel):
     start_date: date
     exam_date: date
     topics: list[TopicPlanInput] = Field(..., min_length=1, max_length=40)
-    daily_hours: float = Field(default=2.0, ge=0.5, le=12.0)
+    daily_hours: float = Field(default=2.0, ge=0.25, le=8.0)
     rest_weekdays: list[int] = Field(default_factory=lambda: [4]) # 0 = Monday .. 6 = Sunday (default Friday = 4)
     mode: str = Field(default="NORMAL") # NORMAL | SURVIVAL
     buffer_days_before_exam: int = Field(default=1, ge=0, le=7)
@@ -135,6 +175,10 @@ class GeneratePlanRequest(BaseModel):
     course_difficulty: str | None = None # EASY | MEDIUM | HARD
     weekday_hours: dict[int, float] | None = None # 0 = Monday .. 6 = Sunday
     completed_today_minutes: int = Field(default=0, ge=0)
+    prioritize_hard_topics: bool = False
+    course_type: str = Field(default="THEORY") # THEORY | PROBLEM_SOLVING | MIXED
+    existing_load_by_date: dict[str, int] | None = None
+    practice_files: list[PracticeFilePlanInput] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -157,10 +201,10 @@ class GeneratePlanRequest(BaseModel):
                 d["daily_hours"] = d["dailyHours"]
             try:
                 dh = float(d.get("daily_hours", 2.0))
-                if dh < 0.5:
-                    d["daily_hours"] = 0.5
-                elif dh > 12.0:
-                    d["daily_hours"] = 12.0
+                if dh < 0.25:
+                    d["daily_hours"] = 0.25
+                elif dh > 8.0:
+                    d["daily_hours"] = 8.0
             except (ValueError, TypeError):
                 d["daily_hours"] = 2.0
 
@@ -225,6 +269,21 @@ class GeneratePlanRequest(BaseModel):
                 except (ValueError, TypeError):
                     d["completed_today_minutes"] = 0
 
+            # Course type
+            ct = d.get("course_type") or d.get("courseType") or "THEORY"
+            ct_norm = str(ct).strip().upper().replace("-", "_").replace(" ", "_")
+            if ct_norm not in ("THEORY", "PROBLEM_SOLVING", "MIXED"):
+                ct_norm = "THEORY"
+            d["course_type"] = ct_norm
+
+            raw_load = d.get("existing_load_by_date") if "existing_load_by_date" in d else d.get("existingLoadByDate")
+            if isinstance(raw_load, dict):
+                d["existing_load_by_date"] = {str(k): max(0, int(v)) for k, v in raw_load.items()}
+
+            raw_pfiles = d.get("practice_files") if "practice_files" in d else d.get("practiceFiles")
+            if isinstance(raw_pfiles, list):
+                d["practice_files"] = raw_pfiles
+
             return d
         return data
 
@@ -233,10 +292,14 @@ class Task(BaseModel):
     date: date
     topic_ref: str
     topic_title: str | None = None
-    task_type: str # STUDY | REVIEW
+    task_type: str # STUDY | REVIEW | PRACTICE_SET | TIMED_MOCK_EXAM | ...
     minutes: int
     description: str | None = None
     subtopics: list[str] = Field(default_factory=list)
+    practice_file_id: int | str | None = None
+    practice_file_name: str | None = None
+    question_start: int | None = None
+    question_end: int | None = None
 
 
 class SkippedTopic(BaseModel):

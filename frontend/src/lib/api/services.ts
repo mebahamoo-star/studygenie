@@ -316,6 +316,8 @@ export const browseService = {
       collegeId: c.collegeId,
 
       status: mapBackendCourseStatus(c.status),
+
+      courseType: c.courseType || "THEORY",
     };
   },
 
@@ -384,6 +386,8 @@ export const browseService = {
       collegeId: c.collegeId,
 
       status: mapBackendCourseStatus(c.status),
+
+      courseType: c.courseType || "THEORY",
     };
   },
 
@@ -397,6 +401,7 @@ export const browseService = {
       isCore: t.isCore ?? true,
       customMinutes: t.customMinutes ?? null,
       reviewDataJson: t.reviewDataJson ?? null,
+      slideCount: t.slideCount ?? t.slide_count ?? undefined,
       durationMinutes: t.customMinutes && t.customMinutes > 0
         ? t.customMinutes
         : Math.round((t.estimatedHours || 0.17) * 60),
@@ -487,11 +492,15 @@ export const browseService = {
     return `${getApiBaseUrl()}/api/v1/courses/${courseId}/files/${encodeURIComponent(fileName || "syllabus.pdf")}`;
   },
 
-  async createCourse(collegeId: number | string, name: string): Promise<Course> {
+  async createCourse(
+    collegeId: number | string,
+    name: string,
+    courseType: "THEORY" | "PROBLEM_SOLVING" | "MIXED" = "THEORY",
+  ): Promise<Course> {
     const res = await fetchApi<any>(`/api/v1/colleges/${collegeId}/courses`, {
       method: "POST",
 
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, courseType }),
     });
 
     const c = res.data!;
@@ -506,7 +515,110 @@ export const browseService = {
       collegeId: c.collegeId,
 
       status: mapBackendCourseStatus(c.status),
+
+      courseType: c.courseType || courseType,
     };
+  },
+
+  async updateCourseType(
+    courseId: number | string,
+    courseType: "THEORY" | "PROBLEM_SOLVING" | "MIXED",
+  ): Promise<Course> {
+    const res = await fetchApi<any>(`/api/v1/courses/${courseId}/type`, {
+      method: "PATCH",
+      body: JSON.stringify({ courseType }),
+    });
+    const c = res.data!;
+    return {
+      id: c.id,
+      name: c.name,
+      code: c.code && String(c.code).trim().toUpperCase() !== "CUSTOM" ? c.code : "",
+      collegeId: c.collegeId,
+      status: mapBackendCourseStatus(c.status),
+      courseType: c.courseType || courseType,
+    };
+  },
+
+  async logPracticeAttempt(
+    courseId: number | string,
+    taskId: number | string,
+    params: {
+      correctCount: number;
+      wrongCount: number;
+      skippedCount: number;
+      clientToday?: string;
+    },
+  ): Promise<import("./types").PracticeLogResult> {
+    const res = await fetchApi<import("./types").PracticeLogResult>(
+      `/api/v1/courses/${courseId}/plan/tasks/${taskId}/practice-log`,
+      {
+        method: "POST",
+        body: JSON.stringify(params),
+      },
+    );
+    return res.data!;
+  },
+
+  async getPracticeFiles(courseId: number | string): Promise<import("./types").PracticeFileItem[]> {
+    const res = await fetchApi<import("./types").PracticeFileItem[]>(
+      `/api/v1/courses/${courseId}/practice-files`,
+    );
+    return res.data || [];
+  },
+
+  async uploadPracticeFile(
+    courseId: number | string,
+    params: {
+      file: File;
+      title?: string;
+      fileType: "PROBLEM_SHEET" | "PAST_EXAM";
+      linkedTopicIds?: number[];
+      questionCount?: number;
+    },
+  ): Promise<import("./types").PracticeFileItem> {
+    const formData = new FormData();
+    formData.append("file", params.file);
+    if (params.title) formData.append("title", params.title);
+    formData.append("fileType", params.fileType);
+    if (params.linkedTopicIds && params.linkedTopicIds.length > 0) {
+      params.linkedTopicIds.forEach((id) => formData.append("linkedTopicIds", String(id)));
+    }
+    if (params.questionCount !== undefined) {
+      formData.append("questionCount", String(params.questionCount));
+    }
+    const res = await fetchApi<import("./types").PracticeFileItem>(
+      `/api/v1/courses/${courseId}/practice-files`,
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
+    return res.data!;
+  },
+
+  async updatePracticeFile(
+    courseId: number | string,
+    fileId: number | string,
+    params: { title?: string; fileType?: string; linkedTopicIds?: number[] },
+  ): Promise<import("./types").PracticeFileItem> {
+    const res = await fetchApi<import("./types").PracticeFileItem>(
+      `/api/v1/courses/${courseId}/practice-files/${fileId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(params),
+      },
+    );
+    return res.data!;
+  },
+
+  getPracticeFileDownloadUrl(courseId: number | string, fileId: number | string): string {
+    return `${getApiBaseUrl()}/api/v1/courses/${courseId}/practice-files/${fileId}/download`;
+  },
+
+  async deletePracticeFile(courseId: number | string, fileId: number | string): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/practice-files/${fileId}`, {
+      method: "DELETE",
+    });
   },
 
   async joinCourse(
@@ -519,6 +631,9 @@ export const browseService = {
       restWeekdays?: number[] | undefined;
       weekdayHours?: Record<number, number> | null | undefined;
       clearWeekdayHours?: boolean | undefined;
+      examType?: string | undefined;
+      clientToday?: string | undefined;
+      autoDailyTime?: boolean | undefined;
     },
   ): Promise<PlanResponseData> {
     const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/join`, {
@@ -531,6 +646,9 @@ export const browseService = {
         rest_weekdays: params.restWeekdays,
         weekday_hours: params.clearWeekdayHours ? {} : (params.weekdayHours ?? undefined),
         clear_weekday_hours: params.clearWeekdayHours,
+        exam_type: params.examType,
+        client_today: params.clientToday,
+        auto_daily_time: params.autoDailyTime,
       }),
     });
 
@@ -547,6 +665,10 @@ export const browseService = {
       restWeekdays?: number[] | undefined;
       weekdayHours?: Record<number, number> | null | undefined;
       clearWeekdayHours?: boolean | undefined;
+      prioritizeHardTopics?: boolean | undefined;
+      clientToday?: string | undefined;
+      examType?: string | undefined;
+      autoDailyTime?: boolean | undefined;
     },
   ): Promise<PlanResponseData> {
     const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan`, {
@@ -559,13 +681,49 @@ export const browseService = {
         rest_weekdays: params.restWeekdays,
         weekday_hours: params.clearWeekdayHours ? {} : (params.weekdayHours ?? undefined),
         clear_weekday_hours: params.clearWeekdayHours,
+        prioritize_hard_topics: params.prioritizeHardTopics,
+        client_today: params.clientToday,
+        exam_type: params.examType,
+        auto_daily_time: params.autoDailyTime,
       }),
     });
     return res.data!;
   },
 
-  async getCoursePlan(courseId: number | string): Promise<PlanResponseData> {
-    const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan`);
+  async estimateAutoDailyTime(
+    courseId: number | string,
+    params: {
+      examDate: string;
+      clientToday?: string | undefined;
+      selectedTopicIds?: (number | string)[] | undefined;
+      restWeekdays?: number[] | undefined;
+      mode: "normal" | "survival";
+    },
+  ): Promise<import("./types").AutoDailyTimeEstimate> {
+    const res = await fetchApi<import("./types").AutoDailyTimeEstimate>(
+      `/api/v1/courses/${courseId}/plan/auto-daily-time`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          examDate: params.examDate,
+          client_today: params.clientToday,
+          selected_topic_ids: params.selectedTopicIds,
+          rest_weekdays: params.restWeekdays,
+          mode: params.mode,
+        }),
+      },
+    );
+    return res.data!;
+  },
+
+  async getCoursePlans(courseId: number | string): Promise<PlanResponseData[]> {
+    const res = await fetchApi<PlanResponseData[]>(`/api/v1/courses/${courseId}/plans`);
+    return res.data || [];
+  },
+
+  async getCoursePlan(courseId: number | string, examType?: string): Promise<PlanResponseData> {
+    const qs = examType ? `?examType=${encodeURIComponent(examType)}` : "";
+    const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan${qs}`);
 
     return res.data!;
   },
@@ -596,9 +754,22 @@ export const browseService = {
     return res.data!;
   },
 
-  async rescheduleCoursePlan(courseId: number | string): Promise<PlanResponseData> {
+  async rescheduleCoursePlan(
+    courseId: number | string,
+    options?: { examDate?: string; clientToday?: string; examType?: string },
+  ): Promise<PlanResponseData> {
     const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan/reschedule`, {
       method: "POST",
+      body: options ? JSON.stringify(options) : undefined,
+    });
+    return res.data!;
+  },
+
+  async archiveCoursePlan(courseId: number | string, examType?: string): Promise<PlanResponseData> {
+    const qs = examType ? `?examType=${encodeURIComponent(examType)}` : "";
+    const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan/archive${qs}`, {
+      method: "POST",
+      body: examType ? JSON.stringify({ examType }) : undefined,
     });
     return res.data!;
   },

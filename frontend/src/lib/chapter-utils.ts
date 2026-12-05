@@ -107,6 +107,7 @@ export interface ChapterFileGroup {
   fileName: string;
   chapterTitle: string;
   durationMinutes: number;
+  slideCount?: number;
   topics: Topic[];
 }
 
@@ -271,12 +272,18 @@ export function groupTopicsIntoChapters(topics: Topic[], courseName?: string): C
       const isNamedChapter = /^(chapter|lecture|unit|module|week)\s*\d+/i.test(cleanName);
       const displayTitle = isNamedChapter ? cleanName : `Chapter ${chapNumber}: ${cleanName}`;
 
+      const slideCounts = fileTopics
+        .map((t) => Number(t.slideCount || 0))
+        .filter((n) => n > 0);
+      const slideCount = slideCounts.length > 0 ? Math.max(...slideCounts) : undefined;
+
       groups.push({
         id: `chap-${chapNumber}-${fileName.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
         chapterNumber: chapNumber,
         fileName,
         chapterTitle: displayTitle,
         durationMinutes: totalMins,
+        slideCount,
         topics: fileTopics,
       });
       chapNumber++;
@@ -309,6 +316,8 @@ export function groupTopicsIntoChapters(topics: Topic[], courseName?: string): C
     let idx = 1;
     titleBuckets.forEach(({ title, num, topics: fileTopics }) => {
       const totalMins = fileTopics.reduce((sum, t) => sum + (t.durationMinutes || 120), 0);
+      const slideCounts = fileTopics.map((t) => Number(t.slideCount || 0)).filter((n) => n > 0);
+      const slideCount = slideCounts.length > 0 ? Math.max(...slideCounts) : undefined;
       const fn = `Chapter_${num}.pdf`;
       groups.push({
         id: `chap-${idx}-${fn}`,
@@ -316,6 +325,7 @@ export function groupTopicsIntoChapters(topics: Topic[], courseName?: string): C
         fileName: fn,
         chapterTitle: title,
         durationMinutes: totalMins,
+        slideCount,
         topics: fileTopics.map((t) => ({ ...t, fileName: fn, fileIndex: idx })),
       });
       idx++;
@@ -325,6 +335,8 @@ export function groupTopicsIntoChapters(topics: Topic[], courseName?: string): C
 
   // 3. Fallback: single chapter for initial material
   const totalMins = topics.reduce((sum, t) => sum + (t.durationMinutes || 120), 0);
+  const slideCounts = topics.map((t) => Number(t.slideCount || 0)).filter((n) => n > 0);
+  const slideCount = slideCounts.length > 0 ? Math.max(...slideCounts) : undefined;
   const defaultFn = `${courseName || "Course_Material"}_Chapter_1.pdf`;
   return [
     {
@@ -333,6 +345,7 @@ export function groupTopicsIntoChapters(topics: Topic[], courseName?: string): C
       fileName: defaultFn,
       chapterTitle: `Chapter 1: ${courseName || "Course Material"}`,
       durationMinutes: totalMins,
+      slideCount,
       topics: topics.map((t) => ({ ...t, fileName: defaultFn, fileIndex: 1 })),
     },
   ];

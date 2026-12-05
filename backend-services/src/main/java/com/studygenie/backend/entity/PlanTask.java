@@ -44,8 +44,11 @@ public class PlanTask {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
-    @Column(name = "task_type", length = 20)
+    @Column(name = "task_type", length = 32)
     private String taskType;
+
+    @Column(name = "practice_score_pct")
+    private Double practiceScorePct;
 
     @Column(name = "minutes")
     private Integer minutes;
@@ -59,6 +62,18 @@ public class PlanTask {
     @Column(name = "xp_awarded")
     @Builder.Default
     private Boolean xpAwarded = false;
+
+    @Column(name = "practice_file_id")
+    private Long practiceFileId;
+
+    @Column(name = "practice_file_name", length = 255)
+    private String practiceFileName;
+
+    @Column(name = "question_start")
+    private Integer questionStart;
+
+    @Column(name = "question_end")
+    private Integer questionEnd;
 
     @Override
     public boolean equals(Object o) {

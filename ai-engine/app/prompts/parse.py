@@ -10,6 +10,7 @@ SYSTEM_INSTRUCTION = (
     "4. `keyPoints`: 3 to 5 crisp, high-yield revision bullet points (concise takeaways, no essays).\n"
     "5. `keyTerms`: 2 to 6 key terms with a 1-sentence definition each.\n"
     "6. `quickCheckQuestion`: 1 short multiple-choice self-check question (4 options, `correctOptionIndex` 0-3, and a 1-sentence `explanation`).\n"
+    "7. `suggestedCourseType`: classify the overall course as 'THEORY' (conceptual/memorization/reading-heavy), 'PROBLEM_SOLVING' (math/coding/derivations/numerical exercises), or 'MIXED' (balanced theory and problem solving).\n"
     "Also generate EXACTLY 10 high-yield flashcards covering definitions, comparisons, formulas, and practical applications."
 )
 
@@ -27,6 +28,11 @@ COURSE_ANALYSIS_SCHEMA = {
         "courseTitle": {
             "type": "STRING",
             "description": "The inferred title of the course or lecture.",
+        },
+        "suggestedCourseType": {
+            "type": "STRING",
+            "enum": ["THEORY", "PROBLEM_SOLVING", "MIXED"],
+            "description": "Suggested course type: THEORY, PROBLEM_SOLVING, or MIXED.",
         },
         "topics": {
             "type": "ARRAY",

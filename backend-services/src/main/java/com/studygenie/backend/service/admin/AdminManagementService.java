@@ -558,8 +558,9 @@ public class AdminManagementService {
         int movedPlans = 0;
         for (StudyPlan sp : sourcePlans) {
             Long sid = sp.getStudent() != null ? sp.getStudent().getId() : null;
+            String spExamType = (sp.getExamType() != null && !sp.getExamType().isBlank()) ? sp.getExamType() : "FINAL";
             Optional<StudyPlan> existingTargetPlan = sid != null
-                    ? studyPlanRepository.findByStudentIdAndCourseId(sid, targetCourseId)
+                    ? studyPlanRepository.findByStudentIdAndCourseIdAndExamTypeIgnoreCase(sid, targetCourseId, spExamType)
                     : Optional.empty();
             if (existingTargetPlan.isEmpty()) {
                 sp.setCourse(target);

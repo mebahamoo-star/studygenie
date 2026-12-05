@@ -160,6 +160,7 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
                     .importance(imp)
                     .complexity(item.getEffectiveComplexity())
                     .isCore(item.getEffectiveIsCore())
+                    .slideCount(data.pages() > 0 ? data.pages() : null)
                     .reviewDataJson(reviewJson)
                     .contentExcerpt(item.contentExcerpt())
                     .build();

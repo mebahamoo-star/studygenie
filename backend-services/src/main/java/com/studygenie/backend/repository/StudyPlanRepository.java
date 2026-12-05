@@ -11,5 +11,8 @@ import java.util.Optional;
 public interface StudyPlanRepository extends JpaRepository<StudyPlan, Long> {
     List<StudyPlan> findByStudentId(Long studentId);
     List<StudyPlan> findByCourseId(Long courseId);
+    List<StudyPlan> findAllByStudentIdAndCourseIdOrderByExamDateAsc(Long studentId, Long courseId);
+    Optional<StudyPlan> findByStudentIdAndCourseIdAndExamTypeIgnoreCase(Long studentId, Long courseId, String examType);
+    Optional<StudyPlan> findFirstByStudentIdAndCourseIdOrderByExamDateAsc(Long studentId, Long courseId);
     Optional<StudyPlan> findByStudentIdAndCourseId(Long studentId, Long courseId);
 }

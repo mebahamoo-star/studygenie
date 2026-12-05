@@ -26,6 +26,15 @@ import { Card, PageTitle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
 
 import { MagicLoader, type UploadFileStatusItem } from "@/components/MagicLoader";
+import { PracticeFilesTab } from "@/components/PracticeFilesTab";
+import { COURSE_TYPE_OPTIONS, getCourseTypeMeta, normalizeCourseType } from "@/lib/course-type";
+import type { CourseType } from "@/lib/api/types";
+import {
+  MakePlanDialog,
+  type MakePlanSubmitParams,
+  formatExamTypeLabel,
+  normalizeExamTypeValue,
+} from "@/components/MakePlanDialog";
 
 function formatChapterHours(minutes: number): string {
   if (!minutes || minutes <= 0) return "0h";
@@ -152,6 +161,8 @@ function CoursesPage() {
   const [name, setName] = useState("");
 
   const [code, setCode] = useState("");
+
+  const [newCourseType, setNewCourseType] = useState<CourseType>("THEORY");
 
   const [loadingSelectedTopics, setLoadingSelectedTopics] = useState(false);
 
@@ -447,6 +458,8 @@ function CoursesPage() {
 
       status: "none" as CourseStatus,
 
+      courseType: newCourseType,
+
     };
 
 
@@ -457,7 +470,7 @@ function CoursesPage() {
 
       let colId = (col?.id && !isNaN(Number(col.id))) ? Number(col.id) : 1;
 
-      const created = await browseService.createCourse(colId, trimmed);
+      const created = await browseService.createCourse(colId, trimmed, newCourseType);
 
       if (created) {
 
@@ -750,6 +763,28 @@ function CoursesPage() {
                 />
               </div>
 
+              <div className="grid gap-2">
+                <Label>Course Type</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  {COURSE_TYPE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setNewCourseType(opt.value)}
+                      className={cn(
+                        "flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition",
+                        newCourseType === opt.value
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background hover:bg-muted text-foreground"
+                      )}
+                    >
+                      <span className="text-xs font-bold">{opt.label}</span>
+                      <span className="text-[10px] text-muted-foreground leading-tight">{opt.splitLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {collegeCatalog.filter((cc) => !courseList.some((my) => my.name.toLowerCase() === cc.name.toLowerCase())).length > 0 && (
                 <div className="grid gap-1.5 rounded-xl border border-primary/20 bg-primary/5 p-3">
                   <Label className="text-xs font-bold text-primary flex items-center gap-1.5">
@@ -892,6 +927,20 @@ function CoursesPage() {
           key={String(course.id) || course.name}
           course={course}
           onTopicsUpdated={(newTopics) => handleCourseStatusUpdate("ready", newTopics)}
+          onCourseTypeUpdated={async (nextType) => {
+            const isReal = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
+            if (isReal) {
+              try {
+                await browseService.updateCourseType(course.id, nextType);
+              } catch {}
+            }
+            const nextList = courseList.map((item) =>
+              String(item.id) === String(course.id) ? { ...item, courseType: nextType } : item
+            );
+            setCourseList(nextList);
+            saveUserCourses(nextList);
+            toast.success(`Course type set to ${getCourseTypeMeta(nextType).label}`);
+          }}
           onResetChapters={() => handleResetChapters(course.id)}
           onDeleteCourse={() => handleDeleteCourse(course.id)}
         />
@@ -1063,6 +1112,16 @@ function EmptyUpload({
         }
 
         const topicsList = parsed?.topics || parsed?.data?.topics || [];
+        const rawSuggested = parsed?.suggestedCourseType || parsed?.suggested_course_type || parsed?.data?.suggestedCourseType || parsed?.data?.suggested_course_type;
+        if (rawSuggested) {
+          try {
+            const pfx = getUserStoragePrefix();
+            localStorage.setItem(
+              `sg-${pfx}-suggested-type-${targetCourseId || course?.name}`,
+              normalizeCourseType(rawSuggested)
+            );
+          } catch {}
+        }
 
         setUploadFileStatuses((prev) =>
           prev.map((item, idx) =>
@@ -1119,6 +1178,8 @@ function EmptyUpload({
               fileName: file.name,
 
               fileIndex: i + 1,
+
+              slideCount: Number(parsed?.pages ?? parsed?.data?.pages) > 0 ? Number(parsed?.pages ?? parsed?.data?.pages) : undefined,
 
               durationMinutes: Math.round((t.estimated_hours || t.estimatedHours || 2) * 60),
 
@@ -1473,6 +1534,8 @@ function JoinChallenge({
 
   onTopicsUpdated,
 
+  onCourseTypeUpdated,
+
   onResetChapters,
 
   onDeleteCourse,
@@ -1482,6 +1545,8 @@ function JoinChallenge({
   course: Course;
 
   onTopicsUpdated?: (newTopics: Topic[]) => void;
+
+  onCourseTypeUpdated?: (nextType: CourseType) => Promise<void> | void;
 
   onResetChapters?: () => void;
 
@@ -1531,6 +1596,7 @@ function JoinChallenge({
   });
   const [customWeekdayHoursEnabled, setCustomWeekdayHoursEnabled] = useState(false);
   const [weekdayHoursMap, setWeekdayHoursMap] = useState<Record<number, number>>({ ...DEFAULT_WEEKDAY_HOURS });
+  const [existingPlans, setExistingPlans] = useState<PlanResponseData[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -1579,11 +1645,20 @@ function JoinChallenge({
     };
 
     try {
+      const rawPlans = localStorage.getItem(`sg-${prefix}-plans-${course.id || course.name}`);
+      if (rawPlans) {
+        const parsedPlans = JSON.parse(rawPlans);
+        if (Array.isArray(parsedPlans) && parsedPlans.length > 0) {
+          setExistingPlans(parsedPlans);
+        }
+      }
       const rawPlan =
         localStorage.getItem(`sg-${prefix}-plan-${course.id}`) ||
         localStorage.getItem(`sg-${prefix}-plan-${course.name}`);
       if (rawPlan) {
-        applySavedPlanSettings(JSON.parse(rawPlan), false);
+        const parsedSingle = JSON.parse(rawPlan);
+        applySavedPlanSettings(parsedSingle, false);
+        setExistingPlans((prev) => (prev.length > 0 ? prev : [parsedSingle]));
       }
       const rawWh = localStorage.getItem(`sg-${prefix}-weekday-hours-${course.id || course.name}`);
       if (rawWh) {
@@ -1598,13 +1673,27 @@ function JoinChallenge({
     const isRealId = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
     if (isRealId) {
       browseService
-        .getCoursePlan(course.id)
-        .then((remote) => {
-          if (active && remote) {
-            applySavedPlanSettings(remote, true);
-          }
+        .getCoursePlans(course.id)
+        .then((remoteList) => {
+          if (!active || !Array.isArray(remoteList) || remoteList.length === 0) return;
+          setExistingPlans(remoteList);
+          try {
+            localStorage.setItem(`sg-${prefix}-plans-${course.id}`, JSON.stringify(remoteList));
+            localStorage.setItem(`sg-${prefix}-plans-${course.name}`, JSON.stringify(remoteList));
+          } catch {}
+          applySavedPlanSettings(remoteList[0], true);
         })
-        .catch(() => {});
+        .catch(() => {
+          browseService
+            .getCoursePlan(course.id)
+            .then((remote) => {
+              if (active && remote) {
+                setExistingPlans([remote]);
+                applySavedPlanSettings(remote, true);
+              }
+            })
+            .catch(() => {});
+        });
     }
 
     return () => {
@@ -1629,6 +1718,16 @@ function JoinChallenge({
   const [editingTimeChapter, setEditingTimeChapter] = useState<ChapterFileGroup | null>(null);
   const [editedMinutesMap, setEditedMinutesMap] = useState<Record<string, number>>({});
   const [savingTimeEdits, setSavingTimeEdits] = useState(false);
+  const [activeTab, setActiveTab] = useState<"chapters" | "practice">("chapters");
+  const [suggestedCourseType, setSuggestedCourseType] = useState<CourseType | null>(() => {
+    try {
+      const pfx = getUserStoragePrefix();
+      const raw = localStorage.getItem(`sg-${pfx}-suggested-type-${course.id || course.name}`);
+      return raw ? normalizeCourseType(raw) : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Group topics into chapters (where each chapter is an uploaded material file)
   const chapters = useMemo(() => groupTopicsIntoChapters(topics, course.name), [topics, course.name]);
@@ -2141,6 +2240,16 @@ function JoinChallenge({
         }
 
         const topicsList = parsed?.topics || parsed?.data?.topics || [];
+        const rawSuggested = parsed?.suggestedCourseType || parsed?.suggested_course_type || parsed?.data?.suggestedCourseType || parsed?.data?.suggested_course_type;
+        if (rawSuggested) {
+          try {
+            const pfx = getUserStoragePrefix();
+            localStorage.setItem(
+              `sg-${pfx}-suggested-type-${targetCourseId || course?.name}`,
+              normalizeCourseType(rawSuggested)
+            );
+          } catch {}
+        }
 
         setUploadFileStatuses((prev) =>
           prev.map((item, idx) =>
@@ -2174,6 +2283,7 @@ function JoinChallenge({
               name: title,
               fileName: currentFile.name,
               fileIndex: newChapterNumber,
+              slideCount: Number(parsed?.pages ?? parsed?.data?.pages) > 0 ? Number(parsed?.pages ?? parsed?.data?.pages) : undefined,
               durationMinutes: Math.round((item.estimated_hours || item.estimatedHours || 2) * 60),
               importance: item.importance || 4,
               subtopics: subtopicsList,
@@ -2318,119 +2428,97 @@ function JoinChallenge({
 
 
 
-  const handleGeneratePlan = async () => {
-    const selectedTopics = getSelectedTopics();
-    const effectiveTopics = selectedTopics.length > 0 ? selectedTopics : (topics.length > 0 ? topics : (course.topics || []));
+  const handleGeneratePlan = async (params: MakePlanSubmitParams) => {
+    const selectedTopics = topics.filter((t) =>
+      typeof t.id === "number" ? params.selectedTopicIds.includes(t.id) : true
+    );
+    const effectiveTopics = selectedTopics.length > 0
+      ? selectedTopics
+      : chapters.filter((c) => params.selectedChapterIds.has(c.id)).flatMap((c) => c.topics);
 
     if (!effectiveTopics || effectiveTopics.length === 0) {
-
-      toast.warning("Cannot generate study plan: Please upload the course syllabus or lecture slides first.");
-
-      setPlanModalOpen(false);
-
-      setLoading(false);
-
+      toast.warning("Cannot generate study plan: Select at least one chapter first.");
       return;
-
     }
 
-    if (!date) {
-      const msg = "Please pick a future exam date (after today).";
-      setPlanDateError(msg);
-      toast.error(msg);
+    const startDateStr = toLocalDateStr(new Date());
+    const dateStr = params.examDateStr;
+    if (!dateStr || dateStr <= startDateStr) {
+      toast.error("Exam date must be in the future (after today).");
       return;
     }
 
     const now = new Date();
     now.setHours(0, 0, 0, 0);
+    const targetDate = new Date(`${dateStr}T00:00:00`);
 
-    const targetDate = new Date(date);
-    targetDate.setHours(0, 0, 0, 0);
-
-    if (targetDate.getTime() <= now.getTime()) {
-      const msg = "Exam date must be in the future (after today).";
-      setPlanDateError(msg);
-      toast.error(msg);
-      return;
-    }
-
+    setSelectedChapterIds(new Set(params.selectedChapterIds));
+    setRestWeekdays(params.restWeekdays);
+    setDailyHours(params.dailyHours);
+    setCustomWeekdayHoursEnabled(params.customWeekdayHoursEnabled);
+    setWeekdayHoursMap(params.weekdayHoursMap);
+    setMode(params.mode);
+    setDate(targetDate);
     setPlanDateError(null);
     setPlanModalOpen(false);
     setLoading(true);
 
     try {
       const prefix = getUserStoragePrefix();
-      localStorage.setItem(`sg-${prefix}-rest-days-${course.id || course.name}`, JSON.stringify(restWeekdays));
-      if (customWeekdayHoursEnabled) {
-        localStorage.setItem(`sg-${prefix}-weekday-hours-${course.id || course.name}`, JSON.stringify(weekdayHoursMap));
+      localStorage.setItem(`sg-${prefix}-rest-days-${course.id || course.name}`, JSON.stringify(params.restWeekdays));
+      if (params.customWeekdayHoursEnabled) {
+        localStorage.setItem(`sg-${prefix}-weekday-hours-${course.id || course.name}`, JSON.stringify(params.weekdayHoursMap));
       } else {
         localStorage.removeItem(`sg-${prefix}-weekday-hours-${course.id || course.name}`);
       }
     } catch {}
 
+    const examLabel = formatExamTypeLabel(params.examType);
+    const matchingTypeExam = matchingExams.find(
+      (e) => normalizeExamTypeValue(e.type) === params.examType
+    );
 
-
-    const dateStr = targetDate.toISOString().slice(0, 10);
-
-    const startDateStr = new Date().toISOString().slice(0, 10);
-
-
-
-    // Sync to Exam store & backend so Dashboard upper panel and exam cards reflect target exam immediately
-
+    // Sync to Exam store so Dashboard upper panel and exam cards reflect target exam immediately
     try {
-
       saveExam({
-
-        id: courseExam?.id,
-
+        id: matchingTypeExam?.id,
         course: course.name,
-
-        type: courseExam?.type || "Final Exam",
-
+        courseId: course.id,
+        type: examLabel,
         date: dateStr,
-
-        professor: courseExam?.professor || "",
-
-        uploaderName: (courseExam?.uploaderName && courseExam.uploaderName !== "You") ? courseExam.uploaderName : undefined,
-
+        professor: matchingTypeExam?.professor || courseExam?.professor || "",
+        uploaderName: (matchingTypeExam?.uploaderName && matchingTypeExam.uploaderName !== "You")
+          ? matchingTypeExam.uploaderName
+          : undefined,
       });
-
     } catch (examErr) {
-
       console.warn("Could not sync exam locally:", examErr);
-
     }
 
-
-
-    const daysUntil = Math.max(1, Math.ceil((targetDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-
-    const bufferDays = daysUntil <= 3 ? 0 : daysUntil <= 7 ? 1 : 2;
-
-    const effDailyHours = mode === "survival" ? Math.max(3.5, dailyHours) : dailyHours;
-
-
+    const daysUntilExam = Math.max(0, Math.round((targetDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+    const bufferDays = daysUntilExam <= 3 ? 0 : daysUntilExam <= 7 ? 1 : 2;
+    const effDailyHours = Math.min(8, Math.max(0.25, params.dailyHours));
 
     try {
-
       let planData: any = null;
-
       const isRealId = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
 
       if (isRealId) {
         const selectedIds = effectiveTopics.map((t) => t.id).filter((id): id is number => typeof id === "number");
-        const whPayload = customWeekdayHoursEnabled ? weekdayHoursMap : {};
-        const clearWh = !customWeekdayHoursEnabled;
+        const whPayload = params.customWeekdayHoursEnabled ? params.weekdayHoursMap : {};
+        const clearWh = !params.customWeekdayHoursEnabled;
         try {
           planData = await browseService.generateOrUpdatePlan(course.id, {
             examDate: dateStr,
             dailyHours: effDailyHours,
-            mode,
+            mode: params.mode,
             selectedTopicIds: selectedIds.length > 0 ? selectedIds : undefined,
-            restWeekdays,
+            restWeekdays: params.restWeekdays,
             weekdayHours: whPayload,
             clearWeekdayHours: clearWh,
+            clientToday: startDateStr,
+            examType: params.examType,
+            autoDailyTime: params.autoDailyTime,
           });
         } catch (planErr) {
           console.warn("Could not regenerate via /plan endpoint, trying fallback joinCourse:", planErr);
@@ -2438,11 +2526,14 @@ function JoinChallenge({
             planData = await browseService.joinCourse(course.id, {
               examDate: dateStr,
               dailyHours: effDailyHours,
-              mode,
+              mode: params.mode,
               selectedTopicIds: selectedIds.length > 0 ? selectedIds : undefined,
-              restWeekdays,
+              restWeekdays: params.restWeekdays,
               weekdayHours: whPayload,
               clearWeekdayHours: clearWh,
+              clientToday: startDateStr,
+              examType: params.examType,
+              autoDailyTime: params.autoDailyTime,
             });
           } catch (joinErr) {
             console.warn("Could not join via course ID, attempting direct plan generation", joinErr);
@@ -2500,11 +2591,11 @@ function JoinChallenge({
             topics: topicsPayload,
             dailyHours: effDailyHours,
             daily_hours: effDailyHours,
-            restDays: restWeekdays,
-            rest_weekdays: restWeekdays,
-            weekday_hours: customWeekdayHoursEnabled ? weekdayHoursMap : undefined,
-            weekdayHours: customWeekdayHoursEnabled ? weekdayHoursMap : undefined,
-            mode: mode.toUpperCase(),
+            restDays: params.restWeekdays,
+            rest_weekdays: params.restWeekdays,
+            weekday_hours: params.customWeekdayHoursEnabled ? params.weekdayHoursMap : undefined,
+            weekdayHours: params.customWeekdayHoursEnabled ? params.weekdayHoursMap : undefined,
+            mode: params.mode.toUpperCase(),
             bufferDays: bufferDays,
             buffer_days_before_exam: bufferDays,
             reviewRatio: 0.2,
@@ -2514,34 +2605,46 @@ function JoinChallenge({
           }),
         });
 
-        planData = res.data;
-
+        planData = {
+          ...res.data,
+          examType: params.examType,
+          exam_type: params.examType,
+          examDate: dateStr,
+          exam_date: dateStr,
+          selectedTopicIds: params.selectedTopicIds,
+        };
       }
 
-
-
       if (planData) {
-
+        const normalizedPlan: PlanResponseData = {
+          ...planData,
+          examType: normalizeExamTypeValue(planData.examType ?? planData.exam_type ?? params.examType),
+        };
         const prefix = getUserStoragePrefix();
+        setExistingPlans((prev) => {
+          const filtered = prev.filter(
+            (p) => normalizeExamTypeValue(p.examType ?? p.exam_type) !== params.examType
+          );
+          const next = [...filtered, normalizedPlan];
+          try {
+            localStorage.setItem(`sg-${prefix}-plans-${course.id || course.name}`, JSON.stringify(next));
+            localStorage.setItem(`sg-${prefix}-plans-${course.name}`, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
 
         try {
-
-          saveActivePlan(planData);
-
+          saveActivePlan(normalizedPlan);
+          localStorage.setItem(`sg-${prefix}-active-exam-${course.id || course.name}`, params.examType);
           if (course.id) {
-
-            localStorage.setItem(`sg-${prefix}-plan-${course.id}`, JSON.stringify(planData));
-
-            if (prefix === "guest") localStorage.setItem(`sg-plan-${course.id}`, JSON.stringify(planData));
-
+            localStorage.setItem(`sg-${prefix}-plan-${course.id}-${params.examType}`, JSON.stringify(normalizedPlan));
+            localStorage.setItem(`sg-${prefix}-plan-${course.id}`, JSON.stringify(normalizedPlan));
+            if (prefix === "guest") localStorage.setItem(`sg-plan-${course.id}`, JSON.stringify(normalizedPlan));
           }
-
-          localStorage.setItem(`sg-${prefix}-plan-${course.name}`, JSON.stringify(planData));
-
-          if (prefix === "guest") localStorage.setItem(`sg-plan-${course.name}`, JSON.stringify(planData));
-
+          localStorage.setItem(`sg-${prefix}-plan-${course.name}-${params.examType}`, JSON.stringify(normalizedPlan));
+          localStorage.setItem(`sg-${prefix}-plan-${course.name}`, JSON.stringify(normalizedPlan));
+          if (prefix === "guest") localStorage.setItem(`sg-plan-${course.name}`, JSON.stringify(normalizedPlan));
         } catch {}
-
       }
 
       const updatedCourse = {
@@ -2653,7 +2756,12 @@ function JoinChallenge({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
 
         <div>
-          <h2 className="text-2xl font-semibold">{course.name}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-semibold">{course.name}</h2>
+            <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">
+              {getCourseTypeMeta(course.courseType).label}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-2 mt-0.5">
             <p className="text-sm text-muted-foreground">
               {chapters.length > 0
@@ -2666,6 +2774,40 @@ function JoinChallenge({
               </span>
             )}
           </div>
+          {suggestedCourseType && suggestedCourseType !== normalizeCourseType(course.courseType) && (
+            <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+              <span>
+                AI suggests <strong>{getCourseTypeMeta(suggestedCourseType).label}</strong> ({getCourseTypeMeta(suggestedCourseType).splitLabel})
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onCourseTypeUpdated?.(suggestedCourseType);
+                  setSuggestedCourseType(null);
+                  try {
+                    const pfx = getUserStoragePrefix();
+                    localStorage.removeItem(`sg-${pfx}-suggested-type-${course.id || course.name}`);
+                  } catch {}
+                }}
+                className="font-bold underline hover:opacity-80"
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuggestedCourseType(null);
+                  try {
+                    const pfx = getUserStoragePrefix();
+                    localStorage.removeItem(`sg-${pfx}-suggested-type-${course.id || course.name}`);
+                  } catch {}
+                }}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -2701,7 +2843,24 @@ function JoinChallenge({
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                Course Type
+              </DropdownMenuLabel>
+              {COURSE_TYPE_OPTIONS.map((opt) => {
+                const isCur = normalizeCourseType(course.courseType) === opt.value;
+                return (
+                  <DropdownMenuItem
+                    key={opt.value}
+                    onClick={() => onCourseTypeUpdated?.(opt.value)}
+                    className="cursor-pointer justify-between text-xs font-semibold"
+                  >
+                    <span>{opt.label}</span>
+                    {isCur && <Check className="h-3.5 w-3.5 text-primary" />}
+                  </DropdownMenuItem>
+                );
+              })}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => setReportDialogOpen(true)}
                 className="cursor-pointer gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400 focus:text-amber-600"
@@ -2852,8 +3011,37 @@ function JoinChallenge({
         )}
       </div>
 
-      {/* Chapters (Material Files) List */}
-      {chapters.length > 0 ? (
+      {/* Tabs: Chapters | Practice Files */}
+      <div className="mb-4 flex items-center gap-2 border-b border-border/60 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("chapters")}
+          className={cn(
+            "rounded-xl px-3.5 py-1.5 text-xs font-bold transition",
+            activeTab === "chapters"
+              ? "bg-primary text-primary-foreground shadow-xs"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          Chapters ({chapters.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("practice")}
+          className={cn(
+            "rounded-xl px-3.5 py-1.5 text-xs font-bold transition",
+            activeTab === "practice"
+              ? "bg-primary text-primary-foreground shadow-xs"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          Practice Files
+        </button>
+      </div>
+
+      {activeTab === "practice" ? (
+        <PracticeFilesTab course={course} topics={topics} />
+      ) : chapters.length > 0 ? (
         <div className="grid gap-3 pb-4">
           {chapters.map((chap) => {
             const isSelected = selectedChapterIds.has(chap.id);
@@ -3277,462 +3465,20 @@ function JoinChallenge({
 
 
 
-      {/* Target Timeline & Exam Schedule Modal Dialog */}
-
-      <Dialog open={planModalOpen} onOpenChange={setPlanModalOpen}>
-
-        <DialogContent className="max-w-lg sm:max-w-xl">
-
-          <DialogHeader>
-
-            <DialogTitle className="text-xl font-bold flex items-center gap-2">
-
-              <CalendarIcon className="h-5 w-5 text-primary" />
-
-              Set Target Exam Time & Timeline
-
-            </DialogTitle>
-
-            <DialogDescription className="text-sm text-muted-foreground">
-
-              Configure your exam date and target daily study hours for{" "}
-
-              <span className="font-semibold text-foreground">{course.name}</span> to generate an optimized, day-by-day plan.
-
-            </DialogDescription>
-
-          </DialogHeader>
-
-
-
-          <div className="space-y-4 py-2">
-
-            {/* Target Exam Date Selection */}
-
-            <div className="rounded-xl border border-border/70 bg-muted/40 p-4 space-y-3">
-
-              <div className="flex items-center justify-between">
-
-                <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1.5">
-
-                  <CalendarIcon className="h-3.5 w-3.5 text-primary" /> Target Exam Date
-
-                </Label>
-
-                {date && (
-
-                  <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">
-
-                    {Math.max(1, Math.ceil((date.getTime() - new Date().setHours(0,0,0,0)) / (1000 * 60 * 60 * 24)))} days remaining
-
-                  </span>
-
-                )}
-
-              </div>
-
-
-
-              <div className="flex flex-wrap gap-2 pt-1">
-
-                {[
-
-                  { label: "7 Days (Sprint)", days: 7 },
-
-                  { label: "14 Days (Balanced)", days: 14 },
-
-                  { label: "21 Days", days: 21 },
-
-                  { label: "30 Days (Deep Study)", days: 30 },
-
-                ].map((preset) => {
-
-                  const pDate = new Date();
-
-                  pDate.setDate(pDate.getDate() + preset.days);
-
-                  pDate.setHours(0, 0, 0, 0);
-
-                  const isSelected = date && date.toDateString() === pDate.toDateString();
-
-                  return (
-
-                    <button
-
-                      key={preset.days}
-
-                      type="button"
-
-                      onClick={() => handleUpdateTargetExamDate(pDate)}
-
-                      className={cn(
-
-                        "rounded-lg px-2.5 py-1 text-xs font-semibold transition border",
-
-                        isSelected
-
-                          ? "bg-primary text-primary-foreground border-primary shadow-xs"
-
-                          : "bg-background border-border/60 hover:bg-muted text-muted-foreground"
-
-                      )}
-
-                    >
-
-                      +{preset.label}
-
-                    </button>
-
-                  );
-
-                })}
-
-              </div>
-
-
-
-              <Popover>
-
-                <PopoverTrigger asChild>
-
-                  <Button variant="outline" className="w-full justify-start text-sm font-medium mt-1">
-
-                    <CalendarIcon className="h-4 w-4 mr-2" />
-
-                    {date ? date.toDateString() : "Pick custom exam date"}
-
-                  </Button>
-
-                </PopoverTrigger>
-
-                <PopoverContent className="w-auto p-0" align="start">
-
-                  <Calendar
-
-                    mode="single"
-
-                    selected={date}
-
-                    onSelect={(newDate) => {
-
-                      if (newDate) {
-
-                        const today = new Date();
-
-                        today.setHours(0, 0, 0, 0);
-
-                        if (newDate.getTime() <= today.getTime()) {
-
-                          const msg = "Exam date must be in the future (after today).";
-
-                          setPlanDateError(msg);
-
-                          toast.error(msg);
-
-                          return;
-
-                        }
-
-                        setPlanDateError(null);
-
-                        handleUpdateTargetExamDate(newDate);
-
-                      }
-
-                    }}
-
-                    disabled={(d) => {
-
-                      const today = new Date();
-
-                      today.setHours(0, 0, 0, 0);
-
-                      return d.getTime() <= today.getTime();
-
-                    }}
-
-                    className="pointer-events-auto"
-
-                  />
-
-                </PopoverContent>
-
-              </Popover>
-
-              {planDateError && (
-                <p className="text-xs font-medium text-destructive">{planDateError}</p>
-              )}
-
-            </div>
-
-            {/* Rest Days Selection (Python 0=Monday .. 6=Sunday, default Friday=4) */}
-            <div className="rounded-xl border border-border/70 bg-muted/40 p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
-                  Rest Days (No Study Scheduled)
-                </Label>
-                <span className="text-[11px] text-muted-foreground">
-                  {restWeekdays.length === 0 ? "None" : `${restWeekdays.length} day(s)`}
-                </span>
-              </div>
-              <div className="grid grid-cols-7 gap-1.5">
-                {[
-                  { label: "Mon", val: 0 },
-                  { label: "Tue", val: 1 },
-                  { label: "Wed", val: 2 },
-                  { label: "Thu", val: 3 },
-                  { label: "Fri", val: 4 },
-                  { label: "Sat", val: 5 },
-                  { label: "Sun", val: 6 },
-                ].map((day) => {
-                  const selected = restWeekdays.includes(day.val);
-                  return (
-                    <button
-                      key={day.val}
-                      type="button"
-                      onClick={() =>
-                        setRestWeekdays((prev) =>
-                          prev.includes(day.val)
-                            ? prev.filter((d) => d !== day.val)
-                            : [...prev, day.val].sort((a, b) => a - b)
-                        )
-                      }
-                      className={cn(
-                        "rounded-lg py-1.5 text-xs font-bold transition border",
-                        selected
-                          ? "bg-primary text-primary-foreground border-primary shadow-xs"
-                          : "bg-background border-border/60 hover:bg-muted text-muted-foreground"
-                      )}
-                    >
-                      {day.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="pt-2 border-t border-border/40">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCustomWeekdayHoursEnabled((v) => !v)}
-                    className="text-xs font-semibold text-primary hover:underline"
-                  >
-                    {customWeekdayHoursEnabled ? "Hide per-weekday hours" : "Customize hours per weekday (optional)"}
-                  </button>
-                  {customWeekdayHoursEnabled && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomWeekdayHoursEnabled(false);
-                        setWeekdayHoursMap({ ...DEFAULT_WEEKDAY_HOURS });
-                        try {
-                          const prefix = getUserStoragePrefix();
-                          localStorage.removeItem(`sg-${prefix}-weekday-hours-${course.id || course.name}`);
-                        } catch {}
-                      }}
-                      className="text-xs font-semibold text-destructive hover:underline"
-                    >
-                      Clear custom weekday hours
-                    </button>
-                  )}
-                </div>
-                {customWeekdayHoursEnabled && (
-                  <div className="mt-2 grid grid-cols-7 gap-1.5">
-                    {[
-                      { label: "Mon", val: 0 },
-                      { label: "Tue", val: 1 },
-                      { label: "Wed", val: 2 },
-                      { label: "Thu", val: 3 },
-                      { label: "Fri", val: 4 },
-                      { label: "Sat", val: 5 },
-                      { label: "Sun", val: 6 },
-                    ].map((day) => (
-                      <div key={day.val} className="flex flex-col items-center gap-1">
-                        <span className="text-[10px] font-semibold text-muted-foreground">{day.label}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={12}
-                          step={0.5}
-                          disabled={restWeekdays.includes(day.val)}
-                          value={restWeekdays.includes(day.val) ? 0 : (weekdayHoursMap[day.val] ?? dailyHours)}
-                          onChange={(e) => {
-                            const val = Math.min(12, Math.max(0, parseFloat(e.target.value) || 0));
-                            setWeekdayHoursMap((prev) => ({ ...prev, [day.val]: val }));
-                          }}
-                          className="w-full rounded-md border border-border/70 bg-background px-1 py-1 text-center text-xs font-mono disabled:opacity-50"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-
-
-            {/* Target Daily Study Time */}
-
-            <div className="rounded-xl border border-border/70 bg-muted/40 p-4 space-y-3">
-
-              <div className="flex items-center justify-between">
-
-                <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1.5">
-
-                  <Clock className="h-3.5 w-3.5 text-primary" /> Target Daily Study Time
-
-                </Label>
-
-                <div className="flex items-baseline gap-1">
-
-                  <span className="text-2xl font-black text-primary font-mono">{dailyHours}</span>
-
-                  <span className="text-xs font-semibold text-muted-foreground">hours / day</span>
-
-                </div>
-
-              </div>
-
-
-
-              <div className="flex items-center gap-2">
-
-                {[1.5, 2.0, 2.5, 3.5, 4.0].map((h) => (
-
-                  <button
-
-                    key={h}
-
-                    type="button"
-
-                    onClick={() => setDailyHours(h)}
-
-                    className={cn(
-
-                      "flex-1 rounded-lg py-1.5 text-xs font-bold transition border",
-
-                      dailyHours === h
-
-                        ? "bg-primary text-primary-foreground border-primary shadow-xs"
-
-                        : "bg-background border-border/60 hover:bg-muted text-muted-foreground"
-
-                    )}
-
-                  >
-
-                    {h}h
-
-                  </button>
-
-                ))}
-
-              </div>
-
-            </div>
-
-
-
-            {/* Study Mode */}
-
-            <div className="rounded-xl border border-border/70 bg-muted/40 p-4 space-y-2">
-
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
-
-                Pacing & Strategy
-
-              </Label>
-
-              <div className="grid grid-cols-2 gap-2">
-
-                <button
-
-                  type="button"
-
-                  onClick={() => setMode("normal")}
-
-                  className={cn(
-
-                    "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition",
-
-                    mode === "normal"
-
-                      ? "border-primary bg-primary/10 text-primary shadow-xs"
-
-                      : "border-border/60 bg-background hover:bg-muted/60 text-muted-foreground"
-
-                  )}
-
-                >
-
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-
-                    <Shield className="h-4 w-4" /> Normal Mode
-
-                  </div>
-
-                  <span className="text-[11px] leading-tight text-muted-foreground">
-
-                    Balanced daily rhythm with structured rest & review days.
-
-                  </span>
-
-                </button>
-
-
-
-                <button
-
-                  type="button"
-
-                  onClick={() => setMode("survival")}
-
-                  className={cn(
-
-                    "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition",
-
-                    mode === "survival"
-
-                      ? "border-destructive bg-destructive/10 text-destructive shadow-xs"
-
-                      : "border-border/60 bg-background hover:bg-muted/60 text-muted-foreground"
-
-                  )}
-
-                >
-
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-
-                    <Flame className="h-4 w-4" /> Survival Mode
-
-                  </div>
-
-                  <span className="text-[11px] leading-tight text-muted-foreground">
-
-                    Intense cram sprint designed for upcoming deadlines.
-
-                  </span>
-
-                </button>
-
-              </div>
-
-            </div>
-
-          </div>
-
-
-
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setPlanModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="magic" className="gap-2" onClick={handleGeneratePlan} disabled={loading}>
-              <Wand2 className="h-4 w-4" />
-              Generate Study Plan ({selectedChapterIds.size} Chapters)
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Make Study Plan 2-Step Modal Dialog */}
+      <MakePlanDialog
+        open={planModalOpen}
+        onOpenChange={setPlanModalOpen}
+        course={course}
+        chapters={chapters}
+        topics={topics}
+        existingPlans={existingPlans}
+        matchingExams={matchingExams}
+        initialSelectedChapterIds={selectedChapterIds}
+        initialRestWeekdays={restWeekdays}
+        loading={loading}
+        onGenerate={handleGeneratePlan}
+      />
 
       {/* Schedule / Edit Exam Modal Dialog */}
       <Dialog open={examModalOpen} onOpenChange={setExamModalOpen}>

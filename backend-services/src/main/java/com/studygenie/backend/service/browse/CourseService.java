@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studygenie.backend.dto.ai.GeneratePlanRequest;
 import com.studygenie.backend.dto.ai.PlanResponseData;
 import com.studygenie.backend.dto.ai.PlanSummary;
+import com.studygenie.backend.dto.ai.PracticeFilePlanInput;
 import com.studygenie.backend.dto.ai.SkippedTopic;
 import com.studygenie.backend.dto.ai.Task;
 import com.studygenie.backend.dto.ai.TopicPlanInput;
@@ -17,6 +18,8 @@ import com.studygenie.backend.repository.ExamRepository;
 import com.studygenie.backend.entity.Flashcard;
 import com.studygenie.backend.entity.FlashcardReview;
 import com.studygenie.backend.entity.PlanTask;
+import com.studygenie.backend.entity.PracticeAttempt;
+import com.studygenie.backend.entity.PracticeFile;
 import com.studygenie.backend.entity.QuizAttempt;
 import com.studygenie.backend.entity.QuizQuestion;
 import com.studygenie.backend.entity.Student;
@@ -27,6 +30,10 @@ import com.studygenie.backend.entity.SyllabusFile;
 import com.studygenie.backend.entity.Topic;
 import com.studygenie.backend.entity.University;
 import com.studygenie.backend.entity.enums.CourseStatus;
+import com.studygenie.backend.entity.enums.CourseType;
+import com.studygenie.backend.repository.PracticeAttemptRepository;
+import com.studygenie.backend.repository.PracticeFileRepository;
+import org.springframework.web.multipart.MultipartFile;
 import com.studygenie.backend.exception.BadRequestException;
 import com.studygenie.backend.exception.DuplicateResourceException;
 import com.studygenie.backend.exception.ForbiddenException;
@@ -88,6 +95,8 @@ public class CourseService {
     private final ExamRepository examRepository;
     private final StudentTopicCompletionRepository studentTopicCompletionRepository;
     private final SyllabusFileRepository syllabusFileRepository;
+    private final PracticeFileRepository practiceFileRepository;
+    private final PracticeAttemptRepository practiceAttemptRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public CourseService(CourseRepository courseRepository,
@@ -105,7 +114,9 @@ public class CourseService {
                          QuizAttemptRepository quizAttemptRepository,
                          ExamRepository examRepository,
                          StudentTopicCompletionRepository studentTopicCompletionRepository,
-                         SyllabusFileRepository syllabusFileRepository) {
+                         SyllabusFileRepository syllabusFileRepository,
+                         PracticeFileRepository practiceFileRepository,
+                         PracticeAttemptRepository practiceAttemptRepository) {
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
         this.universityRepository = universityRepository;
@@ -122,6 +133,8 @@ public class CourseService {
         this.examRepository = examRepository;
         this.studentTopicCompletionRepository = studentTopicCompletionRepository;
         this.syllabusFileRepository = syllabusFileRepository;
+        this.practiceFileRepository = practiceFileRepository;
+        this.practiceAttemptRepository = practiceAttemptRepository;
     }
 
     public void clearCoursesCache() {
@@ -136,7 +149,7 @@ public class CourseService {
         }
         List<CourseDto> list = courseRepository.findAll().stream()
                 .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus()))
+                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
                 .collect(Collectors.toList());
         coursesCache.put("all", new CachedCourses(System.currentTimeMillis(), list));
         return list;
@@ -154,7 +167,7 @@ public class CourseService {
         }
         List<CourseDto> list = courseRepository.findByCollegeId(collegeId).stream()
                 .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus()))
+                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
                 .collect(Collectors.toList());
         coursesCache.put(key, new CachedCourses(System.currentTimeMillis(), list));
         return list;
@@ -179,7 +192,7 @@ public class CourseService {
 
         return courses.stream()
                 .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus()))
+                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
                 .collect(Collectors.toList());
     }
 
@@ -196,7 +209,7 @@ public class CourseService {
         student.getEnrolledCourses().add(course);
         studentRepository.save(student);
 
-        return new CourseDto(course.getId(), course.getName(), course.getCollege() != null ? course.getCollege().getId() : null, course.getStatus());
+        return new CourseDto(course.getId(), course.getName(), course.getCollege() != null ? course.getCollege().getId() : null, course.getStatus(), course.getEffectiveCourseType());
     }
 
     @Transactional
@@ -271,7 +284,7 @@ public class CourseService {
     public CourseDto getCourse(Long courseId) {
         Course c = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        return new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus());
+        return new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType());
     }
 
     @Transactional(readOnly = true)
@@ -306,7 +319,8 @@ public class CourseService {
                         t.getComplexity() != null ? t.getComplexity() : "medium",
                         t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3),
                         t.getCustomMinutes(),
-                        t.getReviewDataJson()))
+                        t.getReviewDataJson(),
+                        t.getSlideCount()))
                 .collect(Collectors.toList());
     }
 
@@ -332,7 +346,8 @@ public class CourseService {
                 topic.getComplexity() != null ? topic.getComplexity() : "medium",
                 topic.getIsCore() != null ? topic.getIsCore() : true,
                 topic.getCustomMinutes(),
-                topic.getReviewDataJson());
+                topic.getReviewDataJson(),
+                topic.getSlideCount());
     }
 
     @Transactional(readOnly = true)
@@ -569,6 +584,11 @@ public class CourseService {
 
     @Transactional
     public CourseDto createCourse(Long collegeId, String name) {
+        return createCourse(collegeId, name, CourseType.THEORY);
+    }
+
+    @Transactional
+    public CourseDto createCourse(Long collegeId, String name, CourseType courseType) {
         College college = null;
         if (collegeId != null) {
             college = collegeRepository.findById(collegeId).orElse(null);
@@ -589,14 +609,16 @@ public class CourseService {
         List<Course> existingCourses = courseRepository.findByCollegeId(college.getId());
         for (Course ec : existingCourses) {
             if (ec.getName().equalsIgnoreCase(name.trim())) {
-                return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus());
+                return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus(), ec.getEffectiveCourseType());
             }
         }
 
+        CourseType resolvedType = courseType != null ? courseType : CourseType.THEORY;
         Course course = Course.builder()
                 .name(name.trim())
                 .college(college)
                 .status(CourseStatus.NO_SYLLABUS)
+                .courseType(resolvedType)
                 .build();
 
         try {
@@ -605,13 +627,218 @@ public class CourseService {
         } catch (DataIntegrityViolationException e) {
             for (Course ec : courseRepository.findByCollegeId(college.getId())) {
                 if (ec.getName().equalsIgnoreCase(name.trim())) {
-                    return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus());
+                    return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus(), ec.getEffectiveCourseType());
                 }
             }
             throw new DuplicateResourceException("Course with this name already exists in this college");
         }
 
-        return new CourseDto(course.getId(), course.getName(), course.getCollege().getId(), course.getStatus());
+        clearCoursesCache();
+        return new CourseDto(course.getId(), course.getName(), course.getCollege().getId(), course.getStatus(), course.getEffectiveCourseType());
+    }
+
+    @Transactional
+    public CourseDto updateCourseType(Long courseId, CourseType courseType) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        course.setCourseType(courseType != null ? courseType : CourseType.THEORY);
+        course = courseRepository.save(course);
+        clearCoursesCache();
+        return new CourseDto(course.getId(), course.getName(), course.getCollege() != null ? course.getCollege().getId() : null, course.getStatus(), course.getEffectiveCourseType());
+    }
+
+    public record AutoDailyTimeEstimate(
+            int totalMinutes,
+            int studyDays,
+            int dailyMinutes,
+            boolean exceedsMax,
+            boolean zeroStudyDays,
+            int unfinishedTopicCount,
+            int reviewMinutes,
+            double reviewShare,
+            int otherPlansDailyMinutes
+    ) {}
+
+    private int estimateTopicStudyMinutes(Topic t, String mode) {
+        if (t.getCustomMinutes() != null && t.getCustomMinutes() > 0) {
+            return t.getCustomMinutes();
+        }
+        String comp = t.getComplexity() != null ? t.getComplexity().trim().toLowerCase() : "medium";
+        boolean survival = "SURVIVAL".equalsIgnoreCase(mode);
+        return switch (comp) {
+            case "light" -> survival ? 3 : 5;
+            case "heavy" -> survival ? 10 : 15;
+            default -> survival ? 5 : 10;
+        };
+    }
+
+    private static final java.time.ZoneId DEFAULT_APP_ZONE = java.time.ZoneId.of("Asia/Amman");
+
+    private LocalDate resolveEffectiveToday(LocalDate clientToday) {
+        return clientToday != null ? clientToday : LocalDate.now(DEFAULT_APP_ZONE);
+    }
+
+    @Transactional(readOnly = true)
+    public AutoDailyTimeEstimate estimateAutoDailyTime(
+            Long courseId,
+            Long userId,
+            LocalDate examDate,
+            LocalDate clientToday,
+            List<Long> selectedTopicIds,
+            List<Integer> requestedRestWeekdays,
+            String mode) {
+        LocalDate effectiveToday = resolveEffectiveToday(clientToday);
+        if (examDate == null || examDate.isBefore(effectiveToday)) {
+            throw new BadRequestException("Exam date cannot be in the past.");
+        }
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+            throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
+        }
+
+        String effMode = mode != null && !mode.isBlank() ? mode.toUpperCase() : "NORMAL";
+        List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, null);
+        Set<Integer> restSet = new HashSet<>(restWeekdays);
+
+        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        Set<Long> completedTopicIds = new HashSet<>(
+                studentTopicCompletionRepository.findCompletedTopicIdsByStudentIdAndCourseId(userId, courseId)
+        );
+
+        int rawMinutes = 0;
+        int unfinishedCount = 0;
+        for (Topic t : syllabusTopics) {
+            if (selectedTopicIds != null && !selectedTopicIds.isEmpty() && !selectedTopicIds.contains(t.getId())) {
+                continue;
+            }
+            if (completedTopicIds.contains(t.getId())) {
+                continue;
+            }
+            boolean isCore = t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3);
+            if ("SURVIVAL".equals(effMode) && !isCore) {
+                continue;
+            }
+            rawMinutes += estimateTopicStudyMinutes(t, effMode);
+            unfinishedCount++;
+        }
+
+        // total time = review minutes / review share (Theory 0.8, Mixed 0.5, Problem-solving 0.3)
+        // plus any pending incomplete practice/redo-mistakes tasks scheduled before the exam
+        CourseType cType = course.getEffectiveCourseType();
+        double reviewShare = switch (cType) {
+            case PROBLEM_SOLVING -> 0.3;
+            case MIXED -> 0.5;
+            case THEORY -> 0.8;
+        };
+        int pendingPracticeMinutes = 0;
+        List<StudyPlan> activePlans = studyPlanRepository.findAllByStudentIdAndCourseIdOrderByExamDateAsc(userId, courseId);
+        for (StudyPlan sp : activePlans) {
+            if (Boolean.TRUE.equals(sp.getArchived())) continue;
+            for (PlanTask pt : planTaskRepository.findByStudyPlanId(sp.getId())) {
+                if (Boolean.TRUE.equals(pt.getIsCompleted())) continue;
+                String tType = pt.getTaskType() != null ? pt.getTaskType().toUpperCase() : "STUDY";
+                if ("REDO_MISTAKES".equals(tType) || "PRACTICE_SET".equals(tType) || "TIMED_MOCK_EXAM".equals(tType)) {
+                    pendingPracticeMinutes += (pt.getMinutes() != null && pt.getMinutes() > 0 ? pt.getMinutes() : 25);
+                }
+            }
+        }
+
+        int totalMinutes = (int) Math.ceil(rawMinutes / reviewShare) + pendingPracticeMinutes;
+
+        int studyDays = 0;
+        long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(effectiveToday, examDate);
+        LocalDate lastStudyDate = daysBetween == 0 ? effectiveToday : examDate.minusDays(1);
+        if (daysBetween == 0) {
+            studyDays = 1;
+        } else if (daysBetween <= 3) {
+            studyDays = (int) daysBetween;
+        } else {
+            for (LocalDate d = effectiveToday; !d.isAfter(lastStudyDate); d = d.plusDays(1)) {
+                int pyWeekday = d.getDayOfWeek().getValue() - 1; // 0=Mon..6=Sun
+                if (!restSet.contains(pyWeekday)) {
+                    studyDays++;
+                }
+            }
+        }
+
+        Map<String, Integer> otherLoadByDate = computeExistingLoadByDate(userId, null, examDate, effectiveToday, lastStudyDate);
+        int maxOtherDaily = otherLoadByDate.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+
+        if (studyDays <= 0) {
+            return new AutoDailyTimeEstimate(totalMinutes, 0, 0, true, true, unfinishedCount, rawMinutes, reviewShare, maxOtherDaily);
+        }
+
+        int rawDaily = (int) Math.ceil((double) totalMinutes / studyDays);
+        int dailyMinutes = Math.max(15, (int) (Math.ceil(rawDaily / 5.0) * 5));
+        boolean exceedsMax = (dailyMinutes + maxOtherDaily) > 480;
+        return new AutoDailyTimeEstimate(totalMinutes, studyDays, dailyMinutes, exceedsMax, false, unfinishedCount, rawMinutes, reviewShare, maxOtherDaily);
+    }
+
+    private Map<String, Integer> computeExistingLoadByDate(
+            Long userId,
+            Long excludePlanId,
+            LocalDate currentExamDate,
+            LocalDate fromDate,
+            LocalDate toDate) {
+        Map<String, Integer> load = new HashMap<>();
+        if (userId == null || fromDate == null || toDate == null || toDate.isBefore(fromDate)) {
+            return load;
+        }
+        List<StudyPlan> allPlans = studyPlanRepository.findByStudentId(userId);
+        // Nearest exams get priority on the 8h/day combined cap
+        allPlans.sort((a, b) -> {
+            LocalDate da = a.getExamDate() != null ? a.getExamDate() : LocalDate.MAX;
+            LocalDate db = b.getExamDate() != null ? b.getExamDate() : LocalDate.MAX;
+            return da.compareTo(db);
+        });
+        for (StudyPlan sp : allPlans) {
+            if (Boolean.TRUE.equals(sp.getArchived())) continue;
+            if (excludePlanId != null && excludePlanId.equals(sp.getId())) continue;
+            // Only reserve capacity for other plans whose exam is on or before the target exam
+            if (currentExamDate != null && sp.getExamDate() != null && sp.getExamDate().isAfter(currentExamDate)) {
+                continue;
+            }
+            for (PlanTask pt : planTaskRepository.findByStudyPlanId(sp.getId())) {
+                if (Boolean.TRUE.equals(pt.getIsCompleted())) continue;
+                LocalDate d = pt.getScheduledDate();
+                if (d != null && !d.isBefore(fromDate) && !d.isAfter(toDate)) {
+                    int mins = pt.getMinutes() != null && pt.getMinutes() > 0 ? pt.getMinutes() : 15;
+                    load.merge(d.toString(), mins, Integer::sum);
+                }
+            }
+        }
+        return load;
+    }
+
+    private double resolveAndValidateDailyHours(
+            Double requestedDailyHours,
+            Double persistedDailyHours,
+            Boolean autoDailyTime,
+            Long courseId,
+            Long userId,
+            LocalDate examDate,
+            LocalDate effectiveToday,
+            List<Long> selectedTopicIds,
+            List<Integer> restWeekdays,
+            String mode) {
+        if (Boolean.TRUE.equals(autoDailyTime)) {
+            AutoDailyTimeEstimate est = estimateAutoDailyTime(
+                    courseId, userId, examDate, effectiveToday, selectedTopicIds, restWeekdays, mode
+            );
+            int maxAllowedMinutes = Math.max(15, 480 - Math.max(0, est.otherPlansDailyMinutes()));
+            int targetMinutes = est.zeroStudyDays()
+                    ? maxAllowedMinutes
+                    : Math.min(maxAllowedMinutes, Math.max(15, est.dailyMinutes()));
+            return Math.round((targetMinutes / 60.0) * 100.0) / 100.0;
+        }
+        double eff = requestedDailyHours != null
+                ? requestedDailyHours
+                : (persistedDailyHours != null ? persistedDailyHours : 2.0);
+        if (eff < 0.25 || eff > 8.0) {
+            throw new BadRequestException("Daily study time must be between 15 minutes (0.25h) and 8 hours (8.0h).");
+        }
+        return eff;
     }
 
     @Transactional
@@ -631,8 +858,25 @@ public class CourseService {
 
     @Transactional
     public PlanResponseData joinChallenge(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours) {
-        if (examDate == null || !examDate.isAfter(LocalDate.now())) {
-            throw new BadRequestException("Exam date must be in the future.");
+        return joinChallenge(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, null);
+    }
+
+    @Transactional
+    public PlanResponseData joinChallenge(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, String examType) {
+        return joinChallenge(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, examType, false);
+    }
+
+    @Transactional
+    public PlanResponseData joinChallenge(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, String examType, Boolean autoDailyTime) {
+        return joinChallenge(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, examType, autoDailyTime, null);
+    }
+
+    @Transactional
+    public PlanResponseData joinChallenge(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, String examType, Boolean autoDailyTime, LocalDate clientToday) {
+        String normExamType = normalizeExamType(examType);
+        LocalDate effectiveToday = resolveEffectiveToday(clientToday);
+        if (examDate == null || examDate.isBefore(effectiveToday)) {
+            throw new BadRequestException("Exam date cannot be in the past.");
         }
 
         List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, null);
@@ -648,8 +892,8 @@ public class CourseService {
             throw new ResourceNotReadyException("Course syllabus is not ready yet.", "SYLLABUS_NOT_READY");
         }
 
-        if (studyPlanRepository.findByStudentIdAndCourseId(userId, courseId).isPresent()) {
-            throw new DuplicateResourceException("You have already joined this course and generated a plan.", "ALREADY_JOINED");
+        if (studyPlanRepository.findByStudentIdAndCourseIdAndExamTypeIgnoreCase(userId, courseId, normExamType).isPresent()) {
+            throw new DuplicateResourceException("You already have a study plan for this exam.", "ALREADY_JOINED");
         }
 
         Student student = studentRepository.findById(userId)
@@ -684,13 +928,18 @@ public class CourseService {
             throw new ResourceNotFoundException("This course has no syllabus chapters or topics yet. Please upload the syllabus first.", "NO_TOPICS");
         }
 
-        double effDailyHours = dailyHours != null ? dailyHours : 2.0;
         String effMode = mode != null && !mode.isBlank() ? mode.toUpperCase() : "NORMAL";
-        int bufferDays = 3;
+        double effDailyHours = resolveAndValidateDailyHours(
+                dailyHours, null, autoDailyTime, courseId, userId, examDate, effectiveToday, selectedTopicIds, restWeekdays, effMode
+        );
+        long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(effectiveToday, examDate);
+        int bufferDays = daysBetween <= 3 ? 0 : 3;
 
         // 1. Generate Plan first (validates & computes full schedule)
+        LocalDate loadEnd = examDate.equals(effectiveToday) ? effectiveToday : examDate.minusDays(1);
+        Map<String, Integer> existingLoad = computeExistingLoadByDate(userId, null, examDate, effectiveToday, loadEnd);
         GeneratePlanRequest request = GeneratePlanRequest.builder()
-                .startDate(LocalDate.now())
+                .startDate(effectiveToday)
                 .examDate(examDate)
                 .topics(topics)
                 .dailyHours(effDailyHours)
@@ -700,19 +949,27 @@ public class CourseService {
                 .bufferDaysBeforeExam(bufferDays)
                 .reviewRatio(0.2)
                 .courseId(courseId)
+                .courseType(course.getEffectiveCourseType().name())
+                .existingLoadByDate(existingLoad)
+                .practiceFiles(buildPracticeFilePlanInputs(course.getId()))
                 .build();
 
         PlanResponseData data = studyPlanService.generatePlan(request, course.getId(), course.getName());
 
         // 2. Save StudyPlan with full configuration & summary metadata
+        List<Long> persistedTopicIds = (selectedTopicIds != null && !selectedTopicIds.isEmpty())
+                ? selectedTopicIds
+                : syllabusTopics.stream().map(Topic::getId).collect(Collectors.toList());
         StudyPlan studyPlan = StudyPlan.builder()
                 .student(student)
                 .course(course)
+                .examType(normExamType)
                 .examDate(examDate)
                 .mode(data.summary() != null && data.summary().mode() != null ? data.summary().mode() : effMode)
                 .dailyHours(effDailyHours)
                 .restWeekdays(formatRestWeekdays(restWeekdays))
                 .weekdayHoursJson(weekdayHours != null ? writeJson(weekdayHours) : null)
+                .selectedTopicIdsJson(writeJson(persistedTopicIds))
                 .bufferDays(bufferDays)
                 .studyDays(data.summary() != null ? data.summary().studyDays() : null)
                 .capacityMinutes(data.summary() != null ? data.summary().capacityMinutes() : null)
@@ -725,12 +982,12 @@ public class CourseService {
             student.getEnrolledCourses().add(course);
             studentRepository.save(student);
         }
-        syncExamDate(student, course.getName(), examDate);
+        syncExamDate(student, course.getName(), examDate, normExamType);
 
         // 3. Persist PlanTasks with full task metadata
         savePlanTasks(studyPlan, data, Map.of());
 
-        return getPlan(courseId, userId);
+        return getPlan(courseId, userId, normExamType);
     }
 
     @Transactional
@@ -755,8 +1012,25 @@ public class CourseService {
 
     @Transactional
     public PlanResponseData regeneratePlan(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, Boolean clearWeekdayHours) {
-        if (examDate == null || !examDate.isAfter(LocalDate.now())) {
-            throw new BadRequestException("Exam date must be in the future.");
+        return regeneratePlan(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, clearWeekdayHours, false, null);
+    }
+
+    @Transactional
+    public PlanResponseData regeneratePlan(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, Boolean clearWeekdayHours, Boolean prioritizeHardTopics, LocalDate clientToday) {
+        return regeneratePlan(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, clearWeekdayHours, prioritizeHardTopics, clientToday, null);
+    }
+
+    @Transactional
+    public PlanResponseData regeneratePlan(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, Boolean clearWeekdayHours, Boolean prioritizeHardTopics, LocalDate clientToday, String examType) {
+        return regeneratePlan(courseId, userId, examDate, dailyHours, mode, selectedTopicIds, requestedRestWeekdays, requestedWeekdayHours, clearWeekdayHours, prioritizeHardTopics, clientToday, examType, false);
+    }
+
+    @Transactional
+    public PlanResponseData regeneratePlan(Long courseId, Long userId, LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> requestedRestWeekdays, Map<Integer, Double> requestedWeekdayHours, Boolean clearWeekdayHours, Boolean prioritizeHardTopics, LocalDate clientToday, String examType, Boolean autoDailyTime) {
+        String normExamType = normalizeExamType(examType);
+        LocalDate effectiveToday = resolveEffectiveToday(clientToday);
+        if (examDate == null || examDate.isBefore(effectiveToday)) {
+            throw new BadRequestException("Exam date cannot be in the past.");
         }
 
         Course course = courseRepository.findById(courseId)
@@ -772,21 +1046,26 @@ public class CourseService {
         Student student = studentRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
-        // Fetch existing StudyPlan or create new one
-        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId)
+        // Fetch existing StudyPlan for this exam type or create new one
+        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseIdAndExamTypeIgnoreCase(userId, courseId, normExamType)
                 .orElseGet(() -> StudyPlan.builder()
                         .student(student)
                         .course(course)
+                        .examType(normExamType)
                         .examDate(examDate)
                         .build());
 
         List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, studyPlan.getRestWeekdays());
         Map<Integer, Double> weekdayHours = resolveAndValidateWeekdayHours(requestedWeekdayHours, studyPlan.getWeekdayHoursJson(), clearWeekdayHours);
-        double effDailyHours = dailyHours != null ? dailyHours : (studyPlan.getDailyHours() != null ? studyPlan.getDailyHours() : 2.0);
         String effMode = mode != null && !mode.isBlank() ? mode.toUpperCase() : (studyPlan.getMode() != null ? studyPlan.getMode() : "NORMAL");
-        int bufferDays = 3;
+        double effDailyHours = resolveAndValidateDailyHours(
+                dailyHours, studyPlan.getDailyHours(), autoDailyTime, courseId, userId, examDate, effectiveToday,
+                selectedTopicIds, restWeekdays, effMode
+        );
+        long regenDaysBetween = java.time.temporal.ChronoUnit.DAYS.between(effectiveToday, examDate);
+        int bufferDays = regenDaysBetween <= 3 ? 0 : 3;
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = effectiveToday;
 
         // Preserve completed tasks and sum completed STUDY minutes per topic
         List<PlanTask> existingTasks = studyPlan.getId() != null
@@ -821,9 +1100,13 @@ public class CourseService {
         Set<Long> courseTopicIds = syllabusTopics.stream().map(Topic::getId).collect(Collectors.toSet());
         Map<Long, Double> quizScores = computeTopicQuizScores(userId, courseTopicIds);
 
+        List<Long> effectiveSelectedIds = (selectedTopicIds != null && !selectedTopicIds.isEmpty())
+                ? selectedTopicIds
+                : readLongList(studyPlan.getSelectedTopicIdsJson());
         List<Topic> filteredSyllabus = syllabusTopics.stream()
-                .filter(t -> selectedTopicIds == null || selectedTopicIds.isEmpty() || selectedTopicIds.contains(t.getId()))
+                .filter(t -> effectiveSelectedIds == null || effectiveSelectedIds.isEmpty() || effectiveSelectedIds.contains(t.getId()))
                 .collect(Collectors.toList());
+        List<Long> persistedSelectedIds = filteredSyllabus.stream().map(Topic::getId).collect(Collectors.toList());
 
         if (filteredSyllabus.isEmpty()) {
             throw new ResourceNotFoundException("This course has no syllabus chapters or topics yet. Please upload the syllabus first.", "NO_TOPICS");
@@ -884,12 +1167,15 @@ public class CourseService {
             planTaskRepository.deleteAll(tasksToDelete);
         }
 
+        studyPlan.setExamType(normExamType);
         studyPlan.setExamDate(examDate);
         studyPlan.setMode(effMode);
         studyPlan.setDailyHours(effDailyHours);
         studyPlan.setRestWeekdays(formatRestWeekdays(restWeekdays));
         studyPlan.setWeekdayHoursJson(weekdayHours != null ? writeJson(weekdayHours) : null);
+        studyPlan.setSelectedTopicIdsJson(writeJson(persistedSelectedIds));
         studyPlan.setBufferDays(bufferDays);
+        studyPlan.setArchived(false);
 
         if (remainingTopics.isEmpty()) {
             rescheduleRetainedReviews(retainedReviewTasks, List.of(), completedTasks, today, examDate, effDailyHours, restWeekdays, weekdayHours);
@@ -901,12 +1187,13 @@ public class CourseService {
                 student.getEnrolledCourses().add(course);
                 studentRepository.save(student);
             }
-            syncExamDate(student, course.getName(), examDate);
-            return getPlan(courseId, userId);
+            syncExamDate(student, course.getName(), examDate, normExamType);
+            return getPlan(courseId, userId, normExamType);
         }
 
+        Map<String, Integer> existingLoad = computeExistingLoadByDate(userId, studyPlan.getId(), examDate, effectiveToday, examDate.minusDays(1));
         GeneratePlanRequest request = GeneratePlanRequest.builder()
-                .startDate(today)
+                .startDate(effectiveToday)
                 .examDate(examDate)
                 .topics(remainingTopics)
                 .dailyHours(effDailyHours)
@@ -917,6 +1204,10 @@ public class CourseService {
                 .reviewRatio(0.2)
                 .courseId(courseId)
                 .completedTodayMinutes(completedTodayMinutes)
+                .prioritizeHardTopics(Boolean.TRUE.equals(prioritizeHardTopics))
+                .courseType(course.getEffectiveCourseType().name())
+                .existingLoadByDate(existingLoad)
+                .practiceFiles(buildPracticeFilePlanInputs(course.getId()))
                 .build();
 
         PlanResponseData data = studyPlanService.generatePlan(request, course.getId(), course.getName());
@@ -937,15 +1228,15 @@ public class CourseService {
             student.getEnrolledCourses().add(course);
             studentRepository.save(student);
         }
-        syncExamDate(student, course.getName(), examDate);
+        syncExamDate(student, course.getName(), examDate, normExamType);
 
         List<PlanTask> savedTasks = savePlanTasks(studyPlan, data, xpAwardedCountByTopic);
         rescheduleRetainedReviews(retainedReviewTasks, savedTasks, completedTasks, today, examDate, effDailyHours, restWeekdays, weekdayHours);
 
-        log.info("Successfully regenerated study plan for course '{}' (ID: {}) preserving {} completed tasks, {} review tasks, and adding {} remaining tasks",
-                course.getName(), course.getId(), completedTasks.size(), retainedReviewTasks.size(), savedTasks.size());
+        log.info("Successfully regenerated study plan ({}) for course '{}' (ID: {}) preserving {} completed tasks, {} review tasks, and adding {} remaining tasks",
+                normExamType, course.getName(), course.getId(), completedTasks.size(), retainedReviewTasks.size(), savedTasks.size());
 
-        return getPlan(courseId, userId);
+        return getPlan(courseId, userId, normExamType);
     }
 
     @Transactional
@@ -1025,10 +1316,11 @@ public class CourseService {
             }
         }
 
-        // Sync matching incomplete study-plan tasks & optionally schedule follow-up review
+        // Sync matching incomplete study-plan tasks across all non-archived plans for this course & optionally schedule follow-up review
         String scheduledReviewDate = null;
-        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId).orElse(null);
-        if (studyPlan != null) {
+        List<StudyPlan> coursePlans = studyPlanRepository.findAllByStudentIdAndCourseIdOrderByExamDateAsc(userId, courseId);
+        for (StudyPlan studyPlan : coursePlans) {
+            if (Boolean.TRUE.equals(studyPlan.getArchived())) continue;
             List<PlanTask> planTasks = planTaskRepository.findByStudyPlanId(studyPlan.getId());
             LocalDateTime now = LocalDateTime.now();
             for (PlanTask pt : planTasks) {
@@ -1087,7 +1379,9 @@ public class CourseService {
                         .xpAwarded(false)
                         .build();
                 planTaskRepository.save(followUp);
-                scheduledReviewDate = chosen.toString();
+                if (scheduledReviewDate == null) {
+                    scheduledReviewDate = chosen.toString();
+                }
             }
         }
 
@@ -1101,7 +1395,12 @@ public class CourseService {
 
     @Transactional
     public PlanResponseData migrateCompletedTasks(Long courseId, Long userId, List<String> completedKeys) {
-        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId)
+        return migrateCompletedTasks(courseId, userId, completedKeys, null);
+    }
+
+    @Transactional
+    public PlanResponseData migrateCompletedTasks(Long courseId, Long userId, List<String> completedKeys, String examType) {
+        StudyPlan studyPlan = resolveStudyPlan(userId, courseId, examType)
                 .orElseThrow(() -> new ResourceNotFoundException("You have not joined this course.", "NOT_JOINED"));
 
         if (completedKeys != null && !completedKeys.isEmpty()) {
@@ -1136,34 +1435,91 @@ public class CourseService {
             }
         }
 
-        return getPlan(courseId, userId);
+        return getPlan(courseId, userId, studyPlan.getExamType());
     }
 
     @Transactional
     public PlanResponseData rescheduleRemainingPlan(Long courseId, Long userId) {
-        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId)
+        return rescheduleRemainingPlan(courseId, userId, null, null, null);
+    }
+
+    @Transactional
+    public PlanResponseData rescheduleRemainingPlan(Long courseId, Long userId, LocalDate newExamDate, LocalDate clientToday) {
+        return rescheduleRemainingPlan(courseId, userId, newExamDate, clientToday, null);
+    }
+
+    @Transactional
+    public PlanResponseData rescheduleRemainingPlan(Long courseId, Long userId, LocalDate newExamDate, LocalDate clientToday, String examType) {
+        StudyPlan studyPlan = resolveStudyPlan(userId, courseId, examType)
                 .orElseThrow(() -> new ResourceNotFoundException("You have not joined this course.", "NOT_JOINED"));
 
-        if (studyPlan.getExamDate() == null || !studyPlan.getExamDate().isAfter(LocalDate.now())) {
+        LocalDate effectiveToday = clientToday != null ? clientToday : LocalDate.now();
+        LocalDate targetExamDate = newExamDate != null ? newExamDate : studyPlan.getExamDate();
+
+        if (targetExamDate == null || !targetExamDate.isAfter(effectiveToday)) {
             throw new BadRequestException("Exam date must be in the future to reschedule. Please update your exam date first.");
         }
+
+        List<Long> storedTopicIds = readLongList(studyPlan.getSelectedTopicIdsJson());
 
         return regeneratePlan(
                 courseId,
                 userId,
-                studyPlan.getExamDate(),
+                targetExamDate,
                 studyPlan.getDailyHours(),
                 studyPlan.getMode(),
-                null,
+                storedTopicIds.isEmpty() ? null : storedTopicIds,
                 parseRestWeekdays(studyPlan.getRestWeekdays()),
-                readWeekdayHours(studyPlan.getWeekdayHoursJson())
+                readWeekdayHours(studyPlan.getWeekdayHoursJson()),
+                false,
+                false,
+                effectiveToday,
+                studyPlan.getExamType()
         );
+    }
+
+    @Transactional
+    public PlanResponseData archivePlan(Long courseId, Long userId) {
+        return archivePlan(courseId, userId, null);
+    }
+
+    @Transactional
+    public PlanResponseData archivePlan(Long courseId, Long userId, String examType) {
+        StudyPlan studyPlan = resolveStudyPlan(userId, courseId, examType)
+                .orElseThrow(() -> new ResourceNotFoundException("You have not joined this course.", "NOT_JOINED"));
+        studyPlan.setArchived(true);
+        studyPlanRepository.save(studyPlan);
+        return toPlanResponseData(studyPlan);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PlanResponseData> getPlans(Long courseId, Long userId) {
+        return studyPlanRepository.findAllByStudentIdAndCourseIdOrderByExamDateAsc(userId, courseId)
+                .stream()
+                .map(this::toPlanResponseData)
+                .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public PlanResponseData getPlan(Long courseId, Long userId) {
-        StudyPlan studyPlan = studyPlanRepository.findByStudentIdAndCourseId(userId, courseId)
+        return getPlan(courseId, userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PlanResponseData getPlan(Long courseId, Long userId, String examType) {
+        StudyPlan studyPlan = resolveStudyPlan(userId, courseId, examType)
                 .orElseThrow(() -> new ResourceNotFoundException("You have not joined this course.", "NOT_JOINED"));
+        return toPlanResponseData(studyPlan);
+    }
+
+    private java.util.Optional<StudyPlan> resolveStudyPlan(Long userId, Long courseId, String examType) {
+        if (examType != null && !examType.isBlank()) {
+            return studyPlanRepository.findByStudentIdAndCourseIdAndExamTypeIgnoreCase(userId, courseId, normalizeExamType(examType));
+        }
+        return studyPlanRepository.findFirstByStudentIdAndCourseIdOrderByExamDateAsc(userId, courseId);
+    }
+
+    private PlanResponseData toPlanResponseData(StudyPlan studyPlan) {
 
         List<PlanTask> planTasks = planTaskRepository.findByStudyPlanId(studyPlan.getId());
         planTasks.sort((a, b) -> {
@@ -1202,6 +1558,20 @@ public class CourseService {
         }
         boolean feasible = studyPlan.getFeasible() != null ? studyPlan.getFeasible() : skippedTopics.isEmpty();
 
+        CourseType cType = studyPlan.getCourse() != null ? studyPlan.getCourse().getEffectiveCourseType() : CourseType.THEORY;
+        List<PracticeAttempt> attempts = (studyPlan.getStudent() != null && studyPlan.getCourse() != null)
+                ? practiceAttemptRepository.findByStudentIdAndCourseIdOrderByLoggedAtDesc(studyPlan.getStudent().getId(), studyPlan.getCourse().getId())
+                : List.of();
+        int practiceTotalAttempts = attempts.size();
+        Double practiceAccuracyPct = attempts.isEmpty()
+                ? null
+                : Math.round((attempts.stream().mapToDouble(PracticeAttempt::getScorePct).average().orElse(0.0)) * 10.0) / 10.0;
+        int masteredTopicsCount = (int) attempts.stream()
+                .filter(a -> a.getTopicId() != null && a.getScorePct() != null && a.getScorePct() > 85.0)
+                .map(PracticeAttempt::getTopicId)
+                .distinct()
+                .count();
+
         PlanSummary summary = new PlanSummary(
                 mode,
                 studyDays,
@@ -1210,8 +1580,15 @@ public class CourseService {
                 plannedTopics,
                 skippedTopics.size(),
                 feasible,
-                warnings
+                warnings,
+                Boolean.TRUE.equals(studyPlan.getArchived()),
+                cType.name(),
+                practiceTotalAttempts,
+                practiceAccuracyPct,
+                masteredTopicsCount
         );
+        String normExamType = normalizeExamType(studyPlan.getExamType());
+        List<Long> selectedTopicIds = readLongList(studyPlan.getSelectedTopicIdsJson());
         return new PlanResponseData(
                 tasks,
                 skippedTopics,
@@ -1219,7 +1596,10 @@ public class CourseService {
                 studyPlan.getExamDate(),
                 studyPlan.getDailyHours(),
                 parseRestWeekdays(studyPlan.getRestWeekdays()),
-                readWeekdayHours(studyPlan.getWeekdayHoursJson())
+                readWeekdayHours(studyPlan.getWeekdayHoursJson()),
+                studyPlan.getId(),
+                normExamType,
+                selectedTopicIds
         );
     }
 
@@ -1253,7 +1633,12 @@ public class CourseService {
                 subtopics,
                 Boolean.TRUE.equals(pt.getIsCompleted()),
                 pt.getCompletedAt(),
-                xpFlag
+                xpFlag,
+                pt.getPracticeScorePct(),
+                pt.getPracticeFileId(),
+                pt.getPracticeFileName(),
+                pt.getQuestionStart(),
+                pt.getQuestionEnd()
         );
     }
 
@@ -1303,8 +1688,8 @@ public class CourseService {
             if (day == null || day < 0 || day > 6) {
                 throw new BadRequestException("Weekday hours keys must be between 0 (Monday) and 6 (Sunday).");
             }
-            if (hrs == null || hrs < 0.0 || hrs > 12.0) {
-                throw new BadRequestException("Weekday hours values must be between 0.0 and 12.0.");
+            if (hrs == null || hrs < 0.0 || hrs > 8.0 || (hrs > 0.0 && hrs < 0.25)) {
+                throw new BadRequestException("Weekday hours must be 0 (rest) or between 15 minutes (0.25h) and 8 hours (8.0h).");
             }
             validated.put(day, hrs);
         }
@@ -1347,6 +1732,10 @@ public class CourseService {
                             .minutes(task.minutes() > 0 ? task.minutes() : 30)
                             .description(task.description())
                             .subtopicsJson(writeJson(task.subtopics() != null ? task.subtopics() : List.of()))
+                            .practiceFileId(task.practiceFileId())
+                            .practiceFileName(task.practiceFileName())
+                            .questionStart(task.questionStart())
+                            .questionEnd(task.questionEnd())
                             .build();
                     planTasks.add(planTask);
                 } catch (NumberFormatException e) {
@@ -1381,14 +1770,14 @@ public class CourseService {
             boolean isRest = (restWeekdays != null && restWeekdays.contains(pyWeekday)) || hrs <= 0.0;
             if (!isRest) {
                 validDates.add(d);
-                int cap = (int) Math.ceil((Math.max(0.5, hrs) * 60.0) / 5.0) * 5;
+                int cap = (int) Math.ceil((Math.max(0.25, hrs) * 60.0) / 5.0) * 5;
                 capByDate.put(d, cap);
             }
         }
         if (validDates.isEmpty()) {
             LocalDate fallbackDate = !end.isBefore(today) ? end : today;
             validDates.add(fallbackDate);
-            capByDate.put(fallbackDate, (int) Math.ceil((Math.max(0.5, dailyHours) * 60.0) / 5.0) * 5);
+            capByDate.put(fallbackDate, (int) Math.ceil((Math.max(0.25, dailyHours) * 60.0) / 5.0) * 5);
         }
 
         Set<LocalDate> validDateSet = new HashSet<>(validDates);
@@ -1539,21 +1928,374 @@ public class CourseService {
             return List.of();
         }
     }
-    private void syncExamDate(Student student, String courseName, LocalDate examDate) {
+    private List<Long> readLongList(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Long>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private String normalizeExamType(String raw) {
+        if (raw == null || raw.isBlank()) return "FINAL";
+        String upper = raw.trim().toUpperCase();
+        if (upper.startsWith("FIRST")) return "FIRST";
+        if (upper.startsWith("SECOND")) return "SECOND";
+        if (upper.startsWith("MID")) return "MID";
+        if (upper.startsWith("FINAL")) return "FINAL";
+        throw new BadRequestException("Exam type must be First, Second, Mid, or Final.");
+    }
+
+    private String formatExamLabel(String normExamType) {
+        return switch (normalizeExamType(normExamType)) {
+            case "FIRST" -> "First";
+            case "SECOND" -> "Second";
+            case "MID" -> "Mid";
+            default -> "Final";
+        };
+    }
+
+    private void syncExamDate(Student student, String courseName, LocalDate examDate, String examType) {
         if (student == null || courseName == null || examDate == null) return;
         try {
-            var existingExam = examRepository.findFirstByStudentIdAndCourseIgnoreCase(student.getId(), courseName.trim());
-            Exam exam = existingExam.orElseGet(() -> Exam.builder()
+            String normType = normalizeExamType(examType);
+            String label = formatExamLabel(normType);
+            List<Exam> studentExams = examRepository.findByStudentIdOrderByDateAsc(student.getId());
+            Exam matching = studentExams.stream()
+                    .filter(e -> e.getCourse() != null && e.getCourse().trim().equalsIgnoreCase(courseName.trim()))
+                    .filter(e -> {
+                        try {
+                            return normalizeExamType(e.getType()).equals(normType);
+                        } catch (Exception ex) {
+                            return false;
+                        }
+                    })
+                    .findFirst()
+                    .orElse(null);
+
+            Exam exam = matching != null ? matching : Exam.builder()
                     .student(student)
                     .uploaderName(student.getFullName() != null && !student.getFullName().isBlank() ? student.getFullName() : student.getEmail())
                     .course(courseName.trim())
-                    .type("Final Exam")
-                    .build());
+                    .type(label)
+                    .build();
+            exam.setType(label);
             exam.setDate(examDate);
             examRepository.save(exam);
-            log.info("Synchronized Exam date for student '{}' course '{}' to {}", student.getId(), courseName, examDate);
+            log.info("Synchronized {} Exam date for student '{}' course '{}' to {}", label, student.getId(), courseName, examDate);
         } catch (Exception e) {
             log.warn("Non-fatal: could not sync Exam record for course {}: {}", courseName, e.getMessage());
         }
+    }
+
+    // ─── Practice Files (Problem Sheets & Past Exams) ─────────────────────────
+
+    public record PracticeFileDto(
+            Long id,
+            Long courseId,
+            String title,
+            String fileType,
+            String fileName,
+            List<Long> linkedTopicIds,
+            Integer questionCount,
+            LocalDateTime uploadedAt
+    ) {}
+
+    private PracticeFileDto toPracticeFileDto(PracticeFile pf) {
+        return new PracticeFileDto(
+                pf.getId(),
+                pf.getCourseId(),
+                pf.getTitle(),
+                pf.getFileType(),
+                pf.getFileName(),
+                readLongList(pf.getLinkedTopicIdsJson()),
+                pf.getQuestionCount(),
+                pf.getUploadedAt()
+        );
+    }
+
+    private List<PracticeFilePlanInput> buildPracticeFilePlanInputs(Long courseId) {
+        if (courseId == null) return List.of();
+        return practiceFileRepository.findByCourseIdOrderByUploadedAtDesc(courseId).stream()
+                .map(pf -> {
+                    List<String> linked = readLongList(pf.getLinkedTopicIdsJson()).stream()
+                            .map(String::valueOf)
+                            .collect(Collectors.toList());
+                    int qc = (pf.getQuestionCount() != null && pf.getQuestionCount() > 0)
+                            ? pf.getQuestionCount()
+                            : estimatePracticeQuestionCount(pf.getContent(), pf.getFileType());
+                    return PracticeFilePlanInput.builder()
+                            .id(pf.getId())
+                            .title(pf.getTitle())
+                            .fileName(pf.getFileName())
+                            .fileType(pf.getFileType())
+                            .questionCount(qc)
+                            .linkedTopicIds(linked)
+                            .build();
+                })
+                .collect(Collectors.toList());
+    }
+
+    private int estimatePracticeQuestionCount(byte[] bytes, String fileType) {
+        if (bytes == null || bytes.length == 0) {
+            return "PAST_EXAM".equalsIgnoreCase(fileType) ? 15 : 10;
+        }
+        String text = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+        java.util.regex.Matcher qMatcher = java.util.regex.Pattern
+                .compile("(?im)(?:^|[\\r\\n])\\s*(?:Q(?:uestion)?\\s*#?(\\d{1,3})[.):]?|(\\d{1,3})[.)])\\s+")
+                .matcher(text);
+        int maxQ = 0;
+        int hits = 0;
+        while (qMatcher.find()) {
+            String g = qMatcher.group(1) != null ? qMatcher.group(1) : qMatcher.group(2);
+            try {
+                int num = Integer.parseInt(g);
+                if (num >= 1 && num <= 200) {
+                    maxQ = Math.max(maxQ, num);
+                    hits++;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        if (hits >= 2 && maxQ >= 2) {
+            return maxQ;
+        }
+        java.util.regex.Matcher pageMatcher = java.util.regex.Pattern
+                .compile("/Type\\s*/Page(?![sA-Za-z0-9])")
+                .matcher(text);
+        int pages = 0;
+        while (pageMatcher.find()) {
+            pages++;
+        }
+        if (pages > 0) {
+            int perPage = "PAST_EXAM".equalsIgnoreCase(fileType) ? 4 : 3;
+            return Math.max(5, Math.min(100, pages * perPage));
+        }
+        return "PAST_EXAM".equalsIgnoreCase(fileType) ? 15 : 10;
+    }
+
+    @Transactional(readOnly = true)
+    public List<PracticeFileDto> getPracticeFiles(Long courseId) {
+        return practiceFileRepository.findByCourseIdOrderByUploadedAtDesc(courseId).stream()
+                .map(this::toPracticeFileDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public PracticeFileDto uploadPracticeFile(
+            Long courseId,
+            Long userId,
+            MultipartFile file,
+            String title,
+            String fileType,
+            List<Long> linkedTopicIds,
+            Integer questionCount) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        if (file == null || file.isEmpty()) {
+            throw new BadRequestException("Practice file cannot be empty.");
+        }
+        String rawName = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "practice.pdf";
+        String normFileType = (fileType != null && fileType.trim().toUpperCase().contains("EXAM"))
+                ? "PAST_EXAM"
+                : "PROBLEM_SHEET";
+        String cleanTitle = (title != null && !title.isBlank())
+                ? title.trim()
+                : rawName.replaceFirst("\\.[^.]+$", "");
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception e) {
+            throw new BadRequestException("Could not read uploaded file bytes.");
+        }
+
+        int resolvedQuestionCount = (questionCount != null && questionCount > 0)
+                ? questionCount
+                : estimatePracticeQuestionCount(bytes, normFileType);
+
+        PracticeFile entity = PracticeFile.builder()
+                .courseId(course.getId())
+                .studentId(userId)
+                .title(cleanTitle)
+                .fileType(normFileType)
+                .fileName(rawName)
+                .contentType(file.getContentType() != null ? file.getContentType() : "application/pdf")
+                .content(bytes)
+                .linkedTopicIdsJson(writeJson(linkedTopicIds != null ? linkedTopicIds : List.of()))
+                .questionCount(resolvedQuestionCount)
+                .uploadedAt(LocalDateTime.now())
+                .build();
+        entity = practiceFileRepository.save(entity);
+        return toPracticeFileDto(entity);
+    }
+
+    @Transactional
+    public PracticeFileDto updatePracticeFile(
+            Long courseId,
+            Long fileId,
+            String title,
+            String fileType,
+            List<Long> linkedTopicIds) {
+        PracticeFile pf = practiceFileRepository.findByIdAndCourseId(fileId, courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Practice file not found"));
+        if (title != null && !title.isBlank()) {
+            pf.setTitle(title.trim());
+        }
+        if (fileType != null && !fileType.isBlank()) {
+            pf.setFileType(fileType.trim().toUpperCase().contains("EXAM") ? "PAST_EXAM" : "PROBLEM_SHEET");
+        }
+        if (linkedTopicIds != null) {
+            pf.setLinkedTopicIdsJson(writeJson(linkedTopicIds));
+        }
+        pf = practiceFileRepository.save(pf);
+        return toPracticeFileDto(pf);
+    }
+
+    @Transactional(readOnly = true)
+    public PracticeFile getPracticeFileBlob(Long courseId, Long fileId) {
+        return practiceFileRepository.findByIdAndCourseId(fileId, courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Practice file not found"));
+    }
+
+    @Transactional
+    public void deletePracticeFile(Long courseId, Long fileId) {
+        PracticeFile pf = practiceFileRepository.findByIdAndCourseId(fileId, courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Practice file not found"));
+        practiceFileRepository.delete(pf);
+    }
+
+    // ─── Practice Result Logging & Adaptive Follow-Up ─────────────────────────
+
+    public record PracticeLogResult(
+            Task task,
+            double scorePct,
+            String outcome,
+            String scheduledFollowUpDate,
+            boolean xpGranted
+    ) {}
+
+    @Transactional
+    public PracticeLogResult logPracticeAttempt(
+            Long courseId,
+            Long taskId,
+            Long userId,
+            int correctCount,
+            int wrongCount,
+            int skippedCount,
+            LocalDate clientToday) {
+        PlanTask pt = planTaskRepository.findById(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Plan task not found"));
+        if (pt.getStudyPlan() == null
+                || pt.getStudyPlan().getStudent() == null
+                || !pt.getStudyPlan().getStudent().getId().equals(userId)
+                || pt.getStudyPlan().getCourse() == null
+                || !pt.getStudyPlan().getCourse().getId().equals(courseId)) {
+            throw new ForbiddenException("You do not have permission to update this study task.");
+        }
+
+        int safeCorrect = Math.max(0, correctCount);
+        int safeWrong = Math.max(0, wrongCount);
+        int safeSkipped = Math.max(0, skippedCount);
+        int total = safeCorrect + safeWrong + safeSkipped;
+        double scorePct = total > 0 ? Math.round(((safeCorrect * 100.0) / total) * 10.0) / 10.0 : 0.0;
+
+        boolean alreadyAwarded = Boolean.TRUE.equals(pt.getXpAwarded());
+        boolean grantXpNow = !alreadyAwarded;
+        pt.setIsCompleted(true);
+        pt.setCompletedAt(LocalDateTime.now());
+        pt.setPracticeScorePct(scorePct);
+        if (grantXpNow) {
+            pt.setXpAwarded(true);
+            Student student = pt.getStudyPlan().getStudent();
+            student.setGeniePoints(student.getGeniePoints() + 15);
+            studentRepository.save(student);
+        }
+        pt = planTaskRepository.save(pt);
+
+        Long topicId = pt.getTopic() != null ? pt.getTopic().getId() : null;
+        PracticeAttempt attempt = PracticeAttempt.builder()
+                .studentId(userId)
+                .courseId(courseId)
+                .planTaskId(pt.getId())
+                .topicId(topicId)
+                .correctCount(safeCorrect)
+                .wrongCount(safeWrong)
+                .skippedCount(safeSkipped)
+                .scorePct(scorePct)
+                .loggedAt(LocalDateTime.now())
+                .build();
+        practiceAttemptRepository.save(attempt);
+
+        String outcome;
+        String scheduledFollowUpDate = null;
+        StudyPlan studyPlan = pt.getStudyPlan();
+        LocalDate effectiveToday = clientToday != null ? clientToday : LocalDate.now();
+
+        if (scorePct > 85.0) {
+            outcome = "MASTERED";
+            if (pt.getTopic() != null && !studentTopicCompletionRepository.existsByStudentIdAndTopicId(userId, pt.getTopic().getId())) {
+                try {
+                    studentTopicCompletionRepository.saveAndFlush(StudentTopicCompletion.builder()
+                            .student(pt.getStudyPlan().getStudent())
+                            .topic(pt.getTopic())
+                            .courseId(courseId)
+                            .xpAwarded(true)
+                            .completedAt(LocalDateTime.now())
+                            .build());
+                } catch (DataIntegrityViolationException ignored) {}
+            }
+        } else {
+            outcome = scorePct < 60.0 ? "EXTRA_PRACTICE_SOON" : "REVIEW_IN_FEW_DAYS";
+            if (studyPlan.getExamDate() != null && studyPlan.getExamDate().isAfter(effectiveToday) && pt.getTopic() != null) {
+                Set<Integer> restDays = new HashSet<>(parseRestWeekdays(studyPlan.getRestWeekdays()));
+                LocalDate lastPossible = studyPlan.getExamDate().minusDays(1);
+                int idealOffset = scorePct < 60.0 ? 1 : 3;
+                LocalDate targetDate = effectiveToday.plusDays(idealOffset);
+                if (targetDate.isAfter(lastPossible)) {
+                    targetDate = lastPossible;
+                }
+                LocalDate chosen = null;
+                for (LocalDate d = targetDate; !d.isAfter(lastPossible); d = d.plusDays(1)) {
+                    if (!restDays.contains(d.getDayOfWeek().getValue() - 1)) {
+                        chosen = d;
+                        break;
+                    }
+                }
+                if (chosen == null) {
+                    for (LocalDate d = targetDate; d.isAfter(effectiveToday); d = d.minusDays(1)) {
+                        if (!restDays.contains(d.getDayOfWeek().getValue() - 1)) {
+                            chosen = d;
+                            break;
+                        }
+                    }
+                }
+                if (chosen != null && !chosen.isAfter(lastPossible)) {
+                    String nextType = scorePct < 60.0 ? "REDO_MISTAKES" : "PRACTICE_SET";
+                    int nextMins = scorePct < 60.0 ? 20 : 15;
+                    String desc = (scorePct < 60.0
+                            ? "Extra Practice (Redo Mistakes - " + scorePct + "%): "
+                            : "Practice Review (" + scorePct + "%): ") + pt.getTopic().getChapterTitle();
+                    PlanTask followUp = PlanTask.builder()
+                            .studyPlan(studyPlan)
+                            .topic(pt.getTopic())
+                            .taskType(nextType)
+                            .scheduledDate(chosen)
+                            .minutes(nextMins)
+                            .description(desc)
+                            .isCompleted(false)
+                            .xpAwarded(false)
+                            .practiceFileId(pt.getPracticeFileId())
+                            .practiceFileName(pt.getPracticeFileName())
+                            .questionStart(pt.getQuestionStart())
+                            .questionEnd(pt.getQuestionEnd())
+                            .build();
+                    planTaskRepository.save(followUp);
+                    scheduledFollowUpDate = chosen.toString();
+                }
+            }
+        }
+
+        return new PracticeLogResult(toTaskDto(pt, grantXpNow), scorePct, outcome, scheduledFollowUpDate, grantXpNow);
     }
 }

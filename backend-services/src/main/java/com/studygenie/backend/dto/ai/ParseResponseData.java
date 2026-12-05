@@ -20,7 +20,9 @@ public record ParseResponseData(
         int pages,
         int charsExtracted,
         String inputSha256,
-        ResponseMeta meta
+        ResponseMeta meta,
+        @JsonAlias({"suggested_course_type", "suggestedCourseType"})
+        String suggestedCourseType
 ) {
     public ParseResponseData(
             String courseTitle,
@@ -34,7 +36,23 @@ public record ParseResponseData(
             String inputSha256,
             ResponseMeta meta
     ) {
-        this(courseTitle, language, topics, List.of(), totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta);
+        this(courseTitle, language, topics, List.of(), totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY");
+    }
+
+    public ParseResponseData(
+            String courseTitle,
+            String language,
+            List<TopicItem> topics,
+            List<FlashcardDto> flashcards,
+            double totalEstimatedHours,
+            List<String> warnings,
+            String extractionMethod,
+            int pages,
+            int charsExtracted,
+            String inputSha256,
+            ResponseMeta meta
+    ) {
+        this(courseTitle, language, topics, flashcards, totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY");
     }
 
     public String getEffectiveCourseTitle() {

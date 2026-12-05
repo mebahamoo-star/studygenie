@@ -1,5 +1,6 @@
 import io
 import re
+import struct
 
 import pdfplumber
 from pptx import Presentation
@@ -21,6 +22,98 @@ def _clean_structured_text(raw_text: str) -> str:
     # Collapse three or more consecutive linebreaks into two (paragraph break)
     combined = re.sub(r"\n{3,}", "\n\n", combined)
     return combined.strip()
+
+
+def _read_ole2_stream(file_bytes: bytes, target_name: str) -> bytes | None:
+    """Minimal pure-Python OLE2 Compound File stream reader."""
+    if len(file_bytes) < 512 or file_bytes[:8] != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return None
+    sector_shift = struct.unpack_from("<H", file_bytes, 30)[0]
+    sector_size = 1 << sector_shift
+    if sector_size < 64 or sector_size > 4096:
+        return None
+
+    first_dir_sec = struct.unpack_from("<I", file_bytes, 48)[0]
+    difat = list(struct.unpack_from("<109I", file_bytes, 76))
+    fat_sectors = [s for s in difat if s < 0xFFFFFFFC]
+
+    fat: list[int] = []
+    for sec in fat_sectors:
+        off = (sec + 1) * sector_size
+        if off + sector_size <= len(file_bytes):
+            fat.extend(struct.unpack_from(f"<{sector_size // 4}I", file_bytes, off))
+
+    def read_chain(start_sec: int, max_bytes: int | None = None) -> bytes:
+        chunks = []
+        sec = start_sec
+        seen = set()
+        total = 0
+        while sec < 0xFFFFFFFC and sec not in seen and sec < len(fat):
+            seen.add(sec)
+            off = (sec + 1) * sector_size
+            if off + sector_size > len(file_bytes):
+                break
+            chunks.append(file_bytes[off : off + sector_size])
+            total += sector_size
+            if max_bytes is not None and total >= max_bytes:
+                break
+            sec = fat[sec]
+        data = b"".join(chunks)
+        return data[:max_bytes] if max_bytes is not None else data
+
+    dir_data = read_chain(first_dir_sec)
+    target_lower = target_name.lower()
+    for off in range(0, len(dir_data) - 127, 128):
+        name_len = struct.unpack_from("<H", dir_data, off + 64)[0]
+        obj_type = dir_data[off + 66]
+        if obj_type != 2 or name_len < 2 or name_len > 64:
+            continue
+        name = dir_data[off : off + name_len - 2].decode("utf-16le", errors="ignore")
+        if name.lower() == target_lower:
+            start_sec = struct.unpack_from("<I", dir_data, off + 116)[0]
+            stream_size = struct.unpack_from("<I", dir_data, off + 120)[0]
+            return read_chain(start_sec, stream_size)
+    return None
+
+
+def _count_ppt_slides(file_bytes: bytes) -> int:
+    """Counts slides in a legacy .ppt (MS-PPT OLE2) file, defaulting to 1 if unreadable."""
+    try:
+        ppt_stream = _read_ole2_stream(file_bytes, "PowerPoint Document")
+        if ppt_stream and len(ppt_stream) >= 8:
+            # Walk top-level / container records to find RT_SlideListWithText (0x0FF0, recInstance == 0)
+            def scan_records(buf: bytes, start: int, end: int) -> int:
+                pos = start
+                while pos + 8 <= end:
+                    ver_inst, rec_type, rec_len = struct.unpack_from("<HHI", buf, pos)
+                    rec_ver = ver_inst & 0x0F
+                    rec_inst = (ver_inst >> 4) & 0x0FFF
+                    body_start = pos + 8
+                    body_end = min(end, body_start + rec_len)
+                    if rec_type == 0x0FF0 and rec_inst == 0:
+                        # Count RT_SlidePersistAtom (0x03F3) inside this SlideListWithText
+                        count = 0
+                        cpos = body_start
+                        while cpos + 8 <= body_end:
+                            _, c_type, c_len = struct.unpack_from("<HHI", buf, cpos)
+                            if c_type == 0x03F3:
+                                count += 1
+                            cpos += 8 + c_len
+                        if count > 0:
+                            return count
+                    if rec_ver == 0x0F and body_end > body_start:
+                        found = scan_records(buf, body_start, body_end)
+                        if found > 0:
+                            return found
+                    pos = body_end if rec_len > 0 else pos + 8
+                return 0
+
+            slides = scan_records(ppt_stream, 0, len(ppt_stream))
+            if slides > 0:
+                return slides
+    except Exception:
+        pass
+    return 1
 
 
 def extract_document_content(file_bytes: bytes, filename: str | None = None) -> tuple[str, int, str]:
@@ -92,11 +185,12 @@ def extract_document_content(file_bytes: bytes, filename: str | None = None) -> 
     # 2. Check if it's a legacy PowerPoint (.ppt)
     if lower_filename.endswith(".ppt"):
         try:
+            num_slides = _count_ppt_slides(file_bytes)
             strings = re.findall(b"[\x20-\x7E\t\r\n]{4,}", file_bytes)
             text = "\n".join(s.decode("latin1", errors="ignore") for s in strings)
             text = _clean_structured_text(text)
             if len(text) > 30:
-                return text, 1, "ppt_text"
+                return text, max(1, num_slides), "ppt_text"
         except Exception:
             pass
 

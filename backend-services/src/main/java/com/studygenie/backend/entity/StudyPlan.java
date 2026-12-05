@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "study_plans", uniqueConstraints = {
-    @UniqueConstraint(columnNames = {"student_id", "course_id"})
+    @UniqueConstraint(name = "uk_study_plans_student_course_exam", columnNames = {"student_id", "course_id", "exam_type"})
 })
 @Getter
 @Setter
@@ -70,6 +70,17 @@ public class StudyPlan {
 
     @Column(name = "weekday_hours_json", columnDefinition = "TEXT")
     private String weekdayHoursJson;
+
+    @Builder.Default
+    @Column(name = "exam_type", length = 20)
+    private String examType = "FINAL";
+
+    @Column(name = "selected_topic_ids_json", columnDefinition = "TEXT")
+    private String selectedTopicIdsJson;
+
+    @Builder.Default
+    @Column(name = "archived")
+    private Boolean archived = false;
 
     @Override
     public boolean equals(Object o) {

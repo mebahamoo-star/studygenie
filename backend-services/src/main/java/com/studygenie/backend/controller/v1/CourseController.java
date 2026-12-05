@@ -344,30 +344,46 @@ public class CourseController {
 
             @Valid @RequestBody CourseCreateRequest request) {
 
-        return ResponseEntity.ok(ApiResponse.ok("Course created or fetched successfully", courseService.createCourse(collegeId, request.name())));
+        return ResponseEntity.ok(ApiResponse.ok("Course created or fetched successfully", courseService.createCourse(collegeId, request.name(), request.courseType())));
 
+    }
+
+    @Operation(summary = "Update course type (Theory, Problem-solving, Mixed)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PatchMapping("/courses/{courseId}/type")
+    public ResponseEntity<ApiResponse<CourseDto>> updateCourseType(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestBody java.util.Map<String, String> body) {
+        requireUserId(userDetails);
+        String rawType = body != null ? body.getOrDefault("courseType", body.get("course_type")) : null;
+        com.studygenie.backend.entity.enums.CourseType ct = com.studygenie.backend.entity.enums.CourseType.fromString(rawType);
+        return ResponseEntity.ok(ApiResponse.ok("Course type updated", courseService.updateCourseType(courseId, ct)));
     }
 
 
 
-    @Operation(summary = "Get the generated study plan for a joined course")
-
+    @Operation(summary = "Get all generated study plans (per exam) for a course")
     @SecurityRequirement(name = "bearerAuth")
-
-    @GetMapping("/courses/{courseId}/plan")
-
-    public ResponseEntity<ApiResponse<PlanResponseData>> getCoursePlan(
-
+    @GetMapping("/courses/{courseId}/plans")
+    public ResponseEntity<ApiResponse<List<PlanResponseData>>> getCoursePlans(
             @PathVariable Long courseId,
-
             @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
-
         Long userId = requireUserId(userDetails);
+        List<PlanResponseData> data = courseService.getPlans(courseId, userId);
+        return ResponseEntity.ok(ApiResponse.ok("Study plans fetched successfully", data));
+    }
 
-        PlanResponseData data = courseService.getPlan(courseId, userId);
-
+    @Operation(summary = "Get the generated study plan for a joined course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/plan")
+    public ResponseEntity<ApiResponse<PlanResponseData>> getCoursePlan(
+            @PathVariable Long courseId,
+            @RequestParam(required = false) String examType,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        PlanResponseData data = courseService.getPlan(courseId, userId, examType);
         return ResponseEntity.ok(ApiResponse.ok("Study plan fetched successfully", data));
-
     }
 
 
@@ -383,8 +399,42 @@ public class CourseController {
         Double dailyHours = body.dailyHours();
         String mode = body.mode();
         Long userId = requireUserId(userDetails);
-        PlanResponseData data = courseService.regeneratePlan(courseId, userId, examDate, dailyHours, mode, body.selectedTopicIds(), body.restWeekdays(), body.weekdayHours(), body.clearWeekdayHours());
+        PlanResponseData data = courseService.regeneratePlan(
+                courseId,
+                userId,
+                examDate,
+                dailyHours,
+                mode,
+                body.selectedTopicIds(),
+                body.restWeekdays(),
+                body.weekdayHours(),
+                body.clearWeekdayHours(),
+                body.prioritizeHardTopics(),
+                body.clientToday(),
+                body.examType(),
+                body.autoDailyTime()
+        );
         return ResponseEntity.ok(ApiResponse.ok("Study plan generated successfully", data));
+    }
+
+    @Operation(summary = "Estimate deterministic auto daily study time for a course plan")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/plan/auto-daily-time")
+    public ResponseEntity<ApiResponse<CourseService.AutoDailyTimeEstimate>> estimateAutoDailyTime(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @Valid @RequestBody JoinCourseRequest body) {
+        Long userId = requireUserId(userDetails);
+        CourseService.AutoDailyTimeEstimate estimate = courseService.estimateAutoDailyTime(
+                courseId,
+                userId,
+                body.examDate(),
+                body.clientToday(),
+                body.selectedTopicIds(),
+                body.restWeekdays(),
+                body.mode()
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Auto daily study time estimated", estimate));
     }
 
     @Operation(summary = "Toggle completion status for a study plan task")
@@ -416,15 +466,39 @@ public class CourseController {
         return ResponseEntity.ok(ApiResponse.ok("Task completions migrated", data));
     }
 
-    @Operation(summary = "Reschedule remaining incomplete tasks from today forward")
+    @Operation(summary = "Reschedule remaining incomplete tasks from today forward (optionally updating examDate)")
     @SecurityRequirement(name = "bearerAuth")
     @PostMapping("/courses/{courseId}/plan/reschedule")
     public ResponseEntity<ApiResponse<PlanResponseData>> reschedulePlan(
             @PathVariable Long courseId,
+            @RequestBody(required = false) java.util.Map<String, String> body,
             @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
         Long userId = requireUserId(userDetails);
-        PlanResponseData data = courseService.rescheduleRemainingPlan(courseId, userId);
+        LocalDate newExamDate = body != null && body.get("examDate") != null && !body.get("examDate").isBlank()
+                ? LocalDate.parse(body.get("examDate"))
+                : null;
+        LocalDate clientToday = body != null && body.get("clientToday") != null && !body.get("clientToday").isBlank()
+                ? LocalDate.parse(body.get("clientToday"))
+                : null;
+        String examType = body != null ? body.get("examType") : null;
+        PlanResponseData data = courseService.rescheduleRemainingPlan(courseId, userId, newExamDate, clientToday, examType);
         return ResponseEntity.ok(ApiResponse.ok("Remaining study plan rescheduled", data));
+    }
+
+    @Operation(summary = "Archive a study plan as read-only while preserving progress and points")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/plan/archive")
+    public ResponseEntity<ApiResponse<PlanResponseData>> archivePlan(
+            @PathVariable Long courseId,
+            @RequestParam(required = false) String examType,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        String resolvedExamType = (examType != null && !examType.isBlank())
+                ? examType
+                : (body != null ? body.get("examType") : null);
+        PlanResponseData data = courseService.archivePlan(courseId, userId, resolvedExamType);
+        return ResponseEntity.ok(ApiResponse.ok("Study plan archived", data));
     }
 
     @Operation(summary = "Join a course and generate a study plan")
@@ -455,10 +529,113 @@ public class CourseController {
 
         
 
-        PlanResponseData data = courseService.joinChallenge(courseId, userId, examDate, dailyHours, mode, body.selectedTopicIds(), body.restWeekdays(), body.weekdayHours());
+        PlanResponseData data = courseService.joinChallenge(courseId, userId, examDate, dailyHours, mode, body.selectedTopicIds(), body.restWeekdays(), body.weekdayHours(), body.examType(), body.autoDailyTime(), body.clientToday());
 
         return ResponseEntity.ok(ApiResponse.ok("Study plan generated successfully", data));
 
+    }
+
+    @Operation(summary = "Log practice task result (correct/wrong/skipped) and schedule adaptive follow-up")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/plan/tasks/{taskId}/practice-log")
+    public ResponseEntity<ApiResponse<CourseService.PracticeLogResult>> logPracticeAttempt(
+            @PathVariable Long courseId,
+            @PathVariable Long taskId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestBody java.util.Map<String, Object> body) {
+        Long userId = requireUserId(userDetails);
+        int correct = body != null && body.get("correctCount") instanceof Number n ? n.intValue()
+                : (body != null && body.get("correct_count") instanceof Number n2 ? n2.intValue() : 0);
+        int wrong = body != null && body.get("wrongCount") instanceof Number n ? n.intValue()
+                : (body != null && body.get("wrong_count") instanceof Number n2 ? n2.intValue() : 0);
+        int skipped = body != null && body.get("skippedCount") instanceof Number n ? n.intValue()
+                : (body != null && body.get("skipped_count") instanceof Number n2 ? n2.intValue() : 0);
+        Object rawToday = body != null ? (body.get("clientToday") != null ? body.get("clientToday") : body.get("client_today")) : null;
+        LocalDate clientToday = rawToday != null && !String.valueOf(rawToday).isBlank()
+                ? LocalDate.parse(String.valueOf(rawToday))
+                : null;
+        CourseService.PracticeLogResult result = courseService.logPracticeAttempt(courseId, taskId, userId, correct, wrong, skipped, clientToday);
+        return ResponseEntity.ok(ApiResponse.ok(result.xpGranted() ? "XP_GRANTED" : "Practice logged", result));
+    }
+
+    @Operation(summary = "List practice files (problem sheets and past exams) for a course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/practice-files")
+    public ResponseEntity<ApiResponse<List<CourseService.PracticeFileDto>>> getPracticeFiles(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Practice files fetched", courseService.getPracticeFiles(courseId)));
+    }
+
+    @Operation(summary = "Upload a practice file (problem sheet or past exam PDF)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping(value = "/courses/{courseId}/practice-files", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<CourseService.PracticeFileDto>> uploadPracticeFile(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "title", required = false) String title,
+            @RequestParam(value = "fileType", required = false, defaultValue = "PROBLEM_SHEET") String fileType,
+            @RequestParam(value = "linkedTopicIds", required = false) List<Long> linkedTopicIds,
+            @RequestParam(value = "questionCount", required = false) Integer questionCount) {
+        Long userId = requireUserId(userDetails);
+        CourseService.PracticeFileDto dto = courseService.uploadPracticeFile(courseId, userId, file, title, fileType, linkedTopicIds, questionCount);
+        return ResponseEntity.ok(ApiResponse.ok("Practice file uploaded", dto));
+    }
+
+    @Operation(summary = "Update a practice file's linked topics or metadata")
+    @SecurityRequirement(name = "bearerAuth")
+    @PatchMapping("/courses/{courseId}/practice-files/{fileId}")
+    public ResponseEntity<ApiResponse<CourseService.PracticeFileDto>> updatePracticeFile(
+            @PathVariable Long courseId,
+            @PathVariable Long fileId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestBody java.util.Map<String, Object> body) {
+        requireUserId(userDetails);
+        String title = body != null && body.get("title") != null ? String.valueOf(body.get("title")) : null;
+        String fileType = body != null && body.get("fileType") != null ? String.valueOf(body.get("fileType")) : null;
+        List<Long> linkedTopicIds = null;
+        if (body != null && body.get("linkedTopicIds") instanceof List<?> rawList) {
+            linkedTopicIds = rawList.stream()
+                    .filter(Number.class::isInstance)
+                    .map(n -> ((Number) n).longValue())
+                    .toList();
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Practice file updated", courseService.updatePracticeFile(courseId, fileId, title, fileType, linkedTopicIds)));
+    }
+
+    @Operation(summary = "Download or view a practice file PDF")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/practice-files/{fileId}/download")
+    public ResponseEntity<byte[]> downloadPracticeFile(
+            @PathVariable Long courseId,
+            @PathVariable Long fileId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        requireUserId(userDetails);
+        com.studygenie.backend.entity.PracticeFile pf = courseService.getPracticeFileBlob(courseId, fileId);
+        org.springframework.http.MediaType mediaType = org.springframework.http.MediaType.APPLICATION_PDF;
+        try {
+            if (pf.getContentType() != null && !pf.getContentType().isBlank()) {
+                mediaType = org.springframework.http.MediaType.parseMediaType(pf.getContentType());
+            }
+        } catch (Exception ignored) {}
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + pf.getFileName().replace("\"", "") + "\"")
+                .body(pf.getContent());
+    }
+
+    @Operation(summary = "Delete a practice file")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/{courseId}/practice-files/{fileId}")
+    public ResponseEntity<ApiResponse<Void>> deletePracticeFile(
+            @PathVariable Long courseId,
+            @PathVariable Long fileId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        requireUserId(userDetails);
+        courseService.deletePracticeFile(courseId, fileId);
+        return ResponseEntity.ok(ApiResponse.ok("Practice file deleted", null));
     }
 
 }

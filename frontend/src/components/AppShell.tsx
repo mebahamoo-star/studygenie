@@ -318,8 +318,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <SidebarRail />
       </Sidebar>
 
-      <SidebarInset className="min-w-0 max-w-full overflow-x-hidden">
-        <header className="sticky top-0 z-20 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/80 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-hidden">
+      <SidebarInset className="min-w-0 max-w-full overflow-x-clip">
+        <header className="sticky top-0 z-30 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/85 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-clip">
           {/* Start Header Area: Mobile Brand Logo / Static Urgent Exam Alert (<= 3 days) */}
           <div className="flex min-w-0 flex-1 items-center gap-3 me-4">
             <SidebarTrigger className="-ms-1 hidden md:flex" />
@@ -412,7 +412,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-hidden">{children}</main>
+        <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-clip">{children}</main>
         <MobileBottomNav />
         <PostExamManager />
       </SidebarInset>

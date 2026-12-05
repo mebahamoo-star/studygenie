@@ -120,6 +120,8 @@ class ParseResult(BaseModel):
 
     course_title: str | None = Field(default=None)
     courseTitle: str | None = Field(default=None)
+    suggested_course_type: str | None = Field(default="THEORY")
+    suggestedCourseType: str | None = Field(default="THEORY")
     language: str = Field(default="en")
     topics: list[TopicItem] = Field(default_factory=list)
     flashcards: list[FlashcardItem] = Field(default_factory=list)
@@ -134,6 +136,12 @@ class ParseResult(BaseModel):
                     data["course_title"] = str(title)
             if "courseTitle" not in data and "course_title" in data:
                 data["courseTitle"] = data["course_title"]
+            sct = data.get("suggestedCourseType") or data.get("suggested_course_type") or data.get("courseType") or "THEORY"
+            sct_norm = str(sct).strip().upper().replace("-", "_").replace(" ", "_")
+            if sct_norm not in ("THEORY", "PROBLEM_SOLVING", "MIXED"):
+                sct_norm = "THEORY"
+            data["suggested_course_type"] = sct_norm
+            data["suggestedCourseType"] = sct_norm
             if "language" not in data:
                 data["language"] = data.get("lang") or "en"
             if "topics" not in data:
@@ -147,6 +155,8 @@ class ParseResult(BaseModel):
 class ParseResponseData(BaseModel):
     course_title: str | None = None
     courseTitle: str | None = None
+    suggested_course_type: str = "THEORY"
+    suggestedCourseType: str = "THEORY"
     language: str = "en"
     topics: list[TopicItem] = Field(default_factory=list)
     flashcards: list[FlashcardItem] = Field(default_factory=list)
