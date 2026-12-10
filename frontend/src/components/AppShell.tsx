@@ -49,6 +49,8 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
+import { ExamWarningMascotModal } from "./ExamWarningMascotModal";
 
 const nav = [
   { to: "/dashboard", key: "nav.home", icon: Home, match: ["/dashboard"] },
@@ -110,10 +112,11 @@ export function ThemeToggle({ className }: { className?: string }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { points, streak, lang, user, isBackendOnline, logout } = useApp();
+  const { points, streak, studiedToday, streakAtRisk, lang, user, isBackendOnline, logout } = useApp();
   const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
+  const [isExamWarningOpen, setIsExamWarningOpen] = useState(false);
   const { triggerPageWelcome } = useGenie();
 
   // Auto-greet only on the dashboard; on other pages Genie talks only when the user clicks it
@@ -357,6 +360,18 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* End Controls */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            {/* Temporary preview button for ExamWarningMascotModal */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="test-genie-btn"
+              onClick={() => setIsExamWarningOpen(true)}
+              className="h-9 rounded-xl border-amber-300 bg-amber-50 px-2.5 sm:px-3 text-xs font-bold text-amber-900 shadow-2xs hover:bg-amber-100 hover:text-amber-950"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+              <span>Test Genie</span>
+            </Button>
             {isBackendOnline !== null && (
               <span
                 className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -367,11 +382,38 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {isBackendOnline ? t("topbar.apiOnline") : t("topbar.offlineDemo")}
               </span>
             )}
-            <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-card px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
-              <Flame className="h-4 w-4 text-gold" /> <CountingNumber number={streak} fromNumber={0} className="tabular-nums" />
+            <div
+              title={
+                streakAtRisk
+                  ? "Study today to keep your streak!"
+                  : studiedToday
+                    ? "Today's study goal completed!"
+                    : "Complete a study activity to start your streak"
+              }
+              className={`hidden sm:flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft ${
+                streakAtRisk
+                  ? "bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
+                  : "bg-card"
+              }`}
+            >
+              <Flame
+                className={`h-4 w-4 ${
+                  streakAtRisk
+                    ? "text-amber-500 animate-pulse"
+                    : streak > 0
+                      ? "text-gold"
+                      : "text-muted-foreground"
+                }`}
+              />{" "}
+              <CountingNumber number={streak} fromNumber={0} className="tabular-nums" />
               <span className="hidden md:inline font-normal text-muted-foreground">
                 {t("topbar.dayStreak", { count: streak })}
               </span>
+              {streakAtRisk && (
+                <span className="hidden lg:inline-flex items-center rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  At risk
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 rounded-xl bg-card px-2 sm:px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
               <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-gold text-gold" /> <CountingNumber number={points} fromNumber={0} className="tabular-nums" thousandSeparator="," />
@@ -415,6 +457,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-clip">{children}</main>
         <MobileBottomNav />
         <PostExamManager />
+        <ExamWarningMascotModal
+          open={isExamWarningOpen}
+          onOpenChange={setIsExamWarningOpen}
+        />
       </SidebarInset>
     </SidebarProvider>
   );

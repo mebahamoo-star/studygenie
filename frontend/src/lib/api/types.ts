@@ -26,6 +26,7 @@ export interface UserSummary {
   fullNameUpdatedAt?: string | null;
   universityId?: number | null;
   universityName?: string | null;
+  timezone?: string | null;
 }
 
 export interface AuthResponse {
@@ -260,6 +261,8 @@ export interface GamificationProfile {
   currentLevel: number;
   currentStreakDays: number;
   longestStreakDays: number;
+  studiedToday?: boolean;
+  streakAtRisk?: boolean;
   unlockedBadges: {
     id: string;
     name: string;

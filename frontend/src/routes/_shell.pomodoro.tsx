@@ -31,6 +31,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useApp } from "@/lib/app-state";
+import { gamificationService } from "@/lib/api/services";
+import { getStoredAccessToken } from "@/lib/api/client";
 import { pageHead } from "@/lib/head";
 import { playCelebrationSound, playPointEarnedSound } from "@/lib/sound";
 import { getActiveCourse, getUserStoragePrefix } from "@/lib/courses-util";
@@ -75,7 +77,7 @@ const LONG_BREAK_MOTIVATIONS = [
 ];
 
 export function Pomodoro() {
-  const { addPoints } = useApp();
+  const { addPoints, refreshGamification } = useApp();
   const { t } = useTranslation("translation", { i18n: appI18n });
   const { settings: pomoSettings, saveSettings: savePomoSettings } = usePomodoroSettings();
   const focusSeconds = pomoSettings.focusMinutes * 60;
@@ -226,10 +228,22 @@ export function Pomodoro() {
       setTotalCompleted(nextTotal);
       persistRounds(nextRound, nextTotal);
 
-      // Award XP
-      try {
-        addPoints(pts);
-      } catch {}
+      // Award XP & record streak activity on backend
+      if (getStoredAccessToken()) {
+        const eventId = `POMODORO:${Date.now()}:${nextTotal}`;
+        gamificationService
+          .recordActivity("POMODORO_COMPLETED", eventId)
+          .then(() => refreshGamification())
+          .catch(() => {
+            try {
+              addPoints(pts);
+            } catch {}
+          });
+      } else {
+        try {
+          addPoints(pts);
+        } catch {}
+      }
 
       // Play celebration sound
       if (soundEnabled) {
