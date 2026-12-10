@@ -111,7 +111,25 @@ export function ThemeToggle({ className }: { className?: string }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { points, streak, studiedToday, streakState, lang, user, isBackendOnline, logout } = useApp();
+  const { points, streak, studiedToday, streakState, expiresAt, lang, user, isBackendOnline, logout } = useApp();
+  const [countdownLabel, setCountdownLabel] = useState<string>("");
+
+  useEffect(() => {
+    if (streakState !== "HOURGLASS" || !expiresAt) {
+      setCountdownLabel("");
+      return;
+    }
+    const updateCountdown = () => {
+      const diffMs = Math.max(0, new Date(expiresAt).getTime() - Date.now());
+      const totalMins = Math.floor(diffMs / 60_000);
+      const hrs = String(Math.floor(totalMins / 60)).padStart(2, "0");
+      const mins = String(totalMins % 60).padStart(2, "0");
+      setCountdownLabel(`${hrs}:${mins}`);
+    };
+    updateCountdown();
+    const id = setInterval(updateCountdown, 15_000);
+    return () => clearInterval(id);
+  }, [streakState, expiresAt]);
   const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
@@ -404,8 +422,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 })}
               </span>
               {streakState === "HOURGLASS" && (
-                <span className="hidden lg:inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                  study today to keep your streak
+                <span className="hidden lg:inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  {countdownLabel ? `${countdownLabel} · ` : ""}Study now to keep your streak
                 </span>
               )}
             </div>

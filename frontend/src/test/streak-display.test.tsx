@@ -22,19 +22,19 @@ vi.mock("@/lib/api/services", () => ({
 }));
 
 function StreakProbe() {
-  const { streak, studiedToday, streakAtRisk, streakState, daysUntilLost } = useApp();
+  const { streak, studiedToday, streakAtRisk, streakState, expiresAt } = useApp();
   return (
     <div>
       <span data-testid="streak">{streak}</span>
       <span data-testid="studied">{String(studiedToday)}</span>
       <span data-testid="risk">{String(streakAtRisk)}</span>
       <span data-testid="state">{streakState}</span>
-      <span data-testid="daysUntilLost">{daysUntilLost}</span>
+      <span data-testid="expiresAt">{expiresAt ?? "null"}</span>
     </div>
   );
 }
 
-describe("Streak display & Snapchat-style states", () => {
+describe("Streak display & hourglass deadline", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -63,7 +63,7 @@ describe("Streak display & Snapchat-style states", () => {
       studiedToday: false,
       streakAtRisk: false,
       streakState: "LOST",
-      daysUntilLost: 0,
+      expiresAt: null,
       unlockedBadges: [],
     });
 
@@ -80,10 +80,11 @@ describe("Streak display & Snapchat-style states", () => {
       expect(screen.getByTestId("streak").textContent).toBe("0");
       expect(screen.getByTestId("state").textContent).toBe("LOST");
       expect(screen.getByTestId("risk").textContent).toBe("false");
+      expect(screen.getByTestId("expiresAt").textContent).toBe("null");
     });
   });
 
-  it("exposes HOURGLASS state when server reports gap=2", async () => {
+  it("exposes HOURGLASS state with expiresAt deadline from server", async () => {
     (gamificationService.getProfile as any).mockResolvedValue({
       userId: 1,
       displayName: "Test",
@@ -94,7 +95,7 @@ describe("Streak display & Snapchat-style states", () => {
       studiedToday: false,
       streakAtRisk: true,
       streakState: "HOURGLASS",
-      daysUntilLost: 0,
+      expiresAt: "2026-12-12T21:00:00Z",
       unlockedBadges: [],
     });
 
@@ -111,7 +112,7 @@ describe("Streak display & Snapchat-style states", () => {
       expect(screen.getByTestId("streak").textContent).toBe("4");
       expect(screen.getByTestId("state").textContent).toBe("HOURGLASS");
       expect(screen.getByTestId("risk").textContent).toBe("true");
-      expect(screen.getByTestId("daysUntilLost").textContent).toBe("0");
+      expect(screen.getByTestId("expiresAt").textContent).toBe("2026-12-12T21:00:00Z");
     });
   });
 });

@@ -92,8 +92,10 @@ public class ActivityService {
                 : userId + ":" + actionType.name() + ":" + UUID.randomUUID();
 
         ZoneId userZone = resolveUserZone(userId);
+        java.time.Instant now = clock.instant();
         LocalDate today = LocalDate.now(clock.withZone(userZone));
         int maxGapDays = properties.getStreakMaxGapDays();
+        int hourglassHours = properties.getStreakHourglassWindowHours();
 
         currentEventId.set(effectiveEventId);
         currentActionType.set(actionType);
@@ -118,7 +120,9 @@ public class ActivityService {
                     studyDates.add(today);
                 }
 
-                StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(studyDates, today, maxGapDays);
+                StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(
+                        studyDates, now, userZone, maxGapDays, hourglassHours
+                );
                 int longest = Math.max(currentProfile.longestStreakDays(), snap.longestStreakDays());
 
                 String displayName = currentProfile.displayName();
@@ -157,12 +161,14 @@ public class ActivityService {
                         newActionCounts,
                         currentProfile.badgeProgress(),
                         snap.streakState(),
-                        snap.daysUntilLost()
+                        snap.expiresAt()
                 );
 
                 return evaluateBadges(next);
             });
-            return enrichProfileWithProgress(applyEffectiveSnapshot(userId, updated, today, maxGapDays));
+            return enrichProfileWithProgress(
+                    applyEffectiveSnapshot(userId, updated, now, userZone, maxGapDays, hourglassHours)
+            );
         } finally {
             currentEventId.remove();
             currentActionType.remove();
@@ -227,7 +233,11 @@ public class ActivityService {
                 }
 
                 int maxGapDays = properties.getStreakMaxGapDays();
-                StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(studyDates, today, maxGapDays);
+                int hourglassHours = properties.getStreakHourglassWindowHours();
+                java.time.Instant now = clock.instant();
+                StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(
+                        studyDates, now, userZone, maxGapDays, hourglassHours
+                );
                 int longest = Math.max(currentProfile.longestStreakDays(), snap.longestStreakDays());
 
                 int currentToday = baseDailyXp.getOrDefault(ActionType.FLASHCARDS_REVIEWED, 0);
@@ -264,14 +274,21 @@ public class ActivityService {
                         newActionCounts,
                         currentProfile.badgeProgress(),
                         snap.streakState(),
-                        snap.daysUntilLost()
+                        snap.expiresAt()
                 );
 
                 return evaluateBadges(updatedProfile);
             });
 
             GamificationProfile enriched = enrichProfileWithProgress(
-                    applyEffectiveSnapshot(userId, result, today, properties.getStreakMaxGapDays())
+                    applyEffectiveSnapshot(
+                            userId,
+                            result,
+                            clock.instant(),
+                            userZone,
+                            properties.getStreakMaxGapDays(),
+                            properties.getStreakHourglassWindowHours()
+                    )
             );
             int dailyXp = enriched.dailyXp().getOrDefault(ActionType.FLASHCARDS_REVIEWED, 0);
             List<Badge> newlyUnlocked = enriched.unlockedBadges().stream()
@@ -316,12 +333,15 @@ public class ActivityService {
     @Transactional(readOnly = true)
     public GamificationProfile getProfile(Long userId) {
         ZoneId userZone = resolveUserZone(userId);
-        LocalDate today = LocalDate.now(clock.withZone(userZone));
+        java.time.Instant now = clock.instant();
         int maxGapDays = properties.getStreakMaxGapDays();
+        int hourglassHours = properties.getStreakHourglassWindowHours();
         currentUserZone.set(userZone);
         try {
             GamificationProfile raw = store.getProfile(userId);
-            return enrichProfileWithProgress(applyEffectiveSnapshot(userId, raw, today, maxGapDays));
+            return enrichProfileWithProgress(
+                    applyEffectiveSnapshot(userId, raw, now, userZone, maxGapDays, hourglassHours)
+            );
         } finally {
             currentUserZone.remove();
         }
@@ -337,8 +357,10 @@ public class ActivityService {
     private GamificationProfile applyEffectiveSnapshot(
             Long userId,
             GamificationProfile raw,
-            LocalDate today,
-            int maxGapDays) {
+            java.time.Instant now,
+            ZoneId zone,
+            int maxGapDays,
+            int hourglassHours) {
         List<LocalDate> dates = new ArrayList<>(store.getStudyDates(userId));
         if (dates.isEmpty() && raw.lastActiveDate() != null) {
             dates.add(raw.lastActiveDate());
@@ -346,7 +368,7 @@ public class ActivityService {
         if (dates.isEmpty()) {
             return raw;
         }
-        StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(dates, today, maxGapDays);
+        StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(dates, now, zone, maxGapDays, hourglassHours);
         int longest = Math.max(raw.longestStreakDays(), snap.longestStreakDays());
         return new GamificationProfile(
                 raw.userId(),
@@ -364,7 +386,7 @@ public class ActivityService {
                 raw.actionCounts(),
                 raw.badgeProgress(),
                 snap.streakState(),
-                snap.daysUntilLost()
+                snap.expiresAt()
         );
     }
 
@@ -452,7 +474,7 @@ public class ActivityService {
                 newBadges, profile.dailyXp(), profile.processedEventIds(),
                 profile.studiedToday(), profile.streakAtRisk(),
                 profile.actionCounts(), profile.badgeProgress(),
-                profile.streakState(), profile.daysUntilLost()
+                profile.streakState(), profile.expiresAt()
         );
     }
 }

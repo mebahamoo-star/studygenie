@@ -21,7 +21,7 @@ type Ctx = {
   studiedToday: boolean;
   streakAtRisk: boolean;
   streakState: StreakState;
-  daysUntilLost: number;
+  expiresAt: string | null;
   user: UserSummary | null;
   isAuthenticated: boolean;
   isBackendOnline: boolean | null;
@@ -84,7 +84,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [studiedToday, setStudiedToday] = useState<boolean>(false);
   const [streakAtRisk, setStreakAtRisk] = useState<boolean>(false);
   const [streakState, setStreakState] = useState<StreakState>("NONE");
-  const [daysUntilLost, setDaysUntilLost] = useState<number>(0);
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const queryClient = useQueryClient();
   // Initialize user from verified stored session, re-validated with /api/auth/me immediately
   const [user, setUser] = useState<UserSummary | null>(() => getStoredUser());
@@ -164,7 +164,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setStudiedToday(Boolean(profile.studiedToday));
         setStreakAtRisk(resolvedState === "HOURGLASS");
         setStreakState(resolvedState);
-        setDaysUntilLost(Math.max(0, profile.daysUntilLost ?? 0));
+        setExpiresAt(profile.expiresAt ?? null);
         setIsBackendOnline(true);
 
         const unlocked = Array.isArray(profile.unlockedBadges) ? profile.unlockedBadges : [];
@@ -452,6 +452,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, [isAuthenticated, user?.id, user?.timezone]);
 
+  useEffect(() => {
+    if (!isAuthenticated || !getStoredAccessToken() || !expiresAt) return;
+    const timer = setInterval(() => {
+      refreshGamification();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, expiresAt]);
+
   const logout = async () => {
     try {
       await authService.logout();
@@ -463,7 +471,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStudiedToday(false);
       setStreakAtRisk(false);
       setStreakState("NONE");
-      setDaysUntilLost(0);
+      setExpiresAt(null);
     }
   };
 
@@ -502,7 +510,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         studiedToday,
         streakAtRisk,
         streakState,
-        daysUntilLost,
+        expiresAt,
         user,
         isAuthenticated,
         isBackendOnline,
