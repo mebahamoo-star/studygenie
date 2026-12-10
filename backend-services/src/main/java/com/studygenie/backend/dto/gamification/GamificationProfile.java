@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.studygenie.backend.enums.ActionType;
 import com.studygenie.backend.enums.StreakState;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +24,7 @@ public record GamificationProfile(
         boolean studiedToday,
         boolean streakAtRisk,
         StreakState streakState,
-        int daysUntilLost
+        Instant expiresAt
 ) {
     public GamificationProfile {
         unlockedBadges = List.copyOf(unlockedBadges != null ? unlockedBadges : List.of());
@@ -46,7 +47,7 @@ public record GamificationProfile(
     ) {
         this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
                 lastActiveDate, unlockedBadges, dailyXp, processedEventIds, false, false,
-                currentStreakDays > 0 ? StreakState.NORMAL : StreakState.NONE, 0);
+                currentStreakDays > 0 ? StreakState.NORMAL : StreakState.NONE, null);
     }
 
     public GamificationProfile(
@@ -66,7 +67,7 @@ public record GamificationProfile(
         this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
                 lastActiveDate, unlockedBadges, dailyXp, processedEventIds, studiedToday, streakAtRisk,
                 streakAtRisk ? StreakState.HOURGLASS : (currentStreakDays > 0 ? StreakState.NORMAL : StreakState.NONE),
-                0);
+                null);
     }
 
     @JsonProperty("lastStudyDate")
@@ -89,7 +90,7 @@ public record GamificationProfile(
                 false,
                 false,
                 StreakState.NONE,
-                0
+                null
         );
     }
 }

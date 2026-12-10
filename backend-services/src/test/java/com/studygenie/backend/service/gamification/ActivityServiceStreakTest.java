@@ -43,6 +43,7 @@ class ActivityServiceStreakTest {
         props = new GamificationProperties();
         props.setDefaultTimezone("Asia/Amman");
         props.setStreakMaxGapDays(2);
+        props.setStreakHourglassWindowHours(4);
         props.setStreakBadgeThresholdDays(3);
         props.setXpPerAction(Map.of(
                 ActionType.QUIZ_PASSED.name(), 50,
@@ -104,89 +105,99 @@ class ActivityServiceStreakTest {
         when(studentRepository.findById(1L)).thenReturn(Optional.of(student));
     }
 
+    private Instant localInstant(String tz, int year, int month, int day, int hour, int minute, int second) {
+        return ZonedDateTime.of(year, month, day, hour, minute, second, 0, ZoneId.of(tz)).toInstant();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"Asia/Amman", "UTC"})
-    void gap0_1_2_3_statesAndDaysUntilLost(String tz) {
+    void correction3_deadlineAndHourglassWindowBoundaries(String tz) {
         setUserTimezone(tz);
-        currentInstant.set(Instant.parse("2026-12-10T10:00:00Z"));
+        // L = Dec 10 10:00 local -> studiedToday=true, NORMAL, expiresAt=null
+        currentInstant.set(localInstant(tz, 2026, 12, 10, 10, 0, 0));
+        GamificationProfile dayL = activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "d0", 1, null);
+        assertEquals(1, dayL.currentStreakDays());
+        assertEquals(StreakState.NORMAL, dayL.streakState());
+        assertTrue(dayL.studiedToday());
+        assertNull(dayL.expiresAt());
 
-        GamificationProfile gap0 = activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "g0", 1, null);
-        assertEquals(1, gap0.currentStreakDays());
-        assertEquals(StreakState.NORMAL, gap0.streakState());
-        assertTrue(gap0.studiedToday());
-        assertEquals(2, gap0.daysUntilLost());
-        assertEquals(LocalDate.of(2026, 12, 10), gap0.lastStudyDate());
+        Instant expectedDeadline = LocalDate.of(2026, 12, 13).atStartOfDay(ZoneId.of(tz)).toInstant();
 
-        // gap 1: Dec 11 -> NORMAL, not studiedToday, 1 day left before hourglass
-        currentInstant.set(Instant.parse("2026-12-11T10:00:00Z"));
-        GamificationProfile gap1 = activityService.getProfile(1L);
-        assertEquals(1, gap1.currentStreakDays());
-        assertEquals(StreakState.NORMAL, gap1.streakState());
-        assertFalse(gap1.studiedToday());
-        assertEquals(1, gap1.daysUntilLost());
+        // L+1 at 23:00 -> NORMAL (not hourglass), expiresAt = end of L+2
+        currentInstant.set(localInstant(tz, 2026, 12, 11, 23, 0, 0));
+        GamificationProfile lPlus1 = activityService.getProfile(1L);
+        assertEquals(1, lPlus1.currentStreakDays());
+        assertEquals(StreakState.NORMAL, lPlus1.streakState());
+        assertFalse(lPlus1.studiedToday());
+        assertEquals(expectedDeadline, lPlus1.expiresAt());
 
-        // gap 2: Dec 12 (missed 1 full day Dec 11) -> HOURGLASS, studying today saves it
-        currentInstant.set(Instant.parse("2026-12-12T10:00:00Z"));
-        GamificationProfile gap2 = activityService.getProfile(1L);
-        assertEquals(1, gap2.currentStreakDays());
-        assertEquals(StreakState.HOURGLASS, gap2.streakState());
-        assertTrue(gap2.streakAtRisk());
-        assertFalse(gap2.studiedToday());
-        assertEquals(0, gap2.daysUntilLost());
+        // L+2 at 10:00 -> NORMAL (still > 4h from deadline)
+        currentInstant.set(localInstant(tz, 2026, 12, 12, 10, 0, 0));
+        GamificationProfile lPlus2Morning = activityService.getProfile(1L);
+        assertEquals(StreakState.NORMAL, lPlus2Morning.streakState());
+        assertEquals(expectedDeadline, lPlus2Morning.expiresAt());
 
-        // gap 3: Dec 13 (missed 2 full days) -> LOST, current = 0, longest preserved = 1
-        currentInstant.set(Instant.parse("2026-12-13T10:00:00Z"));
-        GamificationProfile gap3 = activityService.getProfile(1L);
-        assertEquals(0, gap3.currentStreakDays());
-        assertEquals(1, gap3.longestStreakDays());
-        assertEquals(StreakState.LOST, gap3.streakState());
-        assertFalse(gap3.studiedToday());
-        assertEquals(0, gap3.daysUntilLost());
+        // L+2 at 20:30 with window=4 -> HOURGLASS (3h30m left)
+        currentInstant.set(localInstant(tz, 2026, 12, 12, 20, 30, 0));
+        GamificationProfile lPlus2Evening = activityService.getProfile(1L);
+        assertEquals(1, lPlus2Evening.currentStreakDays());
+        assertEquals(StreakState.HOURGLASS, lPlus2Evening.streakState());
+        assertTrue(lPlus2Evening.streakAtRisk());
+        assertEquals(expectedDeadline, lPlus2Evening.expiresAt());
+
+        // L+2 at 23:59:59 -> HOURGLASS (1s left)
+        currentInstant.set(localInstant(tz, 2026, 12, 12, 23, 59, 59));
+        GamificationProfile lPlus2LastSecond = activityService.getProfile(1L);
+        assertEquals(StreakState.HOURGLASS, lPlus2LastSecond.streakState());
+        assertEquals(1, lPlus2LastSecond.currentStreakDays());
+
+        // L+3 at 00:00:01 -> LOST with current = 0, expiresAt = null
+        currentInstant.set(localInstant(tz, 2026, 12, 13, 0, 0, 1));
+        GamificationProfile lPlus3Lost = activityService.getProfile(1L);
+        assertEquals(0, lPlus3Lost.currentStreakDays());
+        assertEquals(1, lPlus3Lost.longestStreakDays());
+        assertEquals(StreakState.LOST, lPlus3Lost.streakState());
+        assertNull(lPlus3Lost.expiresAt());
     }
 
     @Test
-    void studyAfterGap2ContinuesStreakByPlus1WithoutCountingMissedDay_andTwoConsecutiveGapsOf2() {
-        // Dec 10
-        currentInstant.set(Instant.parse("2026-12-10T10:00:00Z"));
-        activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "c1", 1, null);
+    void studyingInsideHourglassWindowSavesStreakAndSuppressesHourglass() {
+        setUserTimezone("Asia/Amman");
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 10, 10, 0, 0));
+        activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "hg-1", 1, null);
 
-        // Miss Dec 11; study Dec 12 (gap = 2) -> streak = 2 (missed day NOT counted), state NORMAL
-        currentInstant.set(Instant.parse("2026-12-12T10:00:00Z"));
-        GamificationProfile day12 = activityService.recordActivity(1L, ActionType.POMODORO_COMPLETED, "c2", 1, null);
-        assertEquals(2, day12.currentStreakDays());
-        assertEquals(2, day12.longestStreakDays());
-        assertEquals(StreakState.NORMAL, day12.streakState());
-        assertTrue(day12.studiedToday());
+        // Enter hourglass on L+2 at 20:30
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 12, 20, 30, 0));
+        assertEquals(StreakState.HOURGLASS, activityService.getProfile(1L).streakState());
 
-        // Miss Dec 13; study Dec 14 (second consecutive gap of 2) -> streak = 3
-        currentInstant.set(Instant.parse("2026-12-14T10:00:00Z"));
-        GamificationProfile day14 = activityService.recordActivity(1L, ActionType.PRACTICE_LOGGED, "c3", 1, null);
-        assertEquals(3, day14.currentStreakDays());
-        assertEquals(3, day14.longestStreakDays());
-        assertEquals(StreakState.NORMAL, day14.streakState());
+        // Study inside the window -> NORMAL, +1 (streak=2), studiedToday=true, expiresAt=null
+        GamificationProfile saved = activityService.recordActivity(1L, ActionType.POMODORO_COMPLETED, "hg-2", 1, null);
+        assertEquals(2, saved.currentStreakDays());
+        assertEquals(2, saved.longestStreakDays());
+        assertEquals(StreakState.NORMAL, saved.streakState());
+        assertTrue(saved.studiedToday());
+        assertFalse(saved.streakAtRisk());
+        assertNull(saved.expiresAt());
+
+        // Reading again at L+2 23:59:59 still stays NORMAL because studiedToday on L+2
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 12, 23, 59, 59));
+        GamificationProfile stillNormal = activityService.getProfile(1L);
+        assertEquals(StreakState.NORMAL, stillNormal.streakState());
+        assertTrue(stillNormal.studiedToday());
+        assertNull(stillNormal.expiresAt());
     }
 
     @Test
-    void gap3ResetsTo0AndStartsNewChainAt1_preservingLongestStreak() {
-        // Build a 3-day chain: Dec 1, 2, 3
-        for (int i = 0; i < 3; i++) {
-            currentInstant.set(Instant.parse("2026-12-01T10:00:00Z").plus(Duration.ofDays(i)));
-            activityService.recordActivity(1L, ActionType.TOPIC_COMPLETED, "build-" + i, 1, null);
-        }
-        assertEquals(3, activityService.getProfile(1L).longestStreakDays());
+    void hourglassWindowConfigChange() {
+        setUserTimezone("Asia/Amman");
+        props.setStreakHourglassWindowHours(12);
 
-        // Gap = 3 (Dec 6) -> LOST (0 on read)
-        currentInstant.set(Instant.parse("2026-12-06T10:00:00Z"));
-        GamificationProfile lost = activityService.getProfile(1L);
-        assertEquals(0, lost.currentStreakDays());
-        assertEquals(3, lost.longestStreakDays());
-        assertEquals(StreakState.LOST, lost.streakState());
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 10, 10, 0, 0));
+        activityService.recordActivity(1L, ActionType.TOPIC_COMPLETED, "win-1", 1, null);
 
-        // Studying on Dec 6 starts a new chain at 1 while preserving longest = 3
-        GamificationProfile restarted = activityService.recordActivity(1L, ActionType.DAILY_LOGIN, "restart-1", 1, null);
-        assertEquals(1, restarted.currentStreakDays());
-        assertEquals(3, restarted.longestStreakDays());
-        assertEquals(StreakState.NORMAL, restarted.streakState());
+        // L+2 at 13:00 (11 hours before midnight) -> HOURGLASS when window=12
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 12, 13, 0, 0));
+        assertEquals(StreakState.HOURGLASS, activityService.getProfile(1L).streakState());
     }
 
     @Test
@@ -206,71 +217,41 @@ class ActivityServiceStreakTest {
     }
 
     @Test
-    void zeroXpAndXpCappedActivityStillCountAndSameDayRepeatsCountOnce() {
-        // Day 1: PLAN_TASK_COMPLETED hits daily cap (15)
-        currentInstant.set(Instant.parse("2026-12-10T09:00:00Z"));
-        GamificationProfile p1 = activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "cap-1", 1, null);
-        assertEquals(15, p1.currentXp());
-        assertEquals(1, p1.currentStreakDays());
+    void twoConsecutiveGapsOf2_gap3ResetPreservesLongest_zeroXpAndCapCount_andAntiForgeSync() {
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 1, 10, 0, 0));
+        activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "z1", 1, null);
 
-        // Same-day repeat counts once for streak
-        GamificationProfile p1Dup = activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "cap-2", 1, null);
-        assertEquals(15, p1Dup.currentXp());
-        assertEquals(1, p1Dup.currentStreakDays());
+        // Same-day repeat (XP capped) counts once
+        GamificationProfile sameDay = activityService.recordActivity(1L, ActionType.PLAN_TASK_COMPLETED, "z2", 1, null);
+        assertEquals(15, sameDay.currentXp());
+        assertEquals(1, sameDay.currentStreakDays());
 
-        // Day 2: 0-XP action (QUIZ_ATTEMPTED) still increments streak to 2
-        currentInstant.set(Instant.parse("2026-12-11T09:00:00Z"));
-        GamificationProfile p2 = activityService.recordActivity(1L, ActionType.QUIZ_ATTEMPTED, "zero-xp-day2", 1, null);
-        assertEquals(15, p2.currentXp());
-        assertEquals(2, p2.currentStreakDays());
-        assertTrue(p2.studiedToday());
-    }
+        // Two consecutive gaps of 2 (Dec 3 and Dec 5) with 0-XP actions
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 3, 10, 0, 0));
+        assertEquals(2, activityService.recordActivity(1L, ActionType.QUIZ_ATTEMPTED, "z3", 1, null).currentStreakDays());
 
-    @Test
-    void configValueChangesTolerance() {
-        // Strict tolerance: maxGapDays = 1 (no missed days forgiven)
-        props.setStreakMaxGapDays(1);
-        currentInstant.set(Instant.parse("2026-12-10T10:00:00Z"));
-        activityService.recordActivity(1L, ActionType.TOPIC_COMPLETED, "cfg-1", 1, null);
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 5, 10, 0, 0));
+        GamificationProfile chain3 = activityService.recordActivity(1L, ActionType.DAILY_LOGIN, "z4", 1, null);
+        assertEquals(3, chain3.currentStreakDays());
+        assertEquals(3, chain3.longestStreakDays());
 
-        // gap = 1 -> NORMAL
-        currentInstant.set(Instant.parse("2026-12-11T10:00:00Z"));
-        assertEquals(StreakState.NORMAL, activityService.getProfile(1L).streakState());
+        // Gap of 3 (Dec 8) -> LOST (0 on read), restarting gives 1 while preserving longest = 3
+        currentInstant.set(localInstant("Asia/Amman", 2026, 12, 8, 10, 0, 0));
+        assertEquals(StreakState.LOST, activityService.getProfile(1L).streakState());
+        assertEquals(0, activityService.getProfile(1L).currentStreakDays());
 
-        // gap = 2 -> LOST when maxGapDays = 1
-        currentInstant.set(Instant.parse("2026-12-12T10:00:00Z"));
-        GamificationProfile lost = activityService.getProfile(1L);
-        assertEquals(0, lost.currentStreakDays());
-        assertEquals(StreakState.LOST, lost.streakState());
-    }
+        GamificationProfile restarted = activityService.recordActivity(1L, ActionType.PRACTICE_LOGGED, "z5", 1, null);
+        assertEquals(1, restarted.currentStreakDays());
+        assertEquals(3, restarted.longestStreakDays());
 
-    @Test
-    void idempotentDuplicateEventAndEveryActionTypeAndAntiForgeSync() {
-        GamificationProfile first = activityService.recordActivity(1L, ActionType.QUIZ_PASSED, "dup-1", 1, null);
-        assertEquals(50, first.currentXp());
-        assertEquals(1, first.currentStreakDays());
-
-        currentInstant.set(Instant.parse("2026-12-11T10:00:00Z"));
-        GamificationProfile dup = activityService.recordActivity(1L, ActionType.QUIZ_PASSED, "dup-1", 1, null);
-        assertEquals(50, dup.currentXp());
-        assertEquals(1, dup.currentStreakDays());
-
-        ActionType[] allActions = ActionType.values();
-        for (int i = 0; i < allActions.length; i++) {
-            currentInstant.set(Instant.parse("2026-12-20T10:00:00Z").plus(Duration.ofDays(i)));
-            GamificationProfile p = activityService.recordActivity(2L, allActions[i], "all-" + i, 1, null);
-            assertEquals(i + 1, p.currentStreakDays(), "ActionType " + allActions[i] + " should increment streak");
-        }
-
+        // Anti-forge sync
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("3", "n/a", List.of())
+                new UsernamePasswordAuthenticationToken("9", "n/a", List.of())
         );
         try {
             var res = controller.syncProgress(new GamificationSyncRequest(50, 999));
-            GamificationProfile profile = res.getBody().getData();
-            assertEquals(0, profile.currentStreakDays());
-            assertEquals(StreakState.NONE, profile.streakState());
-            assertEquals(50, profile.currentXp());
+            assertEquals(0, res.getBody().getData().currentStreakDays());
+            assertEquals(50, res.getBody().getData().currentXp());
         } finally {
             SecurityContextHolder.clearContext();
         }

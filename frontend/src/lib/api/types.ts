@@ -267,7 +267,7 @@ export interface GamificationProfile {
   studiedToday?: boolean;
   streakAtRisk?: boolean;
   streakState?: StreakState;
-  daysUntilLost?: number;
+  expiresAt?: string | null;
   unlockedBadges: {
     id: string;
     name: string;

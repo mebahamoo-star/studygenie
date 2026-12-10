@@ -2,7 +2,11 @@ package com.studygenie.backend.service.gamification;
 
 import com.studygenie.backend.enums.StreakState;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
@@ -17,17 +21,23 @@ public final class StreakCalculator {
             LocalDate lastStudyDate,
             boolean studiedToday,
             StreakState streakState,
-            int daysUntilLost
+            Instant expiresAt
     ) {
         public boolean streakAtRisk() {
             return streakState == StreakState.HOURGLASS;
         }
     }
 
-    public static StreakSnapshot evaluate(Collection<LocalDate> studyDates, LocalDate localToday, int maxGapDays) {
+    public static StreakSnapshot evaluate(
+            Collection<LocalDate> studyDates,
+            Instant now,
+            ZoneId zone,
+            int maxGapDays,
+            int hourglassWindowHours) {
         int safeMaxGap = Math.max(1, maxGapDays);
+        int safeWindowHours = Math.max(1, hourglassWindowHours);
         if (studyDates == null || studyDates.isEmpty()) {
-            return new StreakSnapshot(0, 0, null, false, StreakState.NONE, 0);
+            return new StreakSnapshot(0, 0, null, false, StreakState.NONE, null);
         }
 
         List<LocalDate> sorted = studyDates.stream()
@@ -37,7 +47,7 @@ public final class StreakCalculator {
                 .toList();
 
         if (sorted.isEmpty()) {
-            return new StreakSnapshot(0, 0, null, false, StreakState.NONE, 0);
+            return new StreakSnapshot(0, 0, null, false, StreakState.NONE, null);
         }
 
         int chainLen = 1;
@@ -53,18 +63,22 @@ public final class StreakCalculator {
         }
 
         LocalDate lastStudyDate = sorted.get(sorted.size() - 1);
-        long gapFromLast = Math.max(0L, ChronoUnit.DAYS.between(lastStudyDate, localToday));
+        LocalDate localToday = LocalDate.now(Clock.fixed(now, zone));
+        Instant deadline = lastStudyDate.plusDays(safeMaxGap + 1L).atStartOfDay(zone).toInstant();
 
-        if (gapFromLast > safeMaxGap) {
-            return new StreakSnapshot(0, longest, lastStudyDate, false, StreakState.LOST, 0);
+        if (!now.isBefore(deadline)) {
+            return new StreakSnapshot(0, longest, lastStudyDate, false, StreakState.LOST, null);
         }
 
-        boolean studiedToday = (gapFromLast == 0L);
-        if (safeMaxGap >= 2 && gapFromLast == safeMaxGap) {
-            return new StreakSnapshot(chainLen, longest, lastStudyDate, false, StreakState.HOURGLASS, 0);
+        boolean studiedToday = lastStudyDate.isEqual(localToday);
+        if (studiedToday) {
+            return new StreakSnapshot(chainLen, longest, lastStudyDate, true, StreakState.NORMAL, null);
         }
 
-        int daysUntilLost = (int) Math.max(0L, safeMaxGap - gapFromLast);
-        return new StreakSnapshot(chainLen, longest, lastStudyDate, studiedToday, StreakState.NORMAL, daysUntilLost);
+        Duration remaining = Duration.between(now, deadline);
+        Duration window = Duration.ofHours(safeWindowHours);
+        StreakState state = remaining.compareTo(window) <= 0 ? StreakState.HOURGLASS : StreakState.NORMAL;
+
+        return new StreakSnapshot(chainLen, longest, lastStudyDate, false, state, deadline);
     }
 }
