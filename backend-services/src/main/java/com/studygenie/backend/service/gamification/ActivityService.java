@@ -79,53 +79,70 @@ public class ActivityService {
 
         ZoneId userZone = resolveUserZone(userId);
         LocalDate today = LocalDate.now(clock.withZone(userZone));
+        int maxGapDays = properties.getStreakMaxGapDays();
 
         currentEventId.set(effectiveEventId);
         currentActionType.set(actionType);
         currentUserZone.set(userZone);
         try {
-            GamificationProfile result = store.update(userId, currentProfile -> {
+            GamificationProfile updated = store.update(userId, currentProfile -> {
                 if (currentProfile.processedEventIds().contains(effectiveEventId)) {
                     log.debug("Event {} already processed for user {}", effectiveEventId, userId);
                     return currentProfile;
                 }
 
-                GamificationProfile profile = updateStreakAndDailyXp(currentProfile, today);
+                boolean isNewDay = currentProfile.lastActiveDate() == null
+                        || !currentProfile.lastActiveDate().isEqual(today);
+                Map<ActionType, Integer> baseDailyXp = isNewDay ? Map.of() : currentProfile.dailyXp();
 
-                String displayName = profile.displayName();
+                store.recordStudyDate(userId, today);
+                List<LocalDate> studyDates = new ArrayList<>(store.getStudyDates(userId));
+                if (studyDates.isEmpty() && currentProfile.lastActiveDate() != null) {
+                    studyDates.add(currentProfile.lastActiveDate());
+                }
+                if (!studyDates.contains(today)) {
+                    studyDates.add(today);
+                }
+
+                StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(studyDates, today, maxGapDays);
+                int longest = Math.max(currentProfile.longestStreakDays(), snap.longestStreakDays());
+
+                String displayName = currentProfile.displayName();
                 if (displayName != null && displayName.startsWith("User ") && displayNameOverride != null) {
                     displayName = displayNameOverride;
                 }
 
-                int xpToAdd = calculateXp(actionType, Math.max(0, baseMultiplier), profile);
-                int newXp = profile.currentXp() + xpToAdd;
+                int xpToAdd = calculateXp(actionType, Math.max(0, baseMultiplier), baseDailyXp);
+                int newXp = currentProfile.currentXp() + xpToAdd;
                 int newLevel = levelCalculator.calculateLevel(newXp);
 
                 Map<ActionType, Integer> newDailyXp = new EnumMap<>(ActionType.class);
-                newDailyXp.putAll(profile.dailyXp());
+                newDailyXp.putAll(baseDailyXp);
                 newDailyXp.merge(actionType, xpToAdd, Integer::sum);
 
-                Set<String> newProcessed = new HashSet<>(profile.processedEventIds());
+                Set<String> newProcessed = new HashSet<>(currentProfile.processedEventIds());
                 newProcessed.add(effectiveEventId);
 
-                GamificationProfile updatedProfile = new GamificationProfile(
-                        profile.userId(),
+                GamificationProfile next = new GamificationProfile(
+                        currentProfile.userId(),
                         displayName,
                         newXp,
                         newLevel,
-                        profile.currentStreakDays(),
-                        profile.longestStreakDays(),
-                        today,
-                        profile.unlockedBadges(),
+                        snap.currentStreakDays(),
+                        longest,
+                        snap.lastStudyDate(),
+                        currentProfile.unlockedBadges(),
                         newDailyXp,
                         newProcessed,
-                        true,
-                        false
+                        snap.studiedToday(),
+                        snap.streakAtRisk(),
+                        snap.streakState(),
+                        snap.daysUntilLost()
                 );
 
-                return evaluateBadges(updatedProfile);
+                return evaluateBadges(next);
             });
-            return result.withEffectiveStreak(today);
+            return applyEffectiveSnapshot(userId, updated, today, maxGapDays);
         } finally {
             currentEventId.remove();
             currentActionType.remove();
@@ -137,12 +154,46 @@ public class ActivityService {
     public GamificationProfile getProfile(Long userId) {
         ZoneId userZone = resolveUserZone(userId);
         LocalDate today = LocalDate.now(clock.withZone(userZone));
+        int maxGapDays = properties.getStreakMaxGapDays();
         currentUserZone.set(userZone);
         try {
-            return store.getProfile(userId).withEffectiveStreak(today);
+            GamificationProfile raw = store.getProfile(userId);
+            return applyEffectiveSnapshot(userId, raw, today, maxGapDays);
         } finally {
             currentUserZone.remove();
         }
+    }
+
+    private GamificationProfile applyEffectiveSnapshot(
+            Long userId,
+            GamificationProfile raw,
+            LocalDate today,
+            int maxGapDays) {
+        List<LocalDate> dates = new ArrayList<>(store.getStudyDates(userId));
+        if (dates.isEmpty() && raw.lastActiveDate() != null) {
+            dates.add(raw.lastActiveDate());
+        }
+        if (dates.isEmpty()) {
+            return raw;
+        }
+        StreakCalculator.StreakSnapshot snap = StreakCalculator.evaluate(dates, today, maxGapDays);
+        int longest = Math.max(raw.longestStreakDays(), snap.longestStreakDays());
+        return new GamificationProfile(
+                raw.userId(),
+                raw.displayName(),
+                raw.currentXp(),
+                raw.currentLevel(),
+                snap.currentStreakDays(),
+                longest,
+                snap.lastStudyDate(),
+                raw.unlockedBadges(),
+                raw.dailyXp(),
+                raw.processedEventIds(),
+                snap.studiedToday(),
+                snap.streakAtRisk(),
+                snap.streakState(),
+                snap.daysUntilLost()
+        );
     }
 
     public ZoneId resolveUserZone(Long userId) {
@@ -183,38 +234,12 @@ public class ActivityService {
         }
     }
 
-    private GamificationProfile updateStreakAndDailyXp(GamificationProfile profile, LocalDate today) {
-        if (profile.lastActiveDate() == null) {
-            return new GamificationProfile(
-                    profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
-                    1, Math.max(1, profile.longestStreakDays()), today,
-                    profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false
-            );
-        }
-
-        if (profile.lastActiveDate().isEqual(today)) {
-            return profile;
-        }
-
-        int newStreak = profile.lastActiveDate().plusDays(1).isEqual(today)
-                ? profile.currentStreakDays() + 1
-                : 1;
-        int newLongest = Math.max(profile.longestStreakDays(), newStreak);
-
-        return new GamificationProfile(
-                profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
-                newStreak, newLongest, today,
-                profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false
-        );
-    }
-
-    private int calculateXp(ActionType type, int multiplier, GamificationProfile profile) {
+    private int calculateXp(ActionType type, int multiplier, Map<ActionType, Integer> dailyXp) {
         if (multiplier <= 0 || properties.getXpPerAction() == null) return 0;
         Integer base = properties.getXpPerAction().get(type.name());
         if (base == null || base <= 0) return 0;
 
         int proposedXp = base * multiplier;
-        Map<ActionType, Integer> dailyXp = profile.dailyXp();
         Integer cap = properties.getDailyCapPerAction() != null
                 ? properties.getDailyCapPerAction().get(type.name())
                 : null;
@@ -250,7 +275,8 @@ public class ActivityService {
                 profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
                 profile.currentStreakDays(), profile.longestStreakDays(), profile.lastActiveDate(),
                 newBadges, profile.dailyXp(), profile.processedEventIds(),
-                profile.studiedToday(), profile.streakAtRisk()
+                profile.studiedToday(), profile.streakAtRisk(),
+                profile.streakState(), profile.daysUntilLost()
         );
     }
 }

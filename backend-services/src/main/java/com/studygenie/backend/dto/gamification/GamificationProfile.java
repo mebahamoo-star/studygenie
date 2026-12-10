@@ -1,6 +1,8 @@
 package com.studygenie.backend.dto.gamification;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.studygenie.backend.enums.ActionType;
+import com.studygenie.backend.enums.StreakState;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -19,12 +21,15 @@ public record GamificationProfile(
         Map<ActionType, Integer> dailyXp,
         Set<String> processedEventIds,
         boolean studiedToday,
-        boolean streakAtRisk
+        boolean streakAtRisk,
+        StreakState streakState,
+        int daysUntilLost
 ) {
     public GamificationProfile {
         unlockedBadges = List.copyOf(unlockedBadges != null ? unlockedBadges : List.of());
         dailyXp = Map.copyOf(dailyXp != null ? dailyXp : Map.of());
         processedEventIds = Set.copyOf(processedEventIds != null ? processedEventIds : Set.of());
+        streakState = streakState != null ? streakState : StreakState.NONE;
     }
 
     public GamificationProfile(
@@ -40,28 +45,33 @@ public record GamificationProfile(
             Set<String> processedEventIds
     ) {
         this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
-                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, false, false);
+                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, false, false,
+                currentStreakDays > 0 ? StreakState.NORMAL : StreakState.NONE, 0);
     }
 
-    public GamificationProfile withEffectiveStreak(LocalDate today) {
-        boolean studied = lastActiveDate != null && lastActiveDate.isEqual(today);
-        boolean alive = lastActiveDate != null && (studied || lastActiveDate.plusDays(1).isEqual(today));
-        int effectiveStreak = alive ? Math.max(0, currentStreakDays) : 0;
-        boolean atRisk = effectiveStreak > 0 && !studied;
-        return new GamificationProfile(
-                userId,
-                displayName,
-                currentXp,
-                currentLevel,
-                effectiveStreak,
-                longestStreakDays,
-                lastActiveDate,
-                unlockedBadges,
-                dailyXp,
-                processedEventIds,
-                studied,
-                atRisk
-        );
+    public GamificationProfile(
+            Long userId,
+            String displayName,
+            int currentXp,
+            int currentLevel,
+            int currentStreakDays,
+            int longestStreakDays,
+            LocalDate lastActiveDate,
+            List<Badge> unlockedBadges,
+            Map<ActionType, Integer> dailyXp,
+            Set<String> processedEventIds,
+            boolean studiedToday,
+            boolean streakAtRisk
+    ) {
+        this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
+                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, studiedToday, streakAtRisk,
+                streakAtRisk ? StreakState.HOURGLASS : (currentStreakDays > 0 ? StreakState.NORMAL : StreakState.NONE),
+                0);
+    }
+
+    @JsonProperty("lastStudyDate")
+    public LocalDate lastStudyDate() {
+        return lastActiveDate;
     }
 
     public static GamificationProfile empty(Long userId) {
@@ -77,7 +87,9 @@ public record GamificationProfile(
                 Map.of(),
                 Set.of(),
                 false,
-                false
+                false,
+                StreakState.NONE,
+                0
         );
     }
 }

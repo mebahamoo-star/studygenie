@@ -254,6 +254,8 @@ export interface QuizSubmissionResponse {
   results: QuizQuestionResult[];
 }
 
+export type StreakState = "NORMAL" | "HOURGLASS" | "LOST" | "NONE";
+
 export interface GamificationProfile {
   userId: number;
   displayName: string;
@@ -261,8 +263,11 @@ export interface GamificationProfile {
   currentLevel: number;
   currentStreakDays: number;
   longestStreakDays: number;
+  lastStudyDate?: string | null;
   studiedToday?: boolean;
   streakAtRisk?: boolean;
+  streakState?: StreakState;
+  daysUntilLost?: number;
   unlockedBadges: {
     id: string;
     name: string;

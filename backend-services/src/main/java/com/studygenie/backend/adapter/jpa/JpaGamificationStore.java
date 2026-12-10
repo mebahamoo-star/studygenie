@@ -7,12 +7,14 @@ import com.studygenie.backend.entity.GamificationEventLog;
 import com.studygenie.backend.entity.PointsLedger;
 import com.studygenie.backend.entity.Student;
 import com.studygenie.backend.entity.StudentBadge;
+import com.studygenie.backend.entity.StudyDay;
 import com.studygenie.backend.entity.enums.PointsReason;
 import com.studygenie.backend.enums.ActionType;
 import com.studygenie.backend.repository.GamificationEventLogRepository;
 import com.studygenie.backend.repository.PointsLedgerRepository;
 import com.studygenie.backend.repository.StudentBadgeRepository;
 import com.studygenie.backend.repository.StudentRepository;
+import com.studygenie.backend.repository.StudyDayRepository;
 import com.studygenie.backend.service.gamification.ActivityService;
 import com.studygenie.backend.service.gamification.LevelCalculator;
 import com.studygenie.backend.service.port.GamificationStore;
@@ -40,9 +42,29 @@ public class JpaGamificationStore implements GamificationStore {
     private final PointsLedgerRepository pointsLedgerRepository;
     private final GamificationEventLogRepository eventLogRepository;
     private final StudentBadgeRepository studentBadgeRepository;
+    private final StudyDayRepository studyDayRepository;
     private final LevelCalculator levelCalculator;
     private final Clock clock;
     private final EntityManager entityManager;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public JpaGamificationStore(StudentRepository studentRepository, 
+                                PointsLedgerRepository pointsLedgerRepository, 
+                                GamificationEventLogRepository eventLogRepository,
+                                StudentBadgeRepository studentBadgeRepository,
+                                StudyDayRepository studyDayRepository,
+                                LevelCalculator levelCalculator, 
+                                Clock clock,
+                                EntityManager entityManager) {
+        this.studentRepository = studentRepository;
+        this.pointsLedgerRepository = pointsLedgerRepository;
+        this.eventLogRepository = eventLogRepository;
+        this.studentBadgeRepository = studentBadgeRepository;
+        this.studyDayRepository = studyDayRepository;
+        this.levelCalculator = levelCalculator;
+        this.clock = clock;
+        this.entityManager = entityManager;
+    }
 
     public JpaGamificationStore(StudentRepository studentRepository, 
                                 PointsLedgerRepository pointsLedgerRepository, 
@@ -51,13 +73,8 @@ public class JpaGamificationStore implements GamificationStore {
                                 LevelCalculator levelCalculator, 
                                 Clock clock,
                                 EntityManager entityManager) {
-        this.studentRepository = studentRepository;
-        this.pointsLedgerRepository = pointsLedgerRepository;
-        this.eventLogRepository = eventLogRepository;
-        this.studentBadgeRepository = studentBadgeRepository;
-        this.levelCalculator = levelCalculator;
-        this.clock = clock;
-        this.entityManager = entityManager;
+        this(studentRepository, pointsLedgerRepository, eventLogRepository, studentBadgeRepository,
+                null, levelCalculator, clock, entityManager);
     }
 
     @Override
@@ -153,6 +170,29 @@ public class JpaGamificationStore implements GamificationStore {
             case DAILY_LOGIN -> PointsReason.DAILY_LOGIN;
             default -> PointsReason.POMODORO_COMPLETED;
         };
+    }
+
+    @Override
+    @Transactional
+    public void recordStudyDate(Long userId, LocalDate studyDate) {
+        if (studyDayRepository == null || userId == null || studyDate == null) return;
+        if (!studyDayRepository.existsByStudentIdAndStudyDate(userId, studyDate)) {
+            studentRepository.findById(userId).ifPresent(student -> {
+                studyDayRepository.saveAndFlush(StudyDay.builder()
+                        .student(student)
+                        .studyDate(studyDate)
+                        .build());
+            });
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LocalDate> getStudyDates(Long userId) {
+        if (studyDayRepository == null || userId == null) return List.of();
+        return studyDayRepository.findByStudentIdOrderByStudyDateAsc(userId).stream()
+                .map(StudyDay::getStudyDate)
+                .toList();
     }
 
     @Override

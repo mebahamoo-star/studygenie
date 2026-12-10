@@ -10,6 +10,16 @@ public class GamificationProperties {
     private Map<String, Integer> dailyCapPerAction;
     private int streakBadgeThresholdDays = 3; // Default threshold
     private String defaultTimezone = "Asia/Amman";
+    private int streakMaxGapDays = 2;
+
+    @org.springframework.beans.factory.annotation.Value("${streak.max-gap-days:2}")
+    public void setStreakMaxGapDays(int streakMaxGapDays) {
+        this.streakMaxGapDays = Math.max(1, streakMaxGapDays);
+    }
+
+    public int getStreakMaxGapDays() {
+        return streakMaxGapDays;
+    }
 
     public Map<String, Integer> getXpPerAction() {
         return xpPerAction;
