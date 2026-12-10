@@ -19,7 +19,8 @@ public record UserAccount(
         boolean emailVerified,
         Long universityId,
         String universityName,
-        Instant fullNameUpdatedAt
+        Instant fullNameUpdatedAt,
+        String timezone
 ) {
     public UserAccount {
         role = role != null ? role : Role.STUDENT;
@@ -27,26 +28,30 @@ public record UserAccount(
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt) {
-        this(id, fullName, email, passwordHash, createdAt, Role.STUDENT, AccountStatus.ACTIVE, null, null, null, false, null, null, null);
+        this(id, fullName, email, passwordHash, createdAt, Role.STUDENT, AccountStatus.ACTIVE, null, null, null, false, null, null, null, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, null, null, null, false, null, null, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, null, null, null, false, null, null, null, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, null, null, false, null, null, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, null, null, false, null, null, null, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, false, null, null, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, false, null, null, null, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, null, null, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, null, null, null, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified, Long universityId, String universityName) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, null, null);
+    }
+
+    public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified, Long universityId, String universityName, Instant fullNameUpdatedAt) {
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, fullNameUpdatedAt, null);
     }
 }

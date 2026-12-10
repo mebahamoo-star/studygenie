@@ -13,7 +13,7 @@ import com.studygenie.backend.repository.GamificationEventLogRepository;
 import com.studygenie.backend.repository.PointsLedgerRepository;
 import com.studygenie.backend.repository.StudentBadgeRepository;
 import com.studygenie.backend.repository.StudentRepository;
-import com.studygenie.backend.service.gamification.GamificationService;
+import com.studygenie.backend.service.gamification.ActivityService;
 import com.studygenie.backend.service.gamification.LevelCalculator;
 import com.studygenie.backend.service.port.GamificationStore;
 import jakarta.persistence.EntityManager;
@@ -68,7 +68,7 @@ public class JpaGamificationStore implements GamificationStore {
             throw new com.studygenie.backend.exception.ResourceNotFoundException("Student not found: " + userId);
         }
 
-        String eventId = GamificationService.currentEventId.get();
+        String eventId = ActivityService.currentEventId.get();
         if (eventId != null && eventLogRepository.existsByStudentIdAndEventId(userId, eventId)) {
             return buildProfile(student);
         }
@@ -85,9 +85,11 @@ public class JpaGamificationStore implements GamificationStore {
             PointsReason reason = deduceReason(current, updated);
             PointsLedger ledger = PointsLedger.create(student, pointsAdded, reason, clock);
             pointsLedgerRepository.save(ledger);
+        }
 
-            if (eventId != null) {
-                ActionType currentAction = null;
+        if (eventId != null) {
+            ActionType currentAction = ActivityService.currentActionType.get();
+            if (currentAction == null) {
                 for (Map.Entry<ActionType, Integer> entry : updated.dailyXp().entrySet()) {
                     int oldVal = current.dailyXp().getOrDefault(entry.getKey(), 0);
                     if (entry.getValue() > oldVal) {
@@ -95,14 +97,14 @@ public class JpaGamificationStore implements GamificationStore {
                         break;
                     }
                 }
-                
-                GamificationEventLog logEvent = new GamificationEventLog();
-                logEvent.setStudent(student);
-                logEvent.setEventId(eventId);
-                logEvent.setActionType(currentAction);
-                logEvent.setPointsAwarded(pointsAdded);
-                eventLogRepository.save(logEvent);
             }
+
+            GamificationEventLog logEvent = new GamificationEventLog();
+            logEvent.setStudent(student);
+            logEvent.setEventId(eventId);
+            logEvent.setActionType(currentAction);
+            logEvent.setPointsAwarded(pointsAdded);
+            eventLogRepository.save(logEvent);
         }
 
         student.setGeniePoints(updated.currentXp());
@@ -128,17 +130,29 @@ public class JpaGamificationStore implements GamificationStore {
     }
 
     private PointsReason deduceReason(GamificationProfile oldProfile, GamificationProfile newProfile) {
+        ActionType threadAction = ActivityService.currentActionType.get();
+        if (threadAction != null) {
+            return mapActionToReason(threadAction);
+        }
         for (Map.Entry<ActionType, Integer> entry : newProfile.dailyXp().entrySet()) {
             int oldVal = oldProfile.dailyXp().getOrDefault(entry.getKey(), 0);
             if (entry.getValue() > oldVal) {
-                return switch (entry.getKey()) {
-                    case QUIZ_PASSED -> PointsReason.TOPIC_QUIZ_PASSED;
-                    case FLASHCARDS_REVIEWED -> PointsReason.FLASHCARD_REVIEWED;
-                    default -> PointsReason.POMODORO_COMPLETED;
-                };
+                return mapActionToReason(entry.getKey());
             }
         }
-        return PointsReason.POMODORO_COMPLETED; // Fallback
+        return PointsReason.POMODORO_COMPLETED;
+    }
+
+    private PointsReason mapActionToReason(ActionType action) {
+        return switch (action) {
+            case QUIZ_PASSED, QUIZ_ATTEMPTED -> PointsReason.TOPIC_QUIZ_PASSED;
+            case FLASHCARDS_REVIEWED -> PointsReason.FLASHCARD_REVIEWED;
+            case PLAN_TASK_COMPLETED -> PointsReason.PLAN_TASK_COMPLETED;
+            case TOPIC_COMPLETED -> PointsReason.TOPIC_COMPLETED;
+            case PRACTICE_LOGGED -> PointsReason.PRACTICE_LOGGED;
+            case DAILY_LOGIN -> PointsReason.DAILY_LOGIN;
+            default -> PointsReason.POMODORO_COMPLETED;
+        };
     }
 
     @Override
@@ -152,7 +166,21 @@ public class JpaGamificationStore implements GamificationStore {
     }
 
     private GamificationProfile buildProfile(Student student) {
-        LocalDateTime startOfDay = LocalDate.now(clock).atStartOfDay();
+        java.time.ZoneId zone = ActivityService.currentUserZone.get();
+        if (zone == null) {
+            String tz = student.getTimezone();
+            if (tz != null && !tz.isBlank()) {
+                try {
+                    zone = java.time.ZoneId.of(tz.trim());
+                } catch (Exception ignored) {
+                    zone = java.time.ZoneId.of("Asia/Amman");
+                }
+            } else {
+                zone = java.time.ZoneId.of("Asia/Amman");
+            }
+        }
+        LocalDate localToday = LocalDate.now(clock.withZone(zone));
+        LocalDateTime startOfDay = localToday.atTime(0, 0).atZone(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
         List<GamificationEventLog> todayEvents = eventLogRepository.findByStudentIdAndCreatedAtAfter(student.getId(), startOfDay);
         
         Map<ActionType, Integer> dailyXp = new EnumMap<>(ActionType.class);

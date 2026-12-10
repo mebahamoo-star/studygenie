@@ -27,14 +27,19 @@ public class GamificationService {
     private final List<BadgeRule> badgeRules;
     private final Clock clock;
     
-    public static final ThreadLocal<String> currentEventId = new ThreadLocal<>();
+    private final ActivityService activityService;
 
+    public static final ThreadLocal<String> currentEventId = ActivityService.currentEventId;
+
+    @org.springframework.beans.factory.annotation.Autowired
     public GamificationService(
+            ActivityService activityService,
             GamificationStore store,
             GamificationProperties properties,
             LevelCalculator levelCalculator,
             List<BadgeRule> badgeRules,
             Clock clock) {
+        this.activityService = activityService;
         this.store = store;
         this.properties = properties;
         this.levelCalculator = levelCalculator;
@@ -42,59 +47,28 @@ public class GamificationService {
         this.clock = clock;
     }
 
+    public GamificationService(
+            GamificationStore store,
+            GamificationProperties properties,
+            LevelCalculator levelCalculator,
+            List<BadgeRule> badgeRules,
+            Clock clock) {
+        this(new ActivityService(store, properties, levelCalculator, badgeRules, clock),
+                store, properties, levelCalculator, badgeRules, clock);
+    }
+
     @EventListener
     public void handleUserAction(UserActionCompletedEvent event) {
-        currentEventId.set(event.eventId());
         try {
-            store.update(event.userId(), currentProfile -> {
-                // Idempotency check
-                if (currentProfile.processedEventIds().contains(event.eventId())) {
-                    log.debug("Event {} already processed for user {}", event.eventId(), event.userId());
-                    return currentProfile;
-                }
-
-                LocalDate today = LocalDate.now(clock);
-                GamificationProfile profile = updateStreakAndDailyXp(currentProfile, today);
-
-                // Add display name if missing
-                String displayName = profile.displayName();
-                if (displayName.startsWith("User ") && event.displayName() != null) {
-                    displayName = event.displayName();
-                }
-
-                int xpToAdd = calculateXp(event.actionType(), event.baseMultiplier(), profile, today);
-                int newXp = profile.currentXp() + xpToAdd;
-                int newLevel = levelCalculator.calculateLevel(newXp);
-
-                // Update Daily XP Map
-                Map<ActionType, Integer> newDailyXp = new EnumMap<>(ActionType.class);
-                newDailyXp.putAll(profile.dailyXp());
-                newDailyXp.merge(event.actionType(), xpToAdd, Integer::sum);
-
-                // Set new event IDs
-                Set<String> newProcessed = new HashSet<>(profile.processedEventIds());
-                newProcessed.add(event.eventId());
-
-                GamificationProfile updatedProfile = new GamificationProfile(
-                        profile.userId(),
-                        displayName,
-                        newXp,
-                        newLevel,
-                        profile.currentStreakDays(),
-                        profile.longestStreakDays(),
-                        today,
-                        profile.unlockedBadges(),
-                        newDailyXp,
-                        newProcessed
-                );
-
-                // Evaluate Badges
-                return evaluateBadges(updatedProfile);
-            });
+            activityService.recordActivity(
+                    event.userId(),
+                    event.actionType(),
+                    event.eventId(),
+                    event.baseMultiplier(),
+                    event.displayName()
+            );
         } catch (Exception e) {
             log.error("Failed to process gamification event for user {}: {}", event.userId(), e.getMessage(), e);
-        } finally {
-            currentEventId.remove();
         }
     }
 

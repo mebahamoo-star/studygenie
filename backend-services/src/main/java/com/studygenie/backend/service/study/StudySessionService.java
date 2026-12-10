@@ -207,9 +207,11 @@ public class StudySessionService {
         
         submissionLog.putIfAbsent(userId, submissionIdStr, payloadHash, response, Instant.now(clock));
 
+        String eventId = userId + ":QUIZ:" + submissionIdStr;
         if (xpEligible) {
-            String eventId = userId + ":QUIZ:" + submissionIdStr;
             publisher.publishEvent(new UserActionCompletedEvent(eventId, userId, null, ActionType.QUIZ_PASSED, correctCount));
+        } else {
+            publisher.publishEvent(new UserActionCompletedEvent(eventId, userId, null, ActionType.QUIZ_ATTEMPTED, 1));
         }
 
         return response;

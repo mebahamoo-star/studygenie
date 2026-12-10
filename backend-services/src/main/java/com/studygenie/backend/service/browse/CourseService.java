@@ -97,7 +97,50 @@ public class CourseService {
     private final SyllabusFileRepository syllabusFileRepository;
     private final PracticeFileRepository practiceFileRepository;
     private final PracticeAttemptRepository practiceAttemptRepository;
+    private final com.studygenie.backend.service.gamification.ActivityService activityService;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CourseService(CourseRepository courseRepository,
+                         CollegeRepository collegeRepository,
+                         UniversityRepository universityRepository,
+                         StudentRepository studentRepository,
+                         StudyPlanRepository studyPlanRepository,
+                         PlanTaskRepository planTaskRepository,
+                         StudyPlanService studyPlanService,
+                         TopicRepository topicRepository,
+                         SyllabusRepository syllabusRepository,
+                         FlashcardRepository flashcardRepository,
+                         FlashcardReviewRepository flashcardReviewRepository,
+                         QuizQuestionRepository quizQuestionRepository,
+                         QuizAttemptRepository quizAttemptRepository,
+                         ExamRepository examRepository,
+                         StudentTopicCompletionRepository studentTopicCompletionRepository,
+                         SyllabusFileRepository syllabusFileRepository,
+                         PracticeFileRepository practiceFileRepository,
+                         PracticeAttemptRepository practiceAttemptRepository,
+                         @org.springframework.beans.factory.annotation.Autowired(required = false)
+                         com.studygenie.backend.service.gamification.ActivityService activityService) {
+        this.courseRepository = courseRepository;
+        this.collegeRepository = collegeRepository;
+        this.universityRepository = universityRepository;
+        this.studentRepository = studentRepository;
+        this.studyPlanRepository = studyPlanRepository;
+        this.planTaskRepository = planTaskRepository;
+        this.studyPlanService = studyPlanService;
+        this.topicRepository = topicRepository;
+        this.syllabusRepository = syllabusRepository;
+        this.flashcardRepository = flashcardRepository;
+        this.flashcardReviewRepository = flashcardReviewRepository;
+        this.quizQuestionRepository = quizQuestionRepository;
+        this.quizAttemptRepository = quizAttemptRepository;
+        this.examRepository = examRepository;
+        this.studentTopicCompletionRepository = studentTopicCompletionRepository;
+        this.syllabusFileRepository = syllabusFileRepository;
+        this.practiceFileRepository = practiceFileRepository;
+        this.practiceAttemptRepository = practiceAttemptRepository;
+        this.activityService = activityService;
+    }
 
     public CourseService(CourseRepository courseRepository,
                          CollegeRepository collegeRepository,
@@ -117,24 +160,12 @@ public class CourseService {
                          SyllabusFileRepository syllabusFileRepository,
                          PracticeFileRepository practiceFileRepository,
                          PracticeAttemptRepository practiceAttemptRepository) {
-        this.courseRepository = courseRepository;
-        this.collegeRepository = collegeRepository;
-        this.universityRepository = universityRepository;
-        this.studentRepository = studentRepository;
-        this.studyPlanRepository = studyPlanRepository;
-        this.planTaskRepository = planTaskRepository;
-        this.studyPlanService = studyPlanService;
-        this.topicRepository = topicRepository;
-        this.syllabusRepository = syllabusRepository;
-        this.flashcardRepository = flashcardRepository;
-        this.flashcardReviewRepository = flashcardReviewRepository;
-        this.quizQuestionRepository = quizQuestionRepository;
-        this.quizAttemptRepository = quizAttemptRepository;
-        this.examRepository = examRepository;
-        this.studentTopicCompletionRepository = studentTopicCompletionRepository;
-        this.syllabusFileRepository = syllabusFileRepository;
-        this.practiceFileRepository = practiceFileRepository;
-        this.practiceAttemptRepository = practiceAttemptRepository;
+        this(courseRepository, collegeRepository, universityRepository, studentRepository,
+                studyPlanRepository, planTaskRepository, studyPlanService, topicRepository,
+                syllabusRepository, flashcardRepository, flashcardReviewRepository,
+                quizQuestionRepository, quizAttemptRepository, examRepository,
+                studentTopicCompletionRepository, syllabusFileRepository, practiceFileRepository,
+                practiceAttemptRepository, null);
     }
 
     public void clearCoursesCache() {
@@ -1259,9 +1290,27 @@ public class CourseService {
         pt.setCompletedAt(completed ? LocalDateTime.now() : null);
         if (grantXpNow) {
             pt.setXpAwarded(true);
-            Student student = pt.getStudyPlan().getStudent();
-            student.setGeniePoints(student.getGeniePoints() + 15);
-            studentRepository.save(student);
+            if (activityService != null) {
+                activityService.recordActivity(
+                        userId,
+                        com.studygenie.backend.enums.ActionType.PLAN_TASK_COMPLETED,
+                        userId + ":PLAN_TASK:" + taskId,
+                        1,
+                        null
+                );
+            } else {
+                Student student = pt.getStudyPlan().getStudent();
+                student.setGeniePoints(student.getGeniePoints() + 15);
+                studentRepository.save(student);
+            }
+        } else if (completed && activityService != null) {
+            activityService.recordActivity(
+                    userId,
+                    com.studygenie.backend.enums.ActionType.PLAN_TASK_COMPLETED,
+                    userId + ":PLAN_TASK_TOUCH:" + taskId + ":" + java.util.UUID.randomUUID(),
+                    0,
+                    null
+            );
         }
         pt = planTaskRepository.save(pt);
 
@@ -1308,8 +1357,18 @@ public class CourseService {
                         .completedAt(LocalDateTime.now())
                         .build();
                 studentTopicCompletionRepository.saveAndFlush(completion);
-                student.setGeniePoints(student.getGeniePoints() + 15);
-                studentRepository.save(student);
+                if (activityService != null) {
+                    activityService.recordActivity(
+                            userId,
+                            com.studygenie.backend.enums.ActionType.TOPIC_COMPLETED,
+                            userId + ":TOPIC:" + topicId,
+                            1,
+                            null
+                    );
+                } else {
+                    student.setGeniePoints(student.getGeniePoints() + 15);
+                    studentRepository.save(student);
+                }
                 xpGranted = true;
             } catch (DataIntegrityViolationException ex) {
                 xpGranted = false;
@@ -2207,9 +2266,27 @@ public class CourseService {
         pt.setPracticeScorePct(scorePct);
         if (grantXpNow) {
             pt.setXpAwarded(true);
-            Student student = pt.getStudyPlan().getStudent();
-            student.setGeniePoints(student.getGeniePoints() + 15);
-            studentRepository.save(student);
+            if (activityService != null) {
+                activityService.recordActivity(
+                        userId,
+                        com.studygenie.backend.enums.ActionType.PRACTICE_LOGGED,
+                        userId + ":PRACTICE_TASK:" + taskId,
+                        1,
+                        null
+                );
+            } else {
+                Student student = pt.getStudyPlan().getStudent();
+                student.setGeniePoints(student.getGeniePoints() + 15);
+                studentRepository.save(student);
+            }
+        } else if (activityService != null) {
+            activityService.recordActivity(
+                    userId,
+                    com.studygenie.backend.enums.ActionType.PRACTICE_LOGGED,
+                    userId + ":PRACTICE_ATTEMPT:" + taskId + ":" + java.util.UUID.randomUUID(),
+                    0,
+                    null
+            );
         }
         pt = planTaskRepository.save(pt);
 

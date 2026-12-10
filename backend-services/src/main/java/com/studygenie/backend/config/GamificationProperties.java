@@ -9,6 +9,7 @@ public class GamificationProperties {
     private Map<String, Integer> xpPerAction;
     private Map<String, Integer> dailyCapPerAction;
     private int streakBadgeThresholdDays = 3; // Default threshold
+    private String defaultTimezone = "Asia/Amman";
 
     public Map<String, Integer> getXpPerAction() {
         return xpPerAction;
@@ -32,5 +33,13 @@ public class GamificationProperties {
 
     public void setStreakBadgeThresholdDays(int streakBadgeThresholdDays) {
         this.streakBadgeThresholdDays = streakBadgeThresholdDays;
+    }
+
+    public String getDefaultTimezone() {
+        return defaultTimezone;
+    }
+
+    public void setDefaultTimezone(String defaultTimezone) {
+        this.defaultTimezone = defaultTimezone;
     }
 }
