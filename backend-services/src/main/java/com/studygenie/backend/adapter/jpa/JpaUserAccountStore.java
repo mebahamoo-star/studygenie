@@ -69,7 +69,8 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.isEmailVerified(),
                 uni != null ? uni.getId() : null,
                 uni != null ? uni.getName() : null,
-                student.getFullNameUpdatedAt() != null ? student.getFullNameUpdatedAt().toInstant(ZoneOffset.UTC) : null
+                student.getFullNameUpdatedAt() != null ? student.getFullNameUpdatedAt().toInstant(ZoneOffset.UTC) : null,
+                student.getTimezone()
         );
     }
 
@@ -198,6 +199,14 @@ public class JpaUserAccountStore implements UserAccountStore {
                             ? LocalDateTime.ofInstant(fullNameUpdatedAt, ZoneOffset.UTC)
                             : null
             );
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateTimezone(Long userId, String timezone) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setTimezone(timezone);
             studentRepository.saveAndFlush(student);
         });
     }

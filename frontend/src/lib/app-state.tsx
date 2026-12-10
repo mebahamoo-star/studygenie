@@ -17,6 +17,8 @@ type Ctx = {
   points: number;
   addPoints: (n: number) => void;
   streak: number;
+  studiedToday: boolean;
+  streakAtRisk: boolean;
   user: UserSummary | null;
   isAuthenticated: boolean;
   isBackendOnline: boolean | null;
@@ -74,16 +76,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return 0;
     }
   });
-  const [streak, setStreak] = useState<number>(() => {
-    try {
-      const prefix = getUserStoragePrefix();
-      const saved =
-        localStorage.getItem(`sg-${prefix}-streak`) || localStorage.getItem("sg-streak");
-      return saved ? Number(saved) : 1;
-    } catch {
-      return 1;
-    }
-  });
+  const [streak, setStreak] = useState<number>(0);
+  const [studiedToday, setStudiedToday] = useState<boolean>(false);
+  const [streakAtRisk, setStreakAtRisk] = useState<boolean>(false);
   const queryClient = useQueryClient();
   // Initialize user from verified stored session, re-validated with /api/auth/me immediately
   const [user, setUser] = useState<UserSummary | null>(() => getStoredUser());
@@ -132,12 +127,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch {}
         setPoints(serverXp);
 
-        const currentStreak = Math.max(profile.currentStreakDays || 0, 1);
+        const currentStreak = Math.max(0, profile.currentStreakDays ?? 0);
         setStreak(currentStreak);
-        try {
-          localStorage.setItem(`sg-${prefix}-streak`, String(currentStreak));
-          localStorage.setItem("sg-streak", String(currentStreak));
-        } catch {}
+        setStudiedToday(Boolean(profile.studiedToday));
+        setStreakAtRisk(Boolean(profile.streakAtRisk));
         setIsBackendOnline(true);
       }
     } catch (err: any) {
@@ -303,7 +296,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string, rememberMe = false) => {
     try {
-      const res = await authService.login(email, password, rememberMe);
+      let browserTz: string | undefined;
+      try {
+        browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+      } catch {}
+      const res = await authService.login(email, password, rememberMe, browserTz);
       setUser(res.user);
       setIsAuthenticated(true);
       setIsBackendOnline(true);
@@ -393,6 +390,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  useEffect(() => {
+    if (!isAuthenticated || !getStoredAccessToken() || !user) return;
+    let browserTz = "";
+    try {
+      browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch {}
+    if (!browserTz || user.timezone === browserTz || typeof authService.updateTimezone !== "function") return;
+    authService
+      .updateTimezone(browserTz)
+      .then((updated) => {
+        if (updated) {
+          setUser(updated);
+          refreshGamification();
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated, user?.id, user?.timezone]);
+
   const logout = async () => {
     try {
       await authService.logout();
@@ -400,6 +415,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       setUser(null);
       setIsAuthenticated(false);
+      setStreak(0);
+      setStudiedToday(false);
+      setStreakAtRisk(false);
     }
   };
 
@@ -428,13 +446,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
             window.dispatchEvent(new CustomEvent("sg-points-updated", { detail: next }));
 
             if (getStoredAccessToken()) {
-              gamificationService.syncProgress({ points: next, streak }).catch(() => {});
+              gamificationService.syncProgress({ points: next }).catch(() => {});
             }
           } catch {
             setPoints((prev) => prev + n);
           }
         },
         streak,
+        studiedToday,
+        streakAtRisk,
         user,
         isAuthenticated,
         isBackendOnline,

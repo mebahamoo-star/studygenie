@@ -98,4 +98,16 @@ public class UserProfileController {
         authService.changePassword(user.id(), request);
         return ResponseEntity.ok(ApiResponse.ok(Map.of("success", true)));
     }
+
+    @PutMapping("/me/timezone")
+    public ResponseEntity<ApiResponse<UserSummary>> updateTimezone(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody Map<String, String> body) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String timezone = body != null ? body.get("timezone") : null;
+        UserSummary updated = authService.updateTimezone(user.id(), timezone);
+        return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
 }

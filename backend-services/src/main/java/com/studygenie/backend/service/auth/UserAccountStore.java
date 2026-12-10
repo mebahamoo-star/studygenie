@@ -27,6 +27,9 @@ public interface UserAccountStore {
         updateFullName(userId, fullName);
     }
 
+    default void updateTimezone(Long userId, String timezone) {
+    }
+
     default void updateAvatarUrl(Long userId, String avatarUrl) {
         updateAvatar(userId, avatarUrl, null, avatarUrl != null ? Instant.now() : null);
     }

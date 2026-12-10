@@ -63,15 +63,38 @@ export const authService = {
     });
   },
 
-  async login(email: string, password: string, rememberMe = false): Promise<AuthResponse> {
+  async login(
+    email: string,
+    password: string,
+    rememberMe = false,
+    timezone?: string,
+  ): Promise<AuthResponse> {
     const res = await fetchApi<AuthResponse>("/api/auth/login", {
       method: "POST",
 
-      body: JSON.stringify({ email, password, rememberMe }),
+      body: JSON.stringify({
+        email,
+        password,
+        rememberMe,
+        ...(timezone ? { timezone } : {}),
+      }),
     });
 
     if (res.data) saveAuthSession(res.data);
 
+    return res.data!;
+  },
+
+  async updateTimezone(timezone: string): Promise<UserSummary> {
+    const res = await fetchApi<UserSummary>("/api/users/me/timezone", {
+      method: "PUT",
+      body: JSON.stringify({ timezone }),
+    });
+    if (res.data) {
+      try {
+        localStorage.setItem("sg_user", JSON.stringify(res.data));
+      } catch {}
+    }
     return res.data!;
   },
 
@@ -910,10 +933,18 @@ export const gamificationService = {
     return res.data!;
   },
 
-  async syncProgress(data: { points?: number; streak?: number }): Promise<GamificationProfile> {
+  async syncProgress(data: { points?: number }): Promise<GamificationProfile> {
     const res = await fetchApi<GamificationProfile>("/api/v1/gamification/sync", {
       method: "POST",
       body: JSON.stringify(data),
+    });
+    return res.data!;
+  },
+
+  async recordActivity(actionType: string, eventId?: string): Promise<GamificationProfile> {
+    const res = await fetchApi<GamificationProfile>("/api/v1/gamification/activity", {
+      method: "POST",
+      body: JSON.stringify({ actionType, ...(eventId ? { eventId } : {}) }),
     });
     return res.data!;
   },

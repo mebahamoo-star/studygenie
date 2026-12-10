@@ -40,6 +40,7 @@ public class AuthService {
     private final LoginAttemptService loginAttemptService;
     private final EmailService emailService;
     private final EmailValidationService emailValidationService;
+    private final com.studygenie.backend.service.gamification.ActivityService activityService;
     private final Clock clock;
     private final long passwordResetExpirationMinutes;
 
@@ -47,7 +48,7 @@ public class AuthService {
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, Clock clock) {
         this(userStore, refreshStore, new InMemoryPasswordResetTokenStore(), jwtService,
-                refreshTokenGenerator, passwordEncoder, loginAttemptService, null, null, clock, 15L);
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, null, null, null, clock, 15L);
     }
 
     public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
@@ -56,7 +57,18 @@ public class AuthService {
                        LoginAttemptService loginAttemptService, EmailService emailService,
                        Clock clock, long passwordResetExpirationMinutes) {
         this(userStore, refreshStore, passwordResetTokenStore, jwtService,
-                refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService, null, clock, passwordResetExpirationMinutes);
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService, null, null, clock, passwordResetExpirationMinutes);
+    }
+
+    public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
+                       PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
+                       RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
+                       LoginAttemptService loginAttemptService, EmailService emailService,
+                       EmailValidationService emailValidationService,
+                       Clock clock, long passwordResetExpirationMinutes) {
+        this(userStore, refreshStore, passwordResetTokenStore, jwtService,
+                refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService,
+                emailValidationService, null, clock, passwordResetExpirationMinutes);
     }
 
     @Autowired
@@ -65,6 +77,7 @@ public class AuthService {
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, EmailService emailService,
                        EmailValidationService emailValidationService,
+                       @Autowired(required = false) com.studygenie.backend.service.gamification.ActivityService activityService,
                        Clock clock,
                        @Value("${auth.password-reset.expiration-minutes:15}") long passwordResetExpirationMinutes) {
         this.userStore = userStore;
@@ -76,6 +89,7 @@ public class AuthService {
         this.loginAttemptService = loginAttemptService;
         this.emailService = emailService;
         this.emailValidationService = emailValidationService;
+        this.activityService = activityService;
         this.clock = clock;
         this.passwordResetExpirationMinutes = passwordResetExpirationMinutes;
     }
@@ -200,7 +214,32 @@ public class AuthService {
         }
 
         loginAttemptService.loginSucceeded(attemptKey);
+        if (request.timezone() != null && !request.timezone().isBlank()) {
+            try {
+                java.time.ZoneId zone = java.time.ZoneId.of(request.timezone().trim());
+                userStore.updateTimezone(user.id(), zone.getId());
+                user = userStore.findById(user.id()).orElse(user);
+            } catch (java.time.DateTimeException e) {
+                throw new BadRequestException("Invalid timezone: " + request.timezone());
+            }
+        }
+        recordDailyLogin(user);
         return issueTokens(user, request.rememberMe());
+    }
+
+    private void recordDailyLogin(UserAccount user) {
+        if (activityService == null || user == null) return;
+        try {
+            java.time.ZoneId zone = activityService.resolveUserZone(user.id());
+            java.time.LocalDate today = java.time.LocalDate.now(clock.withZone(zone));
+            activityService.recordActivity(
+                    user.id(),
+                    com.studygenie.backend.enums.ActionType.DAILY_LOGIN,
+                    user.id() + ":LOGIN:" + today,
+                    1,
+                    user.fullName()
+            );
+        } catch (Exception ignored) {}
     }
 
     public AuthResponse refresh(RefreshRequest request) {
@@ -271,7 +310,35 @@ public class AuthService {
                 user.avatarUpdatedAt(),
                 user.universityId(),
                 user.universityName(),
-                updatedAt
+                updatedAt,
+                user.timezone()
+        );
+    }
+
+    public UserSummary updateTimezone(Long userId, String rawTimezone) {
+        UserAccount user = requireActiveUser(userId);
+        if (rawTimezone == null || rawTimezone.isBlank()) {
+            throw new BadRequestException("Timezone must not be blank");
+        }
+        final java.time.ZoneId zone;
+        try {
+            zone = java.time.ZoneId.of(rawTimezone.trim());
+        } catch (java.time.DateTimeException e) {
+            throw new BadRequestException("Invalid timezone: " + rawTimezone);
+        }
+        userStore.updateTimezone(user.id(), zone.getId());
+        return new UserSummary(
+                user.id(),
+                user.fullName(),
+                user.email(),
+                user.role().name(),
+                user.status().name(),
+                user.avatarUrl(),
+                user.avatarUpdatedAt(),
+                user.universityId(),
+                user.universityName(),
+                user.fullNameUpdatedAt(),
+                zone.getId()
         );
     }
 
@@ -292,7 +359,8 @@ public class AuthService {
                 updatedAt,
                 user.universityId(),
                 user.universityName(),
-                user.fullNameUpdatedAt()
+                user.fullNameUpdatedAt(),
+                user.timezone()
         );
     }
 
@@ -312,7 +380,8 @@ public class AuthService {
                 user.avatarUpdatedAt(),
                 user.universityId(),
                 user.universityName(),
-                user.fullNameUpdatedAt()
+                user.fullNameUpdatedAt(),
+                user.timezone()
         );
     }
 

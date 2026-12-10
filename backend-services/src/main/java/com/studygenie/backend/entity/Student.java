@@ -69,6 +69,9 @@ public class Student {
     @Column(name = "last_study_date")
     private LocalDate lastStudyDate;
 
+    @Column(name = "timezone", length = 64)
+    private String timezone;
+
     @Column(name = "auth_provider", length = 30)
     @Builder.Default
     private String authProvider = "LOCAL";

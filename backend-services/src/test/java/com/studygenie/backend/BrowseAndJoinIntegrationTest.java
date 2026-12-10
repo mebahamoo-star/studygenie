@@ -65,6 +65,14 @@ public class BrowseAndJoinIntegrationTest {
     private com.studygenie.backend.repository.ExamRepository examRepository;
     @Autowired
     private com.studygenie.backend.repository.ExamFeedbackRepository examFeedbackRepository;
+    @Autowired
+    private com.studygenie.backend.repository.GamificationEventLogRepository gamificationEventLogRepository;
+    @Autowired
+    private com.studygenie.backend.repository.PointsLedgerRepository pointsLedgerRepository;
+    @Autowired
+    private com.studygenie.backend.repository.StudentBadgeRepository studentBadgeRepository;
+    @Autowired
+    private com.studygenie.backend.repository.StudentTopicCompletionRepository studentTopicCompletionRepository;
 
     @Autowired
     private JwtService jwtService;
@@ -84,6 +92,10 @@ public class BrowseAndJoinIntegrationTest {
     @BeforeEach
     void setUp() {
         examFeedbackRepository.deleteAll();
+        gamificationEventLogRepository.deleteAll();
+        pointsLedgerRepository.deleteAll();
+        studentBadgeRepository.deleteAll();
+        studentTopicCompletionRepository.deleteAll();
         planTaskRepository.deleteAll();
         studyPlanRepository.deleteAll();
         examRepository.deleteAll();

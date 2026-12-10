@@ -73,7 +73,13 @@ class StudySessionQuizTest {
         QuizSubmissionResponse res2 = service.submitQuiz(1L, kitId, req2);
         assertTrue(res2.passed());
         assertFalse(res2.xpEligible()); // Should be false!
-        verify(publisher, times(1)).publishEvent(any(Object.class)); // STILL ONCE!
+        // Retake still records a QUIZ_ATTEMPTED activity, never a second QUIZ_PASSED
+        verify(publisher, times(1)).publishEvent(argThat((Object e) ->
+                e instanceof com.studygenie.backend.event.UserActionCompletedEvent ev
+                        && ev.actionType() == com.studygenie.backend.enums.ActionType.QUIZ_PASSED));
+        verify(publisher, times(1)).publishEvent(argThat((Object e) ->
+                e instanceof com.studygenie.backend.event.UserActionCompletedEvent ev
+                        && ev.actionType() == com.studygenie.backend.enums.ActionType.QUIZ_ATTEMPTED));
     }
 
     @Test
