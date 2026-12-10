@@ -7,6 +7,7 @@ import {
   Brain,
   Flame,
   Home,
+  Hourglass,
   Lock,
   LogOut,
   Moon,
@@ -110,7 +111,7 @@ export function ThemeToggle({ className }: { className?: string }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { points, streak, studiedToday, streakAtRisk, lang, user, isBackendOnline, logout } = useApp();
+  const { points, streak, studiedToday, streakState, lang, user, isBackendOnline, logout } = useApp();
   const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
@@ -369,34 +370,42 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
             <div
               title={
-                streakAtRisk
-                  ? "Study today to keep your streak!"
+                streakState === "HOURGLASS"
+                  ? "Study today to keep your streak"
                   : studiedToday
                     ? "Today's study goal completed!"
                     : "Complete a study activity to start your streak"
               }
               className={`hidden sm:flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft ${
-                streakAtRisk
+                streakState === "HOURGLASS"
                   ? "bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
                   : "bg-card"
               }`}
             >
-              <Flame
-                className={`h-4 w-4 ${
-                  streakAtRisk
-                    ? "text-amber-500 animate-pulse"
-                    : streak > 0
+              {streakState === "HOURGLASS" ? (
+                <Hourglass className="h-4 w-4 text-amber-500 animate-pulse" />
+              ) : (
+                <Flame
+                  className={`h-4 w-4 ${
+                    streakState === "NORMAL" && streak > 0
                       ? "text-gold"
                       : "text-muted-foreground"
-                }`}
-              />{" "}
-              <CountingNumber number={streak} fromNumber={0} className="tabular-nums" />
+                  }`}
+                />
+              )}{" "}
+              <CountingNumber
+                number={streakState === "LOST" || streakState === "NONE" ? 0 : streak}
+                fromNumber={0}
+                className="tabular-nums"
+              />
               <span className="hidden md:inline font-normal text-muted-foreground">
-                {t("topbar.dayStreak", { count: streak })}
+                {t("topbar.dayStreak", {
+                  count: streakState === "LOST" || streakState === "NONE" ? 0 : streak,
+                })}
               </span>
-              {streakAtRisk && (
-                <span className="hidden lg:inline-flex items-center rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                  At risk
+              {streakState === "HOURGLASS" && (
+                <span className="hidden lg:inline-flex items-center rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  study today to keep your streak
                 </span>
               )}
             </div>

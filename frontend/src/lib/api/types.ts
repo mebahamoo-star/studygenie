@@ -260,6 +260,7 @@ export interface QuizSubmissionResponse {
   results: QuizQuestionResult[];
 }
 
+<<<<<<< HEAD
 export interface BadgeItem {
   id: string;
   name: string;
@@ -296,6 +297,8 @@ export interface BadgeCategoryProgress {
   levels: BadgeLevelItem[];
 }
 
+export type StreakState = "NORMAL" | "HOURGLASS" | "LOST" | "NONE";
+
 export interface GamificationProfile {
   userId: number;
   displayName: string;
@@ -303,8 +306,11 @@ export interface GamificationProfile {
   currentLevel: number;
   currentStreakDays: number;
   longestStreakDays: number;
+  lastStudyDate?: string | null;
   studiedToday?: boolean;
   streakAtRisk?: boolean;
+  streakState?: StreakState;
+  daysUntilLost?: number;
   unlockedBadges: BadgeItem[];
   badgeProgress?: BadgeCategoryProgress[];
 }

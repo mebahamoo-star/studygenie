@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { authService, browseService, gamificationService } from "./api/services";
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
 import { getUserStoragePrefix, saveUserAcademicProfile } from "./courses-util";
-import type { BadgeItem, UserSummary } from "./api/types";
+import type { BadgeItem, StreakState, UserSummary } from "./api/types";
 import { setAppLanguage } from "./i18n";
 import { setSettingsLanguage } from "@/features/settings/i18n";
 import { BadgeCelebrationModal } from "@/components/BadgeCelebrationModal";
@@ -20,6 +20,8 @@ type Ctx = {
   streak: number;
   studiedToday: boolean;
   streakAtRisk: boolean;
+  streakState: StreakState;
+  daysUntilLost: number;
   user: UserSummary | null;
   isAuthenticated: boolean;
   isBackendOnline: boolean | null;
@@ -81,6 +83,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [streak, setStreak] = useState<number>(0);
   const [studiedToday, setStudiedToday] = useState<boolean>(false);
   const [streakAtRisk, setStreakAtRisk] = useState<boolean>(false);
+  const [streakState, setStreakState] = useState<StreakState>("NONE");
+  const [daysUntilLost, setDaysUntilLost] = useState<number>(0);
   const queryClient = useQueryClient();
   // Initialize user from verified stored session, re-validated with /api/auth/me immediately
   const [user, setUser] = useState<UserSummary | null>(() => getStoredUser());
@@ -153,9 +157,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPoints(serverXp);
 
         const currentStreak = Math.max(0, profile.currentStreakDays ?? 0);
-        setStreak(currentStreak);
+        const resolvedState: StreakState =
+          profile.streakState ??
+          (profile.streakAtRisk ? "HOURGLASS" : currentStreak > 0 ? "NORMAL" : "NONE");
+        setStreak(resolvedState === "LOST" || resolvedState === "NONE" ? 0 : currentStreak);
         setStudiedToday(Boolean(profile.studiedToday));
-        setStreakAtRisk(Boolean(profile.streakAtRisk));
+        setStreakAtRisk(resolvedState === "HOURGLASS");
+        setStreakState(resolvedState);
+        setDaysUntilLost(Math.max(0, profile.daysUntilLost ?? 0));
         setIsBackendOnline(true);
 
         const unlocked = Array.isArray(profile.unlockedBadges) ? profile.unlockedBadges : [];
@@ -453,6 +462,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStreak(0);
       setStudiedToday(false);
       setStreakAtRisk(false);
+      setStreakState("NONE");
+      setDaysUntilLost(0);
     }
   };
 
@@ -490,6 +501,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         streak,
         studiedToday,
         streakAtRisk,
+        streakState,
+        daysUntilLost,
         user,
         isAuthenticated,
         isBackendOnline,

@@ -22,17 +22,19 @@ vi.mock("@/lib/api/services", () => ({
 }));
 
 function StreakProbe() {
-  const { streak, studiedToday, streakAtRisk } = useApp();
+  const { streak, studiedToday, streakAtRisk, streakState, daysUntilLost } = useApp();
   return (
     <div>
       <span data-testid="streak">{streak}</span>
       <span data-testid="studied">{String(studiedToday)}</span>
       <span data-testid="risk">{String(streakAtRisk)}</span>
+      <span data-testid="state">{streakState}</span>
+      <span data-testid="daysUntilLost">{daysUntilLost}</span>
     </div>
   );
 }
 
-describe("Streak display & timezone sync", () => {
+describe("Streak display & Snapchat-style states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -49,7 +51,7 @@ describe("Streak display & timezone sync", () => {
     });
   });
 
-  it("shows real 0 streak (no Math.max(., 1)) and ignores stale localStorage streak", async () => {
+  it("shows real 0 streak in LOST state and ignores stale localStorage streak", async () => {
     localStorage.setItem("sg-streak", "99");
     (gamificationService.getProfile as any).mockResolvedValue({
       userId: 1,
@@ -60,6 +62,8 @@ describe("Streak display & timezone sync", () => {
       longestStreakDays: 3,
       studiedToday: false,
       streakAtRisk: false,
+      streakState: "LOST",
+      daysUntilLost: 0,
       unlockedBadges: [],
     });
 
@@ -74,12 +78,12 @@ describe("Streak display & timezone sync", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("streak").textContent).toBe("0");
-      expect(screen.getByTestId("studied").textContent).toBe("false");
+      expect(screen.getByTestId("state").textContent).toBe("LOST");
       expect(screen.getByTestId("risk").textContent).toBe("false");
     });
   });
 
-  it("exposes streakAtRisk=true when server reports an active streak not studied today", async () => {
+  it("exposes HOURGLASS state when server reports gap=2", async () => {
     (gamificationService.getProfile as any).mockResolvedValue({
       userId: 1,
       displayName: "Test",
@@ -89,6 +93,8 @@ describe("Streak display & timezone sync", () => {
       longestStreakDays: 4,
       studiedToday: false,
       streakAtRisk: true,
+      streakState: "HOURGLASS",
+      daysUntilLost: 0,
       unlockedBadges: [],
     });
 
@@ -103,7 +109,9 @@ describe("Streak display & timezone sync", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("streak").textContent).toBe("4");
+      expect(screen.getByTestId("state").textContent).toBe("HOURGLASS");
       expect(screen.getByTestId("risk").textContent).toBe("true");
+      expect(screen.getByTestId("daysUntilLost").textContent).toBe("0");
     });
   });
 });

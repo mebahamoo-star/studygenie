@@ -73,6 +73,8 @@ public class BrowseAndJoinIntegrationTest {
     private com.studygenie.backend.repository.StudentBadgeRepository studentBadgeRepository;
     @Autowired
     private com.studygenie.backend.repository.StudentTopicCompletionRepository studentTopicCompletionRepository;
+    @Autowired
+    private com.studygenie.backend.repository.StudyDayRepository studyDayRepository;
 
     @Autowired
     private JwtService jwtService;
@@ -96,6 +98,7 @@ public class BrowseAndJoinIntegrationTest {
         pointsLedgerRepository.deleteAll();
         studentBadgeRepository.deleteAll();
         studentTopicCompletionRepository.deleteAll();
+        studyDayRepository.deleteAll();
         planTaskRepository.deleteAll();
         studyPlanRepository.deleteAll();
         examRepository.deleteAll();
