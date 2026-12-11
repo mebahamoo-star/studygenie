@@ -77,7 +77,9 @@ function isPracticeTaskTag(tag?: string): boolean {
 }
 
 function formatTaskTagLabel(tag: string): string {
-  return PRACTICE_TASK_LABELS[tag.toUpperCase()] || tag;
+  const upper = tag.toUpperCase();
+  if (upper === "CHEAT_SHEET_REVIEW") return "Cheat sheets";
+  return PRACTICE_TASK_LABELS[upper] || tag;
 }
 
 export const Route = createFileRoute("/_shell/plan")({
@@ -918,6 +920,16 @@ function Plan() {
   const openTopicInReviewMode = (t: DayTask) => {
     if (!selectedCourse) return;
     saveActiveCourse(selectedCourse);
+    if (t.tag === "CHEAT_SHEET_REVIEW") {
+      try {
+        sessionStorage.setItem(
+          "sg-open-course-tab",
+          JSON.stringify({ courseId: String(selectedCourse.id), tab: "cheatsheets" })
+        );
+      } catch {}
+      nav({ to: "/courses" });
+      return;
+    }
     const chaps = selectedCourse.topics
       ? groupTopicsIntoChapters(selectedCourse.topics, selectedCourse.name)
       : [];
@@ -1512,11 +1524,13 @@ function Plan() {
                               "rounded-md px-2 py-0.5 text-[10px] font-bold uppercase",
                               t.tag === "REDO_MISTAKES"
                                 ? "bg-destructive/15 text-destructive"
-                                : isPracticeTaskTag(t.tag)
-                                  ? "bg-violet-500/15 text-violet-600 dark:text-violet-400"
-                                  : t.tag === "REVIEW"
-                                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                                    : "bg-primary/10 text-primary"
+                                : t.tag === "CHEAT_SHEET_REVIEW"
+                                  ? "bg-teal-500/15 text-teal-600 dark:text-teal-400"
+                                  : isPracticeTaskTag(t.tag)
+                                    ? "bg-violet-500/15 text-violet-600 dark:text-violet-400"
+                                    : t.tag === "REVIEW"
+                                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                      : "bg-primary/10 text-primary"
                             )}
                           >
                             {formatTaskTagLabel(t.tag)}

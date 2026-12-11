@@ -1,6 +1,8 @@
 package com.studygenie.backend.client;
 
 import com.studygenie.backend.dto.ai.AiEngineResponse;
+import com.studygenie.backend.dto.ai.CheatSheetAiResponseData;
+import com.studygenie.backend.dto.ai.GenerateCheatSheetsAiRequest;
 import com.studygenie.backend.dto.ai.GeneratePlanRequest;
 import com.studygenie.backend.dto.ai.GenerateStudyKitRequest;
 import com.studygenie.backend.dto.ai.ParseResponseData;
@@ -12,4 +14,5 @@ public interface AiEngineClient {
     ParseResponseData parseSyllabus(MultipartFile file, String courseName, String languageHint);
     StudyKitResponseData generateStudyKit(GenerateStudyKitRequest request);
     PlanResponseData generatePlan(GeneratePlanRequest request);
+    CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request);
 }

@@ -324,10 +324,10 @@ function Quiz() {
 
       // Backward-compatible single kit fallback when no per-course kits are stored
       if (options.length === 0) {
-        const savedKit =
-          (targetCourseId ? localStorage.getItem(`sg-${prefix}-course-kit-${targetCourseId}`) : null) ||
-          localStorage.getItem(`sg-${prefix}-active-kit`) ||
-          localStorage.getItem("sg-active-kit");
+        const savedKit = targetCourseId
+          ? localStorage.getItem(`sg-${prefix}-course-kit-${targetCourseId}`)
+          : localStorage.getItem(`sg-${prefix}-active-kit`) ||
+            localStorage.getItem("sg-active-kit");
         const validServerKit =
           savedKit && !savedKit.startsWith("local-") && !savedKit.startsWith("kit-")
             ? savedKit

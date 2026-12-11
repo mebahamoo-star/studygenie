@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -28,6 +29,7 @@ class GeminiProvider(Provider):
         if not self.api_key:
             raise ProviderNotConfigured("GEMINI_API_KEY is not set.")
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
+        self._cooldown_until: dict[str, float] = {}
 
     async def _make_request_with_retries(self, model: str, payload: dict) -> httpx.Response:
         url = f"{self.base_url}/{model}:generateContent"
@@ -50,8 +52,11 @@ class GeminiProvider(Provider):
                     elif response.status_code == 429:
                         raise ProviderRateLimited("Rate limited by Gemini.")
                     elif response.status_code == 503:
-                        # Fail fast on 503 so candidate fallback model can take over immediately
-                        raise ProviderBadResponse("Model temporarily unavailable (503 high demand)")
+                        if retries >= 1:
+                            raise ProviderBadResponse("Model temporarily unavailable (503 high demand)")
+                        await asyncio.sleep(1.0)
+                        retries += 1
+                        continue
                     elif response.status_code >= 500:
                         raise ProviderBadResponse(f"Gemini server error {response.status_code}")
                     elif response.status_code == 400:
@@ -67,11 +72,11 @@ class GeminiProvider(Provider):
                         raise e
                     
                 # Calculate backoff
-                retry_after = 2 ** retries
+                retry_after = 2.5 * (retries + 1)
                 # Try to get Retry-After header if it's an HTTP response exception
                 if 'response' in locals() and response.headers.get("Retry-After"):
                     try:
-                        retry_after = int(response.headers.get("Retry-After"))
+                        retry_after = min(12.0, float(response.headers.get("Retry-After")))
                     except ValueError:
                         pass
                 
@@ -133,6 +138,7 @@ class GeminiProvider(Provider):
     async def _execute_with_repair(self, payload: dict, model: str, schema: type[BaseModel]) -> tuple[BaseModel, dict[str, int], str]:
         candidates = [model]
         for fallback in (
+            "gemini-flash-lite-latest",
             "gemini-3.5-flash",
             "gemini-3.1-flash-lite",
             "gemini-3-flash-preview",
@@ -141,8 +147,13 @@ class GeminiProvider(Provider):
             if fallback not in candidates:
                 candidates.append(fallback)
 
+        now = time.monotonic()
+        active_candidates = [m for m in candidates if self._cooldown_until.get(m, 0.0) <= now]
+        if not active_candidates:
+            active_candidates = candidates
+
         last_exc = None
-        for current_model in candidates:
+        for current_model in active_candidates:
             try:
                 response = await self._make_request_with_retries(current_model, payload)
                 parsed_json, usage = self._parse_response(response)
@@ -179,6 +190,10 @@ class GeminiProvider(Provider):
                     except ValidationError as final_e:
                         raise LLMInvalidOutput(f"Failed after repair: {final_e!s}")
             except (ProviderTimeout, ProviderBadResponse, ProviderRateLimited) as ex:
+                if "503" in str(ex):
+                    self._cooldown_until[current_model] = time.monotonic() + 30.0
+                elif isinstance(ex, ProviderRateLimited):
+                    self._cooldown_until[current_model] = time.monotonic() + 15.0
                 logger.warning("Primary model %s failed (%s). Attempting fallback if available...", current_model, ex)
                 last_exc = ex
                 continue

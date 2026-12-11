@@ -8,21 +8,25 @@ class Settings(BaseSettings):
 
     llm_provider: str = "gemini"
     gemini_api_key: str | None = None
+    anthropic_api_key: str | None = None
     
     llm_model_parse: str = "gemini-3.5-flash-lite"
     llm_model_study_kit: str = "gemini-3.5-flash-lite"
+    llm_model_cheat_sheet: str = "claude-haiku-4-5-20251001"
     
     llm_thinking_budget: int | None = None
     
     llm_temperature_parse: float = 0.1
     llm_temperature_study_kit: float = 0.4
+    llm_temperature_cheat_sheet: float = 0.2
     
     llm_max_output_tokens_parse: int = 8000
     llm_max_output_tokens_study_kit: int = 6000
+    llm_max_output_tokens_cheat_sheet: int = 4096
     
-    llm_timeout_seconds: int = 60
-    llm_max_retries: int = 3
-    llm_max_concurrency: int = 4
+    llm_timeout_seconds: int = 30
+    llm_max_retries: int = 2
+    llm_max_concurrency: int = 2
     
     max_pdf_mb: int = 50
     max_pdf_pages: int = 200

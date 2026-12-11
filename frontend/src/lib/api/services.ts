@@ -644,6 +644,80 @@ export const browseService = {
     });
   },
 
+  async getCheatSheets(
+    courseId: number | string,
+  ): Promise<import("./types").CheatSheetListResponse> {
+    const res = await fetchApi<import("./types").CheatSheetListResponse>(
+      `/api/v1/courses/${courseId}/cheat-sheets`,
+    );
+    return res.data!;
+  },
+
+  async generateCheatSheets(
+    courseId: number | string,
+    params: {
+      chapterId?: string | undefined;
+      chapterNumber?: number | undefined;
+      chapterTitle: string;
+      topicIds: number[];
+      tableTypes?: import("./types").CheatSheetType[] | undefined;
+      language?: string | undefined;
+      forceRegenerate?: boolean | undefined;
+    },
+  ): Promise<import("./types").CheatSheetListResponse> {
+    const res = await fetchApi<import("./types").CheatSheetListResponse>(
+      `/api/v1/courses/${courseId}/cheat-sheets/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(params),
+      },
+    );
+    return res.data!;
+  },
+
+  async updateCheatSheet(
+    courseId: number | string,
+    sheetId: number | string,
+    params: {
+      title?: string | undefined;
+      pinned?: boolean | undefined;
+      columns?: string[] | undefined;
+      rows?: import("./types").CheatSheetRowDto[] | undefined;
+      selfTestResults?: Record<string, string> | undefined;
+    },
+  ): Promise<import("./types").CheatSheetItem> {
+    const res = await fetchApi<import("./types").CheatSheetItem>(
+      `/api/v1/courses/${courseId}/cheat-sheets/${sheetId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(params),
+      },
+    );
+    return res.data!;
+  },
+
+  async regenerateCheatSheet(
+    courseId: number | string,
+    sheetId: number | string,
+  ): Promise<import("./types").CheatSheetItem> {
+    const res = await fetchApi<import("./types").CheatSheetItem>(
+      `/api/v1/courses/${courseId}/cheat-sheets/${sheetId}/regenerate`,
+      {
+        method: "POST",
+      },
+    );
+    return res.data!;
+  },
+
+  async deleteCheatSheet(
+    courseId: number | string,
+    sheetId: number | string,
+  ): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/cheat-sheets/${sheetId}`, {
+      method: "DELETE",
+    });
+  },
+
   async joinCourse(
     courseId: number | string,
     params: {

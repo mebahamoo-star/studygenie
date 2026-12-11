@@ -27,6 +27,7 @@ import { Genie } from "@/components/Genie";
 
 import { MagicLoader, type UploadFileStatusItem } from "@/components/MagicLoader";
 import { PracticeFilesTab } from "@/components/PracticeFilesTab";
+import { CheatSheetsTab } from "@/components/CheatSheetsTab";
 import { COURSE_TYPE_OPTIONS, getCourseTypeMeta, normalizeCourseType } from "@/lib/course-type";
 import type { CourseType } from "@/lib/api/types";
 import {
@@ -1718,7 +1719,51 @@ function JoinChallenge({
   const [editingTimeChapter, setEditingTimeChapter] = useState<ChapterFileGroup | null>(null);
   const [editedMinutesMap, setEditedMinutesMap] = useState<Record<string, number>>({});
   const [savingTimeEdits, setSavingTimeEdits] = useState(false);
-  const [activeTab, setActiveTab] = useState<"chapters" | "practice">("chapters");
+  const [activeTab, setActiveTab] = useState<"chapters" | "practice" | "cheatsheets">(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("tab") === "cheatsheets") return "cheatsheets";
+      const raw = sessionStorage.getItem("sg-open-course-tab");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.tab === "cheatsheets" && (!parsed.courseId || String(parsed.courseId) === String(course.id))) {
+          return "cheatsheets";
+        }
+      }
+    } catch {}
+    return "chapters";
+  });
+  const [initialCheatSheetChapter, setInitialCheatSheetChapter] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const chParam = Number(sp.get("chapter"));
+      if (Number.isFinite(chParam) && chParam > 0) return chParam;
+      const raw = sessionStorage.getItem("sg-open-course-tab");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.chapterNumber === "number" && parsed.chapterNumber > 0) {
+          return parsed.chapterNumber;
+        }
+      }
+    } catch {}
+    return null;
+  });
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("sg-open-course-tab");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.tab === "cheatsheets" && (!parsed.courseId || String(parsed.courseId) === String(course.id))) {
+          setActiveTab("cheatsheets");
+          if (typeof parsed.chapterNumber === "number" && parsed.chapterNumber > 0) {
+            setInitialCheatSheetChapter(parsed.chapterNumber);
+          }
+          sessionStorage.removeItem("sg-open-course-tab");
+        }
+      }
+    } catch {}
+  }, [course.id]);
   const [suggestedCourseType, setSuggestedCourseType] = useState<CourseType | null>(() => {
     try {
       const pfx = getUserStoragePrefix();
@@ -1920,8 +1965,9 @@ function JoinChallenge({
       const testedSet = new Set((courseFeedback?.heavilyTestedTopicIds || []).map(Number));
       const hardSet = new Set((courseFeedback?.hardTopicIds || []).map(Number));
 
+      const numericCourseId = Number(course.id);
       const payload = {
-        course_id: typeof course.id === "number" ? course.id : undefined,
+        course_id: Number.isFinite(numericCourseId) && numericCourseId > 0 ? numericCourseId : undefined,
         course_name: course.name,
         course_difficulty: courseFeedback.dominantDifficulty,
         language: chapterLang,
@@ -2024,8 +2070,9 @@ function JoinChallenge({
     setLoadingCards(true);
     try {
       const chapterLang = detectChaptersLanguage(selectedTopics, course.name);
+      const numericCourseId = Number(course.id);
       const payload = {
-        course_id: typeof course.id === "number" ? course.id : undefined,
+        course_id: Number.isFinite(numericCourseId) && numericCourseId > 0 ? numericCourseId : undefined,
         course_name: course.name,
         language: chapterLang,
         topics: selectedTopics.map((t, idx) => {
@@ -3011,7 +3058,7 @@ function JoinChallenge({
         )}
       </div>
 
-      {/* Tabs: Chapters | Practice Files */}
+      {/* Tabs: Chapters | Practice Files | Cheat Sheets */}
       <div className="mb-4 flex items-center gap-2 border-b border-border/60 pb-2">
         <button
           type="button"
@@ -3037,10 +3084,29 @@ function JoinChallenge({
         >
           Practice Files
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("cheatsheets")}
+          className={cn(
+            "rounded-xl px-3.5 py-1.5 text-xs font-bold transition",
+            activeTab === "cheatsheets"
+              ? "bg-primary text-primary-foreground shadow-xs"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          Cheat Sheets
+        </button>
       </div>
 
       {activeTab === "practice" ? (
         <PracticeFilesTab course={course} topics={topics} />
+      ) : activeTab === "cheatsheets" ? (
+        <CheatSheetsTab
+          course={course}
+          topics={topics}
+          chapters={chapters}
+          initialChapterNumber={initialCheatSheetChapter}
+        />
       ) : chapters.length > 0 ? (
         <div className="grid gap-3 pb-4">
           {chapters.map((chap) => {

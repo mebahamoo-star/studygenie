@@ -99,25 +99,47 @@ export const Route = createFileRoute("/_shell/dashboard")({
 
 
 interface TaskItem {
-
   id: string;
-
   label: string;
-
   course: string;
-
   min: number;
-
   tag: string;
-
+  taskType?: string | undefined;
   description?: string;
-
   date: string;
-
   courseId?: string | number;
-
   topicRef?: string;
+}
 
+function mapPlanTaskToChecklistItem(
+  t: any,
+  plan: DiscoveredPlan,
+  fallbackDate: string,
+  idx: number
+): TaskItem {
+  const rawType = String(t.task_type || t.taskType || "").toUpperCase();
+  const isCheatSheet = rawType === "CHEAT_SHEET_REVIEW";
+  const taskId = String(
+    t.id || `${plan.courseName}-${fallbackDate}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`
+  );
+  return {
+    id: taskId,
+    label: isCheatSheet
+      ? "Review cheat sheets"
+      : t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
+    course: plan.courseName,
+    min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || (isCheatSheet ? 10 : 45),
+    tag: isCheatSheet
+      ? "Cheat Sheets"
+      : t.is_review || rawType === "REVIEW"
+        ? "Review"
+        : "Core Topic",
+    taskType: rawType || undefined,
+    description: t.description || "",
+    date: t.date || fallbackDate,
+    courseId: plan.courseId,
+    topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
+  };
 }
 
 
@@ -1384,31 +1406,7 @@ function Dashboard() {
         });
 
         todayTasks.forEach((t: any, idx: number) => {
-
-          const taskId = String(t.id || `${plan.courseName}-${todayStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-          aggregatedTasks.push({
-
-            id: taskId,
-
-            label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-            course: plan.courseName,
-
-            min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-            tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-            description: t.description || "",
-
-            date: t.date || todayStr,
-
-            courseId: plan.courseId,
-
-            topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
-
-          });
-
+          aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, todayStr, idx));
         });
 
       });
@@ -1452,29 +1450,7 @@ function Dashboard() {
             const nearTasks = plan.tasks.filter((t: any) => (t.date || t.scheduledDate || t.scheduled_date) === nearestFutureDate);
 
             nearTasks.forEach((t: any, idx: number) => {
-
-              const taskId = String(t.id || `${plan.courseName}-${nearestFutureDate}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-              aggregatedTasks.push({
-
-                id: taskId,
-
-                label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-                course: plan.courseName,
-
-                min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-                tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-                description: t.description || "",
-
-                date: t.date || nearestFutureDate,
-
-                courseId: plan.courseId,
-
-              });
-
+              aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, nearestFutureDate!, idx));
             });
 
           });
@@ -1488,29 +1464,7 @@ function Dashboard() {
           allPlans.forEach((plan) => {
 
             plan.tasks.slice(0, 3).forEach((t: any, idx: number) => {
-
-              const taskId = String(t.id || `${plan.courseName}-${todayStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-              aggregatedTasks.push({
-
-                id: taskId,
-
-                label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-                course: plan.courseName,
-
-                min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-                tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-                description: t.description || "",
-
-                date: t.date || todayStr,
-
-                courseId: plan.courseId,
-
-              });
-
+              aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, todayStr, idx));
             });
 
           });
@@ -1911,6 +1865,19 @@ function Dashboard() {
     const cid = matchedCourse?.id || task.courseId || task.course;
     if (matchedCourse) {
       saveActiveCourse(matchedCourse);
+    }
+    if (
+      task.taskType === "CHEAT_SHEET_REVIEW" ||
+      task.label.toLowerCase().trim() === "review cheat sheets"
+    ) {
+      try {
+        sessionStorage.setItem(
+          "sg-open-course-tab",
+          JSON.stringify({ courseId: String(cid), tab: "cheatsheets" })
+        );
+      } catch {}
+      nav({ to: "/courses" });
+      return;
     }
     const chaps = matchedCourse?.topics ? groupTopicsIntoChapters(matchedCourse.topics, matchedCourse.name) : [];
     const targetChap = chaps.find((ch) =>

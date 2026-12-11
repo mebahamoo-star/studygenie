@@ -16,6 +16,7 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Table2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/AppShell";
@@ -466,6 +467,29 @@ function ChapterReviewMode() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                saveActiveCourse(course);
+                try {
+                  sessionStorage.setItem(
+                    "sg-open-course-tab",
+                    JSON.stringify({
+                      courseId: String(course.id),
+                      tab: "cheatsheets",
+                      chapterNumber: chapter.chapterNumber,
+                    })
+                  );
+                } catch {}
+                nav({ to: "/courses" });
+              }}
+              className="h-8 gap-1.5 rounded-xl text-xs font-semibold"
+            >
+              <Table2 className="h-3.5 w-3.5 text-primary" />
+              <span>Table</span>
+            </Button>
             <Button
               type="button"
               variant="outline"

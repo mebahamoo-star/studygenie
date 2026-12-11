@@ -125,6 +125,76 @@ class FakeProvider(Provider):
                         }
                     ]
                 }
+        elif schema_name == "CheatSheetLLMResult":
+            import re
+
+            ids = re.findall(r"\[ID=([^\]]+)\]", user)
+            first_id = ids[0] if ids else "1"
+            req_match = re.search(r"REQUESTED_TYPES:\s*([^\n]+)", user)
+            raw_types = req_match.group(1).split(",") if req_match else ["TERMS"]
+            tables = []
+            for rtype in [t.strip().upper() for t in raw_types if t.strip()]:
+                if rtype == "FORMULAS":
+                    tables.append(
+                        {
+                            "type": "FORMULAS",
+                            "title": "Key Formulas",
+                            "columns": ["Formula", "When to Use", "Example", "Common Mistake"],
+                            "rows": [
+                                {
+                                    "cells": ["$F = ma$", "Relating net force, mass, and acceleration", "$F = 2 \\cdot 5 = 10\\text{ N}$", "Forgetting to sum all forces first"],
+                                    "source_topic_id": first_id,
+                                }
+                            ],
+                            "source_topic_ids": [first_id],
+                        }
+                    )
+                elif rtype == "COMPARISON":
+                    tables.append(
+                        {
+                            "type": "COMPARISON",
+                            "title": "Concept Comparison",
+                            "columns": ["Concept", "Core Idea", "Trade-off"],
+                            "rows": [
+                                {
+                                    "cells": ["Concept A", "Stored chapter summary point A", "Fast lookup"],
+                                    "source_topic_id": first_id,
+                                }
+                            ],
+                            "source_topic_ids": [first_id],
+                        }
+                    )
+                elif rtype == "STEPS":
+                    tables.append(
+                        {
+                            "type": "STEPS",
+                            "title": "Solution Steps",
+                            "columns": ["Step", "Action", "Check"],
+                            "rows": [
+                                {
+                                    "cells": ["1", "Identify known values from stored topic", "Units match"],
+                                    "source_topic_id": first_id,
+                                }
+                            ],
+                            "source_topic_ids": [first_id],
+                        }
+                    )
+                else:
+                    tables.append(
+                        {
+                            "type": "TERMS",
+                            "title": "Key Terms",
+                            "columns": ["Term", "Definition", "Context"],
+                            "rows": [
+                                {
+                                    "cells": ["Key Term", "Definition from stored topic", "Chapter review"],
+                                    "source_topic_id": first_id,
+                                }
+                            ],
+                            "source_topic_ids": [first_id],
+                        }
+                    )
+            data = {"tables": tables}
         else:
             data = {}
 

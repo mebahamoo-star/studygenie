@@ -55,5 +55,22 @@ public class MockAiEngineClient implements AiEngineClient {
         }
         return new PlanResponseData(List.of(), List.of(), new PlanSummary("NORMAL", 0, 0, 0, 0, 0, true, List.of()));
     }
+
+    @Override
+    public CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request) {
+        String topicId = (request.getTopics() != null && !request.getTopics().isEmpty())
+                ? request.getTopics().get(0).getId()
+                : "1";
+        return new CheatSheetAiResponseData(
+                List.of(new CheatSheetAiResponseData.TableItem(
+                        "TERMS",
+                        "Mock Terms",
+                        List.of("Term", "Definition"),
+                        List.of(new CheatSheetAiResponseData.RowItem(List.of("Term 1", "Definition 1"), topicId)),
+                        List.of(topicId)
+                )),
+                new CheatSheetAiResponseData.ResponseMeta("fake-haiku", "cheat-sheets-v1", 10L)
+        );
+    }
 }
 

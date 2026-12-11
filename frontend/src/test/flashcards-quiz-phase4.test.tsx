@@ -515,4 +515,31 @@ describe("Phase 4: Flashcards & Quiz UX", () => {
     // Whole-quiz timer should remain below 1:00 (not reset back to 1:00)
     expect(screen.getByText(/^0:5\d$/)).toBeInTheDocument();
   }, 15000);
+
+  it("does not leak another course's global active-kit quiz into a course with no quiz", async () => {
+    const courseB = { id: 99, name: "Physics", status: "ready" as const, topics: [{ id: 9, name: "Optics" }] };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([courseB]));
+    localStorage.setItem("sg-active-kit", "kit-from-other-course");
+    localStorage.setItem("sg-guest-active-kit", "kit-from-other-course");
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([courseB]);
+    vi.mocked(studyService.getStudyKits).mockResolvedValue([]);
+    vi.mocked(studyService.getQuizQuestions).mockResolvedValue([
+      { questionId: "other-q1", type: "MCQ", question: "Other course question?", options: ["A", "B"] },
+    ] as any);
+
+    const { Route } = await import("@/routes/_shell.quiz");
+    const QuizComponent = (Route as any).component;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AppProvider>
+          <QuizComponent />
+        </AppProvider>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText(/No active quizzes for this course/i);
+    expect(studyService.getQuizQuestions).not.toHaveBeenCalledWith("kit-from-other-course");
+    expect(screen.queryByText("Other course question?")).not.toBeInTheDocument();
+  });
 });

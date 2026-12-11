@@ -120,6 +120,28 @@ public class AiEngineClientImpl implements AiEngineClient {
                 .body(new ParameterizedTypeReference<AiEngineResponse<PlanResponseData>>() {}));
     }
 
+    @Override
+    @Retry(name = "aiEngine")
+    @CircuitBreaker(name = "aiEngine")
+    public CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request) {
+        return executeRequest(() -> restClient.post()
+                .uri("/generate-cheat-sheets")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    String error = "";
+                    try {
+                        error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
+                    throw new AiEngineUnavailableException("AI Engine is unavailable");
+                })
+                .body(new ParameterizedTypeReference<AiEngineResponse<CheatSheetAiResponseData>>() {}));
+    }
+
     private <T> T executeRequest(RequestExecutor<AiEngineResponse<T>> executor) {
         try {
             AiEngineResponse<T> response = executor.execute();
@@ -135,7 +157,8 @@ public class AiEngineClientImpl implements AiEngineClient {
         } catch (AiEngineException ex) {
             throw ex;
         } catch (Exception ex) {
-            if (ex.getMessage() != null && ex.getMessage().toLowerCase().contains("timeout")) {
+            String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+            if (msg.contains("timeout") || msg.contains("timed out")) {
                 throw new AiEngineTimeoutException("Timeout communicating with AI Engine");
             }
             throw new AiEngineUnavailableException("Error communicating with AI Engine: " + ex.getMessage());

@@ -789,6 +789,41 @@ def generate_plan(req: GeneratePlanRequest) -> PlanResponseData:
             f"Could not schedule {unscheduled_review_count} review session(s) due to limited daily capacity."
         )
 
+    # Pass 5: "Review cheat sheets" task (10 min, near the exam, included in NORMAL and SURVIVAL)
+    if selected_topics and num_days >= 1:
+        last_idx = num_days - 1
+        last_date = study_dates[last_idx]
+        if day_cap_map.get(last_idx, 0) >= 15:
+            avail_last = avail_on_day(last_idx)
+            if avail_last < 10:
+                needed = 10 - avail_last
+                day_tasks = [t for t in tasks if t.date == last_date and t.minutes >= 20]
+                day_tasks.sort(key=lambda t: (t.task_type == "TIMED_MOCK_EXAM", -t.minutes))
+                if day_tasks:
+                    donor = day_tasks[0]
+                    shrink = min(needed, donor.minutes - 10)
+                    if shrink > 0:
+                        donor.minutes -= shrink
+                        if donor.task_type == "STUDY":
+                            day_study_used[last_idx] = max(0, day_study_used[last_idx] - shrink)
+                        else:
+                            day_review_used[last_idx] = max(0, day_review_used[last_idx] - shrink)
+            avail_last = avail_on_day(last_idx)
+            if avail_last >= 10:
+                cheat_topic = selected_topics[-1]
+                tasks.append(
+                    Task(
+                        date=last_date,
+                        topic_ref=cheat_topic.ref,
+                        topic_title="Review cheat sheets",
+                        task_type="CHEAT_SHEET_REVIEW",
+                        minutes=10,
+                        description="Review cheat sheets",
+                        subtopics=[],
+                    )
+                )
+                day_review_used[last_idx] += 10
+
     # Sort tasks by date, then task type (STUDY before REVIEW), then syllabus order_index
     tasks.sort(
         key=lambda x: (

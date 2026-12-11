@@ -1664,12 +1664,14 @@ public class CourseService {
 
     private Task toTaskDto(PlanTask pt, boolean xpFlag) {
         Topic topic = pt.getTopic();
-        String title = (topic != null && topic.getChapterTitle() != null)
-                ? topic.getChapterTitle()
-                : "Topic " + (topic != null ? topic.getId() : "1");
         String taskType = (pt.getTaskType() != null && !pt.getTaskType().isBlank())
                 ? pt.getTaskType()
                 : "STUDY";
+        String title = "CHEAT_SHEET_REVIEW".equalsIgnoreCase(taskType)
+                ? "Review cheat sheets"
+                : (topic != null && topic.getChapterTitle() != null)
+                        ? topic.getChapterTitle()
+                        : "Topic " + (topic != null ? topic.getId() : "1");
         int minutes = (pt.getMinutes() != null && pt.getMinutes() > 0)
                 ? pt.getMinutes()
                 : (int) Math.round(((topic != null && topic.getEstimatedHours() != null && topic.getEstimatedHours() > 0)
@@ -1677,9 +1679,11 @@ public class CourseService {
                         : 2.0) * 60);
         String description = (pt.getDescription() != null && !pt.getDescription().isBlank())
                 ? pt.getDescription()
-                : ("REVIEW".equalsIgnoreCase(taskType)
-                        ? "Active Recall & Practice Quiz: " + title
-                        : "Study " + title);
+                : ("CHEAT_SHEET_REVIEW".equalsIgnoreCase(taskType)
+                        ? "Review cheat sheets"
+                        : "REVIEW".equalsIgnoreCase(taskType)
+                                ? "Active Recall & Practice Quiz: " + title
+                                : "Study " + title);
         List<String> subtopics = readStringList(pt.getSubtopicsJson());
         return new Task(
                 pt.getId(),

@@ -74,6 +74,42 @@ export interface PracticeLogResult {
   xpGranted: boolean;
 }
 
+export type CheatSheetType = "FORMULAS" | "COMPARISON" | "TERMS" | "STEPS";
+export type CheatSheetSelfRating = "GOT_IT" | "ALMOST" | "MISSED";
+
+export interface CheatSheetRowDto {
+  cells: string[];
+  sourceTopicId: number;
+  sourceTopicTitle?: string | undefined;
+}
+
+export interface CheatSheetItem {
+  id: number;
+  courseId: number;
+  chapterId?: string | null | undefined;
+  chapterNumber?: number | null | undefined;
+  chapterTitle: string;
+  contentHash: string;
+  tableType: CheatSheetType;
+  title: string;
+  columns: string[];
+  rows: CheatSheetRowDto[];
+  sourceTopicIds: number[];
+  pinned: boolean;
+  selfTestResults?: Record<string, CheatSheetSelfRating> | undefined;
+  modelUsed?: string | null | undefined;
+  createdAt?: string | undefined;
+  updatedAt?: string | undefined;
+}
+
+export interface CheatSheetListResponse {
+  sheets: CheatSheetItem[];
+  suggestedTypes: CheatSheetType[];
+  dailyUsed: number;
+  dailyLimit: number;
+  cached: boolean;
+}
+
 export interface Course {
   id: string | number;
   name: string;
