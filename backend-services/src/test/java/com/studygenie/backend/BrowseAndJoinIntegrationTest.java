@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties={"jwt.secret=this-is-a-very-long-dummy-jwt-secret-for-testing-purposes-12345", "internal.n8n-token=dummy-token", "spring.datasource.url=jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1", "spring.datasource.driver-class-name=org.h2.Driver"})
+@TestPropertySource(properties={"jwt.secret=this-is-a-very-long-dummy-jwt-secret-for-testing-purposes-12345", "internal.service-token=dummy-token", "spring.datasource.url=jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1", "spring.datasource.driver-class-name=org.h2.Driver"})
 @ActiveProfiles("test") // No "dev" profile here
 public class BrowseAndJoinIntegrationTest {
 

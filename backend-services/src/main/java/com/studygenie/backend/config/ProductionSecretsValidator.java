@@ -20,19 +20,19 @@ public class ProductionSecretsValidator {
     private final String datasourcePassword;
     private final String jwtSecret;
     private final String aiInternalToken;
-    private final String n8nInternalToken;
+    private final String serviceInternalToken;
 
     public ProductionSecretsValidator(
             @Value("${spring.datasource.url:}") String datasourceUrl,
             @Value("${spring.datasource.password:}") String datasourcePassword,
             @Value("${jwt.secret:}") String jwtSecret,
             @Value("${ai-engine.internal-token:}") String aiInternalToken,
-            @Value("${internal.n8n-token:}") String n8nInternalToken) {
+            @Value("${internal.service-token:}") String serviceInternalToken) {
         this.datasourceUrl = datasourceUrl != null ? datasourceUrl.trim() : "";
         this.datasourcePassword = datasourcePassword != null ? datasourcePassword.trim() : "";
         this.jwtSecret = jwtSecret != null ? jwtSecret.trim() : "";
         this.aiInternalToken = aiInternalToken != null ? aiInternalToken.trim() : "";
-        this.n8nInternalToken = n8nInternalToken != null ? n8nInternalToken.trim() : "";
+        this.serviceInternalToken = serviceInternalToken != null ? serviceInternalToken.trim() : "";
     }
 
     @PostConstruct
@@ -54,8 +54,9 @@ public class ProductionSecretsValidator {
             missingOrWeak.add("AI_INTERNAL_TOKEN (ai-engine.internal-token)");
         }
 
-        if (n8nInternalToken.isEmpty()) {
-            missingOrWeak.add("INTERNAL_N8N_TOKEN (internal.n8n-token)");
+        if (serviceInternalToken.isEmpty()
+                || "dev-service-token-change-me".equals(serviceInternalToken)) {
+            missingOrWeak.add("INTERNAL_SERVICE_TOKEN (internal.service-token)");
         }
 
         if (!missingOrWeak.isEmpty()) {

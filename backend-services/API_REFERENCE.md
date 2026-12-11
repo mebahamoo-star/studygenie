@@ -91,7 +91,7 @@ GET /api/v1/gamification/leaderboard - Get top 10 leaderboard
 POST /api/v1/gamification/test-trigger - (DEV PROFILE ONLY) Manually trigger gamification events
 
 ## Internal
-GET /api/internal/digest/daily - Retrieve daily summary for n8n email automation (requires internal.n8n-token)
+GET /api/internal/digest/daily-reminders - Retrieve daily reminders digest for internal services (requires internal.service-token; automated reminder delivery is not implemented yet)
 
 ## System
 GET /api/health - Check backend health

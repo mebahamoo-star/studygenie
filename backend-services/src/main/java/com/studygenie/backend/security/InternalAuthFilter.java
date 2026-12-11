@@ -19,12 +19,12 @@ import java.security.MessageDigest;
 @Component
 public class InternalAuthFilter extends OncePerRequestFilter {
 
-    private final String n8nToken;
+    private final String serviceToken;
     private final ObjectMapper objectMapper;
     public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
-    public InternalAuthFilter(@Value("${internal.n8n-token}") String n8nToken, ObjectMapper objectMapper) {
-        this.n8nToken = n8nToken;
+    public InternalAuthFilter(@Value("${internal.service-token}") String serviceToken, ObjectMapper objectMapper) {
+        this.serviceToken = serviceToken;
         this.objectMapper = objectMapper;
     }
 
@@ -38,7 +38,7 @@ public class InternalAuthFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String token = request.getHeader(INTERNAL_TOKEN_HEADER);
-        if (token == null || !isEqualConstantTime(token, n8nToken)) {
+        if (token == null || !isEqualConstantTime(token, serviceToken)) {
             sendError(response, HttpStatus.UNAUTHORIZED.value(), "Missing or invalid internal token");
             return;
         }

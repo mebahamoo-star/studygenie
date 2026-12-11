@@ -62,7 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
     "jwt.secret=this-is-a-very-long-dummy-jwt-secret-for-admin-security-testing-123456",
-    "internal.n8n-token=dummy-n8n-token",
+    "internal.service-token=dummy-service-token",
     "ai.engine.internal-token=dummy-ai-token",
     "cors.allowed-origins=https://app.studygenie.local",
     "app.rate-limit.auth-per-minute=500",
