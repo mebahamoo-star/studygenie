@@ -20,11 +20,16 @@ public record UserAccount(
         Long universityId,
         String universityName,
         Instant fullNameUpdatedAt,
-        String timezone
+        String timezone,
+        String college
 ) {
     public UserAccount {
         role = role != null ? role : Role.STUDENT;
         status = status != null ? status : AccountStatus.ACTIVE;
+    }
+
+    public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone) {
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, fullNameUpdatedAt, timezone, null);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt) {

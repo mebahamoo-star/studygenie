@@ -955,6 +955,16 @@ export const gamificationService = {
   },
 };
 
+export const userService = {
+  async getPublicProfile(userId: number | string): Promise<import("./types").PublicUserProfile> {
+    const res = await fetchApi<import("./types").PublicUserProfile>(`/api/users/${userId}/public`);
+    if (!res.data) {
+      throw new Error("Public profile not found");
+    }
+    return res.data;
+  },
+};
+
 export interface RemoteExam {
   id: number;
   course: string;

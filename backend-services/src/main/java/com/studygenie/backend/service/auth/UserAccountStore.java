@@ -30,6 +30,9 @@ public interface UserAccountStore {
     default void updateTimezone(Long userId, String timezone) {
     }
 
+    default void updateCollege(Long userId, String college) {
+    }
+
     default void updateAvatarUrl(Long userId, String avatarUrl) {
         updateAvatar(userId, avatarUrl, null, avatarUrl != null ? Instant.now() : null);
     }

@@ -1,6 +1,7 @@
 package com.studygenie.backend.service.study;
 
 import com.studygenie.backend.config.StudyLogicProperties;
+import com.studygenie.backend.dto.gamification.Badge;
 import com.studygenie.backend.dto.study.*;
 import com.studygenie.backend.entity.QuizAttempt;
 import com.studygenie.backend.entity.QuizQuestion;
@@ -11,6 +12,7 @@ import com.studygenie.backend.exception.ResourceNotFoundException;
 import com.studygenie.backend.repository.QuizAttemptRepository;
 import com.studygenie.backend.repository.QuizQuestionRepository;
 import com.studygenie.backend.repository.StudentRepository;
+import com.studygenie.backend.service.gamification.ActivityService;
 import com.studygenie.backend.service.port.CardScheduleStore;
 import com.studygenie.backend.service.port.StudyKitStore;
 import com.studygenie.backend.service.port.SubmissionLog;
@@ -37,12 +39,13 @@ public class StudySessionService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final QuizQuestionRepository quizQuestionRepository;
     private final StudentRepository studentRepository;
+    private final ActivityService activityService;
 
     public static final ThreadLocal<com.studygenie.backend.enums.ReviewRating> currentReviewRating = new ThreadLocal<>();
 
     public StudySessionService(StudyKitStore kitStore, CardScheduleStore scheduleStore, SubmissionLog submissionLog,
                                StudyLogicProperties properties, Clock clock, ApplicationEventPublisher publisher) {
-        this(kitStore, scheduleStore, submissionLog, properties, clock, publisher, null, null, null);
+        this(kitStore, scheduleStore, submissionLog, properties, clock, publisher, null, null, null, null);
     }
 
     @Autowired
@@ -50,7 +53,8 @@ public class StudySessionService {
                                StudyLogicProperties properties, Clock clock, ApplicationEventPublisher publisher,
                                @Autowired(required = false) QuizAttemptRepository quizAttemptRepository,
                                @Autowired(required = false) QuizQuestionRepository quizQuestionRepository,
-                               @Autowired(required = false) StudentRepository studentRepository) {
+                               @Autowired(required = false) StudentRepository studentRepository,
+                               @Autowired(required = false) ActivityService activityService) {
         this.kitStore = kitStore;
         this.scheduleStore = scheduleStore;
         this.submissionLog = submissionLog;
@@ -60,6 +64,7 @@ public class StudySessionService {
         this.quizAttemptRepository = quizAttemptRepository;
         this.quizQuestionRepository = quizQuestionRepository;
         this.studentRepository = studentRepository;
+        this.activityService = activityService;
     }
 
     public ReviewResponse reviewCards(Long userId, String kitId, ReviewRequest request) {
@@ -92,6 +97,11 @@ public class StudySessionService {
         int counted = 0;
         int again = 0, hard = 0, good = 0, easy = 0;
         List<CardSchedule> updatedSchedules = new ArrayList<>();
+        int xpEarned = 0;
+        int dailyFlashcardXp = 0;
+        int dailyFlashcardXpLimit = ActivityService.DEFAULT_FLASHCARD_DAILY_XP_LIMIT;
+        boolean dailyLimitReached = false;
+        Map<String, Badge> newlyUnlockedMap = new LinkedHashMap<>();
 
         for (ReviewRequest.ReviewItem item : request.items()) {
             if (!validCardIds.contains(item.cardId())) {
@@ -130,17 +140,34 @@ public class StudySessionService {
                 }
             }
             updatedSchedules.add(result.schedule());
+
+            if (activityService != null) {
+                ActivityService.FlashcardXpAwardResult award = activityService.awardFlashcardReviewXp(userId, item.cardId(), item.rating());
+                xpEarned += award.xpEarned();
+                dailyFlashcardXp = award.dailyFlashcardXp();
+                dailyFlashcardXpLimit = award.dailyFlashcardXpLimit();
+                dailyLimitReached = award.dailyLimitReached();
+                for (Badge b : award.newlyUnlockedBadges()) {
+                    newlyUnlockedMap.putIfAbsent(b.id(), b);
+                }
+            } else {
+                xpEarned += ActivityService.flashcardXpForRating(item.rating());
+            }
         }
 
-        ReviewResponse response = new ReviewResponse(reviewed, counted, again, hard, good, easy, updatedSchedules);
-        
-        submissionLog.putIfAbsent(userId, submissionIdStr, payloadHash, response, Instant.now(clock)); // Complete the deferred storage
-
-        if (counted > 0) {
+        if (activityService == null && counted > 0) {
             int baseScore = good + easy;
             String eventId = userId + ":REVIEW:" + submissionIdStr;
             publisher.publishEvent(new UserActionCompletedEvent(eventId, userId, null, ActionType.FLASHCARDS_REVIEWED, baseScore));
         }
+
+        ReviewResponse response = new ReviewResponse(
+                reviewed, counted, again, hard, good, easy, updatedSchedules,
+                xpEarned, dailyFlashcardXp, dailyFlashcardXpLimit, dailyLimitReached,
+                List.copyOf(newlyUnlockedMap.values())
+        );
+
+        submissionLog.putIfAbsent(userId, submissionIdStr, payloadHash, response, Instant.now(clock)); // Complete the deferred storage
 
         return response;
     }

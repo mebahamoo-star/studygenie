@@ -19,12 +19,16 @@ public record GamificationProfile(
         Map<ActionType, Integer> dailyXp,
         Set<String> processedEventIds,
         boolean studiedToday,
-        boolean streakAtRisk
+        boolean streakAtRisk,
+        Map<ActionType, Integer> actionCounts,
+        List<BadgeCategoryProgress> badgeProgress
 ) {
     public GamificationProfile {
         unlockedBadges = List.copyOf(unlockedBadges != null ? unlockedBadges : List.of());
         dailyXp = Map.copyOf(dailyXp != null ? dailyXp : Map.of());
         processedEventIds = Set.copyOf(processedEventIds != null ? processedEventIds : Set.of());
+        actionCounts = Map.copyOf(actionCounts != null ? actionCounts : Map.of());
+        badgeProgress = List.copyOf(badgeProgress != null ? badgeProgress : List.of());
     }
 
     public GamificationProfile(
@@ -40,7 +44,26 @@ public record GamificationProfile(
             Set<String> processedEventIds
     ) {
         this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
-                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, false, false);
+                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, false, false, Map.of(), List.of());
+    }
+
+    public GamificationProfile(
+            Long userId,
+            String displayName,
+            int currentXp,
+            int currentLevel,
+            int currentStreakDays,
+            int longestStreakDays,
+            LocalDate lastActiveDate,
+            List<Badge> unlockedBadges,
+            Map<ActionType, Integer> dailyXp,
+            Set<String> processedEventIds,
+            boolean studiedToday,
+            boolean streakAtRisk
+    ) {
+        this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
+                lastActiveDate, unlockedBadges, dailyXp, processedEventIds, studiedToday, streakAtRisk,
+                Map.of(), List.of());
     }
 
     public GamificationProfile withEffectiveStreak(LocalDate today) {
@@ -60,7 +83,47 @@ public record GamificationProfile(
                 dailyXp,
                 processedEventIds,
                 studied,
-                atRisk
+                atRisk,
+                actionCounts,
+                badgeProgress
+        );
+    }
+
+    public GamificationProfile withBadgesAndProgress(List<Badge> badges, List<BadgeCategoryProgress> progress) {
+        return new GamificationProfile(
+                userId,
+                displayName,
+                currentXp,
+                currentLevel,
+                currentStreakDays,
+                longestStreakDays,
+                lastActiveDate,
+                badges,
+                dailyXp,
+                processedEventIds,
+                studiedToday,
+                streakAtRisk,
+                actionCounts,
+                progress
+        );
+    }
+
+    public GamificationProfile withActionCounts(Map<ActionType, Integer> counts) {
+        return new GamificationProfile(
+                userId,
+                displayName,
+                currentXp,
+                currentLevel,
+                currentStreakDays,
+                longestStreakDays,
+                lastActiveDate,
+                unlockedBadges,
+                dailyXp,
+                processedEventIds,
+                studiedToday,
+                streakAtRisk,
+                counts,
+                badgeProgress
         );
     }
 
@@ -77,7 +140,9 @@ public record GamificationProfile(
                 Map.of(),
                 Set.of(),
                 false,
-                false
+                false,
+                Map.of(),
+                List.of()
         );
     }
 }

@@ -51,6 +51,10 @@ public class Student {
     @JoinColumn(name = "university_id")
     private University university;
 
+    @Size(max = 150)
+    @Column(name = "college", length = 150)
+    private String college;
+
     @NotNull
     @Column(name = "genie_points", nullable = false)
     @Builder.Default

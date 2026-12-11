@@ -302,10 +302,14 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     const saved = await settingsApi.updateProfile({
       displayName: updatedProfile.displayName,
       avatarUrl: updatedProfile.avatarUrl,
+      college: updatedProfile.collegeId,
     });
     await savePartialSettings({ profile: updatedProfile });
     syncGlobalUser({
       fullName: saved?.fullName ?? updatedProfile.displayName,
+      ...(saved && "college" in saved
+        ? { college: saved.college ?? null }
+        : { college: updatedProfile.collegeId || null }),
       ...(saved && "fullNameUpdatedAt" in saved
         ? { fullNameUpdatedAt: saved.fullNameUpdatedAt ?? null }
         : {}),

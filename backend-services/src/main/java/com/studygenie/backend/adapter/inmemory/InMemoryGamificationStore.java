@@ -37,7 +37,27 @@ public class InMemoryGamificationStore implements GamificationStore {
                                 .thenComparing(GamificationProfile::userId) // deterministic tie-break
                 )
                 .limit(10)
-                .map(p -> new LeaderboardEntry(p.displayName(), p.currentXp(), p.currentLevel()))
+                .map(p -> new LeaderboardEntry(p.userId(), p.displayName(), p.currentXp(), p.currentLevel(), null))
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public int getLeaderboardRank(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        List<GamificationProfile> ranked = store.values().stream()
+                .sorted(
+                        Comparator.comparing(GamificationProfile::currentXp).reversed()
+                                .thenComparing(GamificationProfile::displayName)
+                                .thenComparing(GamificationProfile::userId)
+                )
+                .toList();
+        for (int i = 0; i < ranked.size(); i++) {
+            if (userId.equals(ranked.get(i).userId())) {
+                return i + 1;
+            }
+        }
+        return 0;
     }
 }

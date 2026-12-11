@@ -10,6 +10,10 @@ export const createProfileSchema = (t: TFunction) =>
       .min(2, { message: t("validation.displayNameMin") })
       .max(40, { message: "Display name must be at most 40 characters" }),
     avatarUrl: z.string().nullable(),
+    college: z
+      .string()
+      .max(150, { message: "College must be at most 150 characters" })
+      .optional(),
   });
 
 export type ProfileFormValues = z.infer<ReturnType<typeof createProfileSchema>>;

@@ -146,7 +146,35 @@ public class InMemoryUserAccountStore implements UserAccountStore {
                     existing.universityId(),
                     existing.universityName(),
                     existing.fullNameUpdatedAt(),
-                    timezone
+                    timezone,
+                    existing.college()
+            );
+            usersByEmail.put(existing.email(), updated);
+            usersById.put(userId, updated);
+        }
+    }
+
+    @Override
+    public void updateCollege(Long userId, String college) {
+        UserAccount existing = usersById.get(userId);
+        if (existing != null) {
+            UserAccount updated = new UserAccount(
+                    existing.id(),
+                    existing.fullName(),
+                    existing.email(),
+                    existing.passwordHash(),
+                    existing.createdAt(),
+                    existing.role(),
+                    existing.status(),
+                    existing.avatarUrl(),
+                    existing.avatarPath(),
+                    existing.avatarUpdatedAt(),
+                    existing.emailVerified(),
+                    existing.universityId(),
+                    existing.universityName(),
+                    existing.fullNameUpdatedAt(),
+                    existing.timezone(),
+                    college
             );
             usersByEmail.put(existing.email(), updated);
             usersById.put(userId, updated);

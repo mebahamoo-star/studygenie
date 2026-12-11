@@ -26,6 +26,7 @@ export interface UserSummary {
   fullNameUpdatedAt?: string | null;
   universityId?: number | null;
   universityName?: string | null;
+  college?: string | null;
   timezone?: string | null;
 }
 
@@ -216,6 +217,11 @@ export interface ReviewResponse {
   hardCount: number;
   goodCount: number;
   easyCount: number;
+  xpEarned?: number;
+  dailyFlashcardXp?: number;
+  dailyFlashcardXpLimit?: number;
+  dailyLimitReached?: boolean;
+  newlyUnlockedBadges?: BadgeItem[];
 }
 
 export interface ProgressResponse {
@@ -254,6 +260,42 @@ export interface QuizSubmissionResponse {
   results: QuizQuestionResult[];
 }
 
+export interface BadgeItem {
+  id: string;
+  name: string;
+  description: string;
+  unlockedAt?: string;
+  category?: string;
+  level?: number;
+  tier?: string;
+}
+
+export type Badge = BadgeItem;
+
+export interface BadgeLevelItem {
+  badgeId: string;
+  level: number;
+  tier: string;
+  name: string;
+  description: string;
+  threshold: number;
+  unlocked: boolean;
+  unlockedAt?: string | null;
+}
+
+export interface BadgeCategoryProgress {
+  category: string;
+  title: string;
+  unit: string;
+  currentValue: number;
+  currentLevel: number;
+  currentTier: string;
+  nextTarget?: number | null;
+  nextLevel?: number | null;
+  nextTier?: string | null;
+  levels: BadgeLevelItem[];
+}
+
 export interface GamificationProfile {
   userId: number;
   displayName: string;
@@ -263,21 +305,34 @@ export interface GamificationProfile {
   longestStreakDays: number;
   studiedToday?: boolean;
   streakAtRisk?: boolean;
-  unlockedBadges: {
-    id: string;
-    name: string;
-    description: string;
-    unlockedAt?: string;
-  }[];
+  unlockedBadges: BadgeItem[];
+  badgeProgress?: BadgeCategoryProgress[];
 }
 
 export interface LeaderboardEntry {
+  userId?: number | null;
   displayName: string;
   xp: number;
   level: number;
   avatarUrl?: string | null;
+  universityName?: string | null;
+  college?: string | null;
   uni?: string;
   me?: boolean;
+}
+
+export interface PublicUserProfile {
+  id: number;
+  displayName: string;
+  avatarUrl?: string | null;
+  universityName?: string | null;
+  college?: string | null;
+  level: number;
+  totalXp: number;
+  leaderboardRank: number;
+  dayStreak: number;
+  badgeCount: number;
+  badges: Badge[];
 }
 
 export interface CourseReport {

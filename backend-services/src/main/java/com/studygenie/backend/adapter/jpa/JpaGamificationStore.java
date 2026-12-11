@@ -193,6 +193,13 @@ public class JpaGamificationStore implements GamificationStore {
         List<Badge> badges = studentBadgeRepository.findByStudentId(student.getId()).stream()
                 .map(sb -> new Badge(sb.getBadgeId(), sb.getName(), sb.getDescription(), sb.getUnlockedAt()))
                 .collect(Collectors.toList());
+
+        Map<ActionType, Integer> actionCounts = new EnumMap<>(ActionType.class);
+        for (Object[] row : eventLogRepository.countActionsByStudentId(student.getId())) {
+            if (row != null && row.length >= 2 && row[0] instanceof ActionType at && row[1] instanceof Number num) {
+                actionCounts.put(at, num.intValue());
+            }
+        }
                 
         int level = levelCalculator.calculateLevel(student.getGeniePoints());
         
@@ -206,7 +213,11 @@ public class JpaGamificationStore implements GamificationStore {
                 student.getLastStudyDate(),
                 badges,
                 dailyXp,
-                Set.of() // In-memory processedEventIds no longer used
+                Set.of(), // In-memory processedEventIds no longer used
+                false,
+                false,
+                actionCounts,
+                List.of()
         );
     }
 
@@ -218,7 +229,34 @@ public class JpaGamificationStore implements GamificationStore {
                         .thenComparing(Student::getFullName)
                         .thenComparing(Student::getId))
                 .limit(10)
-                .map(s -> new LeaderboardEntry(s.getFullName(), s.getGeniePoints(), levelCalculator.calculateLevel(s.getGeniePoints()), s.getAvatarUrl()))
+                .map(s -> new LeaderboardEntry(
+                        s.getId(),
+                        s.getFullName(),
+                        s.getGeniePoints(),
+                        levelCalculator.calculateLevel(s.getGeniePoints()),
+                        s.getAvatarUrl(),
+                        s.getUniversity() != null ? s.getUniversity().getName() : null,
+                        s.getCollege()
+                ))
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public int getLeaderboardRank(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        List<Student> ranked = studentRepository.findAll().stream()
+                .sorted(Comparator.comparing(Student::getGeniePoints).reversed()
+                        .thenComparing(Student::getFullName)
+                        .thenComparing(Student::getId))
+                .toList();
+        for (int i = 0; i < ranked.size(); i++) {
+            if (userId.equals(ranked.get(i).getId())) {
+                return i + 1;
+            }
+        }
+        return 0;
     }
 }

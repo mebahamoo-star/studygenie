@@ -2,12 +2,22 @@ package com.studygenie.backend.controller.v1;
 
 import com.studygenie.backend.dto.ApiResponse;
 import com.studygenie.backend.dto.auth.ChangePasswordRequest;
+import com.studygenie.backend.dto.auth.PublicUserProfileResponse;
 import com.studygenie.backend.dto.auth.UpdateProfileRequest;
 import com.studygenie.backend.dto.auth.UserSummary;
+import com.studygenie.backend.dto.gamification.Badge;
+import com.studygenie.backend.dto.gamification.GamificationProfile;
+import com.studygenie.backend.entity.enums.AccountStatus;
+import com.studygenie.backend.exception.ResourceNotFoundException;
 import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.auth.AuthService;
 import com.studygenie.backend.service.auth.AvatarStorageService;
+import com.studygenie.backend.service.auth.UserAccount;
+import com.studygenie.backend.service.auth.UserAccountStore;
+import com.studygenie.backend.service.gamification.ActivityService;
+import com.studygenie.backend.service.port.GamificationStore;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,6 +26,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -26,10 +37,62 @@ public class UserProfileController {
 
     private final AuthService authService;
     private final AvatarStorageService avatarStorageService;
+    private final UserAccountStore userAccountStore;
+    private final GamificationStore gamificationStore;
+    private final ActivityService activityService;
 
     public UserProfileController(AuthService authService, AvatarStorageService avatarStorageService) {
+        this(authService, avatarStorageService, null, null, null);
+    }
+
+    @Autowired
+    public UserProfileController(
+            AuthService authService,
+            AvatarStorageService avatarStorageService,
+            @Autowired(required = false) UserAccountStore userAccountStore,
+            @Autowired(required = false) GamificationStore gamificationStore,
+            @Autowired(required = false) ActivityService activityService) {
         this.authService = authService;
         this.avatarStorageService = avatarStorageService;
+        this.userAccountStore = userAccountStore;
+        this.gamificationStore = gamificationStore;
+        this.activityService = activityService;
+    }
+
+    @GetMapping("/{id}/public")
+    public ResponseEntity<ApiResponse<PublicUserProfileResponse>> getPublicProfile(
+            @AuthenticationPrincipal AuthenticatedUser caller,
+            @PathVariable Long id) {
+        if (caller == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (userAccountStore == null) {
+            throw new ResourceNotFoundException("User not found");
+        }
+        UserAccount target = userAccountStore.findById(id)
+                .filter(u -> u.status() == AccountStatus.ACTIVE)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        GamificationProfile gp = activityService != null
+                ? activityService.getProfile(id)
+                : (gamificationStore != null ? gamificationStore.getProfile(id) : GamificationProfile.empty(id));
+        int rank = gamificationStore != null ? gamificationStore.getLeaderboardRank(id) : 0;
+        List<Badge> badges = gp.unlockedBadges() != null ? gp.unlockedBadges() : List.of();
+
+        PublicUserProfileResponse response = new PublicUserProfileResponse(
+                target.id(),
+                target.fullName(),
+                target.avatarUrl(),
+                target.universityName(),
+                target.college(),
+                gp.currentLevel(),
+                gp.currentXp(),
+                rank,
+                gp.currentStreakDays(),
+                badges.size(),
+                badges
+        );
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
     @PatchMapping("/me/profile")

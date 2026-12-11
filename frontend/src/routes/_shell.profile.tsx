@@ -2,18 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   Award,
-  BookOpen,
-  Brain,
-  Crown,
+  CheckCircle2,
   Flame,
   Lock,
-  Moon,
-  Rocket,
-  Settings,
   Star,
   Target,
   Trophy,
-  Zap,
 } from "lucide-react";
 import { Card } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
@@ -21,12 +15,16 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 import { useApp } from "@/lib/app-state";
 import { getUserAcademicProfile, getQuizScores, type SavedQuizScore } from "@/lib/courses-util";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, LogOut } from "lucide-react";
 import { pageHead } from "@/lib/head";
 import { gamificationService } from "@/lib/api/services";
 import type { GamificationProfile } from "@/lib/api/types";
+import {
+  buildFallbackBadgeProgress,
+  getCategoryIcon,
+  getTierStyle,
+} from "@/lib/badges";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_shell/profile")({
@@ -34,21 +32,8 @@ export const Route = createFileRoute("/_shell/profile")({
   component: Profile,
 });
 
-const allBadges = [
-  { id: "streak_7", icon: Flame, name: "7-day streak" },
-  { id: "first_upload", icon: BookOpen, name: "First upload" },
-  { id: "cards_100", icon: Brain, name: "100 cards" },
-  { id: "perfect_quiz", icon: Target, name: "Perfect quiz" },
-  { id: "night_owl", icon: Moon, name: "Night owl" },
-  { id: "speed_run", icon: Zap, name: "Speed run" },
-  { id: "top_10", icon: Trophy, name: "Top 10" },
-  { id: "streak_30", icon: Rocket, name: "30-day streak" },
-  { id: "grand_genie", icon: Crown, name: "Grand Genie" },
-];
-
 function Profile() {
-  const navigate = useNavigate();
-  const { user, points, streak, logout } = useApp();
+  const { user, points, streak } = useApp();
   const [profileData, setProfileData] = useState<GamificationProfile | null>(null);
   const [uniName, setUniName] = useState<string>("");
   const [majorName, setMajorName] = useState<string>("");
@@ -89,30 +74,26 @@ function Profile() {
   const currentStreak = profileData?.currentStreakDays ?? streak ?? 0;
   const longestStreak = profileData?.longestStreakDays || currentStreak;
 
-  const unlockedIds = new Set(
-    (profileData?.unlockedBadges || []).map((b) => b.id.toLowerCase())
+  const badgeCategories =
+    profileData?.badgeProgress && profileData.badgeProgress.length > 0
+      ? profileData.badgeProgress
+      : buildFallbackBadgeProgress(currentXp, longestStreak);
+
+  const totalBadgeLevels = badgeCategories.reduce((sum, cat) => sum + cat.levels.length, 0);
+  const unlockedLevelsCount = badgeCategories.reduce(
+    (sum, cat) => sum + cat.levels.filter((l) => l.unlocked).length,
+    0
   );
-
-  const hasPerfectQuiz = savedQuizzes.some((q) => q.percentage === 100);
-  const badgesWithStatus = allBadges.map((b) => ({
-    ...b,
-    on:
-      unlockedIds.has(b.id.toLowerCase()) ||
-      (b.id === "streak_7" && currentStreak >= 7) ||
-      (b.id === "perfect_quiz" && hasPerfectQuiz),
-  }));
-
-  const unlockedCount = badgesWithStatus.filter((b) => b.on).length;
 
   const stats = [
     { icon: Star, v: currentXp.toLocaleString(), l: "XP Points" },
     { icon: Award, v: String(currentLevel), l: "Level" },
     { icon: Flame, v: `${longestStreak} d`, l: "Longest streak" },
-    { icon: Trophy, v: `${unlockedCount} / ${allBadges.length}`, l: "Badges" },
+    { icon: Trophy, v: `${unlockedLevelsCount} / ${totalBadgeLevels}`, l: "Badges" },
   ];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6 pb-6 sm:pb-14">
       <Card className="flex items-center gap-8 bg-gradient-magic text-primary-foreground">
         <div className="relative">
           {user?.avatarUrl ? (
@@ -161,30 +142,113 @@ function Profile() {
         ))}
       </div>
       <Card>
-        <h2 className="mb-4 text-xl font-semibold">Badges</h2>
-        <div className="flex gap-4 overflow-x-auto pb-2">
-          {badgesWithStatus.map((b) => (
-            <div
-              key={b.name}
-              className={cn(
-                "flex w-24 shrink-0 flex-col items-center gap-2 text-center",
-                !b.on && "opacity-40 grayscale"
-              )}
-            >
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-semibold">Badges &amp; Levels</h2>
+            <p className="text-xs text-muted-foreground">
+              Unlock progressive badge tiers as you build your study habits.
+            </p>
+          </div>
+          <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+            {unlockedLevelsCount} / {totalBadgeLevels} unlocked
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="badge-categories-grid">
+          {badgeCategories.map((cat) => {
+            const Icon = getCategoryIcon(cat.category);
+            const tierStyle = getTierStyle(cat.currentTier);
+            const isMaxed = cat.nextTarget == null;
+            const target = cat.nextTarget ?? cat.levels[cat.levels.length - 1]?.threshold ?? 1;
+            const pct = isMaxed ? 100 : Math.min(100, Math.round((cat.currentValue / Math.max(1, target)) * 100));
+            const nextTierStyle = cat.nextTier ? getTierStyle(cat.nextTier) : null;
+
+            return (
               <div
+                key={cat.category}
+                data-testid={`badge-category-${cat.category}`}
                 className={cn(
-                  "relative grid h-20 w-20 place-items-center rounded-2xl",
-                  b.on
-                    ? "bg-gradient-gold text-gold-foreground shadow-soft"
-                    : "bg-muted text-muted-foreground"
+                  "flex flex-col gap-3 rounded-2xl border p-4 transition",
+                  cat.currentLevel > 0 ? tierStyle.borderClass : "border-border/60 bg-muted/20"
                 )}
               >
-                <b.icon className="h-9 w-9" />
-                {!b.on && <Lock className="absolute -right-1 -top-1 h-5 w-5 rounded-full bg-card p-0.5" />}
+                <div className="flex items-start gap-3.5">
+                  <div
+                    className={cn(
+                      "relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl",
+                      cat.currentLevel > 0
+                        ? [tierStyle.bgClass, tierStyle.textClass, tierStyle.ringClass]
+                        : "bg-muted text-muted-foreground opacity-60"
+                    )}
+                  >
+                    <Icon className="h-7 w-7" />
+                    {cat.currentLevel === 0 && (
+                      <Lock className="absolute -right-1 -top-1 h-4 w-4 rounded-full bg-card p-0.5 text-muted-foreground" />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-semibold text-foreground truncate">{cat.title}</h3>
+                      <span className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-bold shrink-0", tierStyle.pillClass)}>
+                        {cat.currentLevel > 0 ? `Lv ${cat.currentLevel} · ${tierStyle.label}` : "Locked"}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                      {isMaxed ? (
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          Max Level Reached! ({cat.currentValue.toLocaleString()} {cat.unit})
+                        </span>
+                      ) : (
+                        <>
+                          <span>
+                            Next:{" "}
+                            <strong className="text-foreground">
+                              {nextTierStyle?.label} ({target.toLocaleString()} {cat.unit})
+                            </strong>
+                          </span>
+                          <span className="font-bold tabular-nums text-foreground">
+                            {cat.currentValue.toLocaleString()}/{target.toLocaleString()}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-all duration-300",
+                          cat.currentLevel > 0 ? tierStyle.bgClass : "bg-primary"
+                        )}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {cat.levels.map((lvl) => {
+                    const lvlStyle = getTierStyle(lvl.tier);
+                    return (
+                      <span
+                        key={lvl.badgeId}
+                        title={`${lvl.name} — ${lvl.description}`}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition",
+                          lvl.unlocked
+                            ? lvlStyle.pillClass
+                            : "border border-border/50 bg-muted/40 text-muted-foreground/60"
+                        )}
+                      >
+                        {lvl.tier.charAt(0) + lvl.tier.slice(1).toLowerCase()} ({lvl.threshold.toLocaleString()})
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-              <span className="text-xs font-bold">{b.name}</span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
@@ -255,30 +319,6 @@ function Profile() {
           </div>
         )}
       </Card>
-
-      <div className="pt-2 pb-6 space-y-3">
-        <Button
-          variant="outline"
-          asChild
-          className="w-full gap-2 rounded-2xl py-6 text-base font-bold shadow-soft transition hover:scale-[1.01]"
-        >
-          <Link to="/settings">
-            <Settings className="h-5 w-5 text-primary" />
-            Settings & Study Preferences
-          </Link>
-        </Button>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            await logout();
-            navigate({ to: "/login" });
-          }}
-          className="w-full gap-2 rounded-2xl border-destructive/30 py-6 text-base font-bold text-destructive hover:bg-destructive/10 hover:text-destructive shadow-soft"
-        >
-          <LogOut className="h-5 w-5" />
-          Sign Out
-        </Button>
-      </div>
     </div>
   );
 }

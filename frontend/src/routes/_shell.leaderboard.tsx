@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   Award,
@@ -27,6 +27,7 @@ export const Route = createFileRoute("/_shell/leaderboard")({
 });
 
 interface BoardItem {
+  userId?: number | null;
   name: string;
   pts: number;
   uni: string;
@@ -51,19 +52,8 @@ function calculateLevel(xp: number): number {
   return Math.max(1, Math.floor((1 + Math.sqrt(1 + xp / 12.5)) / 2));
 }
 
-// Benchmark platform scholars to ensure a lively, competitive leaderboard
-const PLATFORM_BENCHMARKS: BoardItem[] = [
-  { name: "Maya Khalil", pts: 850, uni: "Jordan Univ of Sci & Tech", major: "Computer Science", level: 5 },
-  { name: "Omar Salem", pts: 620, uni: "University of Jordan", major: "Software Engineering", level: 4 },
-  { name: "Layla Haddad", pts: 490, uni: "Princess Sumaya Univ", major: "Data Science", level: 3 },
-  { name: "Tariq Abbadi", pts: 380, uni: "German Jordanian Univ", major: "Computer Engineering", level: 3 },
-  { name: "Zaid Nabulsi", pts: 290, uni: "University of Jordan", major: "Artificial Intelligence", level: 2 },
-  { name: "Nour Masri", pts: 210, uni: "Hashemite University", major: "Information Technology", level: 2 },
-  { name: "Farah Qasim", pts: 140, uni: "Yarmouk University", major: "Cybersecurity", level: 2 },
-  { name: "Ahmad Dahbour", pts: 80, uni: "University of Jordan", major: "Computer Science", level: 1 },
-];
-
 export function Leaderboard() {
+  const navigate = useNavigate();
   const { user, points, streak } = useApp();
   const [activeTab, setActiveTab] = useState<"platform" | "university" | "college">("platform");
   const [backendEntries, setBackendEntries] = useState<BoardItem[]>([]);
@@ -80,8 +70,8 @@ export function Leaderboard() {
   });
 
   const academicProfile = useMemo(() => getUserAcademicProfile(), []);
-  const uniName = academicProfile.uni?.name || "University Scholar";
-  const collegeName = academicProfile.major?.name || academicProfile.col?.name || "Computer Science";
+  const uniName = user?.universityName || academicProfile.uni?.name || "";
+  const collegeName = user?.college || academicProfile.col?.name || academicProfile.major?.name || "";
   const myDisplayName = user?.fullName || (user?.email ? user.email.split("@")[0] : "Scholar (You)");
 
   // Sync live points whenever user earns XP in quizzes, Pomodoro, or flashcards
@@ -118,14 +108,17 @@ export function Leaderboard() {
         if (entries && entries.length > 0) {
           const mapped: BoardItem[] = entries.map((e) => {
             const isMe = user
-              ? e.displayName === user.fullName ||
+              ? (e.userId != null && e.userId === user.id) ||
+                e.displayName === user.fullName ||
                 e.displayName === user.email ||
                 e.displayName === user.email?.split("@")[0]
               : false;
             return {
+              userId: e.userId ?? null,
               name: e.displayName,
               pts: e.xp,
-              uni: `Level ${e.level}`,
+              uni: e.universityName || "",
+              major: e.college || "",
               level: e.level,
               avatarUrl: isMe ? (user?.avatarUrl ?? e.avatarUrl) : e.avatarUrl,
               me: isMe,
@@ -143,6 +136,7 @@ export function Leaderboard() {
 
   const assembleBoard = (tab: "platform" | "university" | "college"): BoardItem[] => {
     const meItem: BoardItem = {
+      userId: user?.id ?? null,
       name: myDisplayName,
       pts: userEffectiveXp,
       uni: uniName,
@@ -152,32 +146,11 @@ export function Leaderboard() {
       me: true,
     };
 
-    let baseList: BoardItem[] = [];
-
-    if (backendEntries.length > 0) {
-      baseList = backendEntries.map((b) => ({ ...b }));
-    } else {
-      baseList = PLATFORM_BENCHMARKS.map((b) => ({ ...b }));
-    }
-
-    // Filter or customize based on selected tab
-    if (tab === "university") {
-      baseList = baseList.map((item, idx) => ({
-        ...item,
-        uni: uniName,
-        pts: item.me ? item.pts : Math.max(50, item.pts - (idx * 30)),
-      }));
-    } else if (tab === "college") {
-      baseList = baseList.map((item, idx) => ({
-        ...item,
-        uni: collegeName,
-        pts: item.me ? item.pts : Math.max(40, item.pts - (idx * 45)),
-      }));
-    }
+    let baseList: BoardItem[] = backendEntries.map((b) => ({ ...b }));
 
     // Replace or insert current user
     const existingMeIdx = baseList.findIndex(
-      (item) => item.me || item.name.toLowerCase() === myDisplayName.toLowerCase()
+      (item) => item.me || (user?.id != null && item.userId === user.id)
     );
 
     if (existingMeIdx >= 0) {
@@ -185,10 +158,23 @@ export function Leaderboard() {
         ...baseList[existingMeIdx],
         ...meItem,
         avatarUrl: meItem.avatarUrl || baseList[existingMeIdx].avatarUrl || null,
+        uni: meItem.uni || baseList[existingMeIdx].uni || "",
+        major: meItem.major || baseList[existingMeIdx].major || "",
         pts: Math.max(baseList[existingMeIdx].pts, userEffectiveXp),
       };
-    } else {
+    } else if (user) {
       baseList.push(meItem);
+    }
+
+    // Filter based on selected tab using real database university/college values
+    if (tab === "university" && uniName) {
+      baseList = baseList.filter(
+        (item) => item.me || item.uni.trim().toLowerCase() === uniName.trim().toLowerCase()
+      );
+    } else if (tab === "college" && collegeName) {
+      baseList = baseList.filter(
+        (item) => item.me || (item.major || "").trim().toLowerCase() === collegeName.trim().toLowerCase()
+      );
     }
 
     // Sort descending by XP points
@@ -223,6 +209,18 @@ export function Leaderboard() {
   ].filter((x) => Boolean(x.p));
 
   const listItems = currentBoard.slice(podium.length);
+
+  const isPlayerClickable = (p: BoardItem) => Boolean(p.me || p.userId != null);
+
+  const handlePlayerClick = (p: BoardItem) => {
+    if (p.me || (user?.id != null && p.userId === user.id)) {
+      navigate({ to: "/profile" });
+      return;
+    }
+    if (p.userId != null) {
+      navigate({ to: "/users/$id", params: { id: String(p.userId) } });
+    }
+  };
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 pb-12">
@@ -261,9 +259,11 @@ export function Leaderboard() {
                   LV {userEffectiveLevel}
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {uniName} · {collegeName}
-              </p>
+              {(uniName || collegeName) && (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {[uniName, collegeName].filter(Boolean).join(" · ")}
+                </p>
+              )}
               <div className="mt-1.5 flex items-center gap-3 text-xs">
                 <span className="font-bold text-foreground">
                   <Star className="inline h-3.5 w-3.5 fill-gold text-gold mr-1" />
@@ -333,8 +333,28 @@ export function Leaderboard() {
             <div className="flex items-end justify-center gap-3 sm:gap-6 pt-6 pb-2">
               {podium.map(({ p, rank, h }) => {
                 const isMe = p!.me;
+                const clickable = isPlayerClickable(p!);
                 return (
-                  <div key={p!.name + rank} className="flex w-28 sm:w-36 flex-col items-center">
+                  <div
+                    key={p!.name + rank}
+                    role={clickable ? "button" : undefined}
+                    tabIndex={clickable ? 0 : undefined}
+                    onClick={clickable ? () => handlePlayerClick(p!) : undefined}
+                    onKeyDown={
+                      clickable
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handlePlayerClick(p!);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "flex w-28 sm:w-36 flex-col items-center rounded-2xl transition-all",
+                      clickable && "cursor-pointer hover:-translate-y-1 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    )}
+                  >
                     {rank === 1 && <Crown className="mb-1 h-7 w-7 fill-gold text-gold" />}
                     <div className="relative">
                       {p!.avatarUrl ? (
@@ -401,14 +421,31 @@ export function Leaderboard() {
             listItems.map((p, idx) => {
               const currentRank = idx + podium.length + 1;
               const isMe = p.me;
+              const clickable = isPlayerClickable(p);
               return (
                 <div
                   key={p.name + currentRank}
+                  role={clickable ? "button" : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={clickable ? () => handlePlayerClick(p) : undefined}
+                  onKeyDown={
+                    clickable
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handlePlayerClick(p);
+                          }
+                        }
+                      : undefined
+                  }
                   className={cn(
                     "flex items-center gap-3 sm:gap-4 rounded-xl px-4 py-3 transition",
+                    clickable && "cursor-pointer",
                     isMe
-                      ? "bg-primary/10 border border-primary/40 ring-1 ring-primary/30"
-                      : "hover:bg-muted/40"
+                      ? "bg-primary/10 border border-primary/40 ring-1 ring-primary/30 hover:bg-primary/15"
+                      : clickable
+                        ? "hover:bg-muted/60"
+                        : "hover:bg-muted/40"
                   )}
                 >
                   <span
@@ -451,7 +488,7 @@ export function Leaderboard() {
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {p.uni}
+                      {[p.uni, p.major].filter(Boolean).join(" · ") || `Level ${p.level ?? calculateLevel(p.pts)}`}
                     </div>
                   </div>
 

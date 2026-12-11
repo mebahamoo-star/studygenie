@@ -1,5 +1,6 @@
 import asyncio
 import random
+import re
 import time
 
 from app.config import settings
@@ -110,6 +111,29 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
     return TopicKit(ref=topic.ref, flashcards=valid_flashcards, quiz=valid_quiz)
 
 
+_ARABIC_WORD_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
+
+
+def detect_topic_language(topic: TopicInput) -> str:
+    """Detect the dominant language ('ar' or 'en') from the chapter's actual content,
+    ignoring chapter_title and course_name.
+    """
+    content = (topic.source_excerpt or "").strip()
+    if not content and topic.subtopics:
+        content = " ".join(s.strip() for s in topic.subtopics if s and s.strip())
+
+    if not content:
+        return "en"
+
+    arabic_words = len(_ARABIC_WORD_RE.findall(content))
+    latin_words = len(_LATIN_WORD_RE.findall(content))
+
+    if arabic_words > 0 and arabic_words >= latin_words:
+        return "ar"
+    return "en"
+
+
 async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, rand: random.Random) -> tuple[TopicKit, FailedTopic, dict[str, int], str]:
     provider = get_provider()
     
@@ -123,11 +147,11 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         feedback_parts.append(f"Course Difficulty: {req.course_difficulty}")
     feedback_context = "; ".join(feedback_parts) if feedback_parts else "Standard syllabus distribution"
 
-    target_lang = (getattr(req, "language", "en") or "en").strip() or "en"
+    detected_lang = detect_topic_language(topic)
     user_prompt = USER_PROMPT_TEMPLATE.format(
         course_name=req.course_name,
         chapter_title=topic.chapter_title,
-        language=target_lang,
+        detected_language=detected_lang,
         subtopics=", ".join(topic.subtopics) if topic.subtopics else "None",
         source_excerpt=topic.source_excerpt or "None",
         flashcards_per_topic=req.flashcards_per_topic,

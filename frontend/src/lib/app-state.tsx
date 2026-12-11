@@ -1,11 +1,12 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { authService, browseService, gamificationService } from "./api/services";
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
 import { getUserStoragePrefix, saveUserAcademicProfile } from "./courses-util";
-import type { UserSummary } from "./api/types";
+import type { BadgeItem, UserSummary } from "./api/types";
 import { setAppLanguage } from "./i18n";
 import { setSettingsLanguage } from "@/features/settings/i18n";
+import { BadgeCelebrationModal } from "@/components/BadgeCelebrationModal";
 
 type Lang = "en" | "ar";
 
@@ -34,6 +35,7 @@ type Ctx = {
   logout: () => Promise<void>;
   refreshGamification: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  celebrateBadges: (badges: BadgeItem[]) => void;
 };
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -84,6 +86,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(() => getStoredUser());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => !!getStoredAccessToken());
   const [isBackendOnline, setIsBackendOnline] = useState<boolean | null>(null);
+  const seenBadgeIdsRef = useRef<Set<string> | null>(null);
+  const [celebrationQueue, setCelebrationQueue] = useState<BadgeItem[]>([]);
+
+  const celebrateBadges = useCallback((badges: BadgeItem[]) => {
+    if (!badges || badges.length === 0) return;
+    if (!seenBadgeIdsRef.current) {
+      seenBadgeIdsRef.current = new Set();
+    }
+    const fresh: BadgeItem[] = [];
+    for (const b of badges) {
+      if (!seenBadgeIdsRef.current.has(b.id)) {
+        seenBadgeIdsRef.current.add(b.id);
+        fresh.push(b);
+      }
+    }
+    if (fresh.length > 0) {
+      setCelebrationQueue((prev) => [...prev, ...fresh]);
+    }
+  }, []);
+
+  const dismissBadgeCelebration = useCallback(() => {
+    setCelebrationQueue((prev) => prev.slice(1));
+  }, []);
 
   useEffect(() => {
     setDark(localStorage.getItem("sg-theme") === "dark");
@@ -132,6 +157,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setStudiedToday(Boolean(profile.studiedToday));
         setStreakAtRisk(Boolean(profile.streakAtRisk));
         setIsBackendOnline(true);
+
+        const unlocked = Array.isArray(profile.unlockedBadges) ? profile.unlockedBadges : [];
+        if (seenBadgeIdsRef.current === null) {
+          seenBadgeIdsRef.current = new Set(unlocked.map((b) => b.id));
+        } else {
+          const newlyUnlocked = unlocked.filter((b) => !seenBadgeIdsRef.current!.has(b.id));
+          if (newlyUnlocked.length > 0) {
+            celebrateBadges(newlyUnlocked);
+          }
+        }
       }
     } catch (err: any) {
       if (err?.isOffline) {
@@ -465,9 +500,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         logout,
         refreshGamification,
         refreshUser,
+        celebrateBadges,
       }}
     >
       {children}
+      <BadgeCelebrationModal badges={celebrationQueue} onDismiss={dismissBadgeCelebration} />
     </AppCtx.Provider>
   );
 }

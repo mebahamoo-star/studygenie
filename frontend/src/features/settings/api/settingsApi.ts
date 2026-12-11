@@ -67,10 +67,12 @@ export const settingsApi = {
   async updateProfile(payload: {
     displayName: string;
     avatarUrl?: string | null;
+    college?: string;
   }): Promise<Partial<UserSummary> & { fullName?: string }> {
     if (!USE_MOCK_API || hasAuthSession()) {
       const response = await settingsAxiosClient.patch("/api/users/me/profile", {
         fullName: payload.displayName,
+        ...(payload.college !== undefined ? { college: payload.college } : {}),
       });
       if (USE_MOCK_API) {
         await mockSettingsApi.patchSettings({

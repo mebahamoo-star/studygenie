@@ -13,11 +13,16 @@ public record UserSummary(
         Long universityId,
         String universityName,
         Instant fullNameUpdatedAt,
-        String timezone
+        String timezone,
+        String college
 ) {
     public UserSummary {
         role = (role != null && !role.isBlank()) ? role : "STUDENT";
         status = (status != null && !status.isBlank()) ? status : "ACTIVE";
+    }
+
+    public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl, Instant avatarUpdatedAt, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone) {
+        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, universityId, universityName, fullNameUpdatedAt, timezone, null);
     }
 
     public UserSummary(Long id, String fullName, String email) {

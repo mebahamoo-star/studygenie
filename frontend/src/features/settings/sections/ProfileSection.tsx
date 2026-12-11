@@ -120,6 +120,7 @@ export function ProfileSection({
     defaultValues: {
       displayName: profile.displayName,
       avatarUrl: profile.avatarUrl,
+      college: profile.collegeId ?? getStoredUser()?.college ?? "",
     },
   });
 
@@ -127,11 +128,13 @@ export function ProfileSection({
     reset({
       displayName: profile.displayName,
       avatarUrl: profile.avatarUrl,
+      college: profile.collegeId ?? getStoredUser()?.college ?? "",
     });
-  }, [profile.displayName, profile.avatarUrl, reset]);
+  }, [profile.displayName, profile.avatarUrl, profile.collegeId, reset]);
 
   const currentAvatarUrl = watch("avatarUrl");
   const currentDisplayName = watch("displayName");
+  const currentCollege = watch("college");
 
   const hasChanges = useMemo(() => {
     const trimmedCurrent = (currentDisplayName ?? "").trim();
@@ -139,8 +142,10 @@ export function ProfileSection({
     const nameChanged =
       trimmedCurrent.length > 0 && trimmedCurrent !== trimmedSaved;
     const avatarChanged = currentAvatarUrl !== profile.avatarUrl;
-    return nameChanged || avatarChanged;
-  }, [currentDisplayName, profile.displayName, currentAvatarUrl, profile.avatarUrl]);
+    const savedCollege = (profile.collegeId ?? getStoredUser()?.college ?? "").trim();
+    const collegeChanged = (currentCollege ?? "").trim() !== savedCollege;
+    return nameChanged || avatarChanged || collegeChanged;
+  }, [currentDisplayName, profile.displayName, currentAvatarUrl, profile.avatarUrl, currentCollege, profile.collegeId]);
 
   useEffect(() => {
     onDirtyChange("profile", hasChanges);
@@ -269,17 +274,19 @@ export function ProfileSection({
 
   const executeSaveProfile = async (values: ProfileFormValues) => {
     const trimmedName = values.displayName.trim();
+    const trimmedCollege = (values.college ?? "").trim();
     try {
       await onSaveProfile({
         ...profile,
         displayName: trimmedName,
         universityId: profile.universityId,
-        collegeId: profile.collegeId,
+        collegeId: trimmedCollege,
         avatarUrl: values.avatarUrl,
       });
       reset({
         displayName: trimmedName,
         avatarUrl: values.avatarUrl,
+        college: trimmedCollege,
       });
       onDirtyChange("profile", false);
       onShowToast("success", "Profile updated ✅");
@@ -485,24 +492,37 @@ export function ProfileSection({
           </div>
         </SettingRow>
 
-        {/* College / Faculty Row */}
+        {/* College / Faculty Row (Optional) */}
         <SettingRow
-          id="profile-college-readonly"
+          id="profile-college"
           label="College / Faculty"
-          helperText="Your college or faculty."
+          helperText="Optional. Shown on your public profile."
+          error={errors.college?.message}
         >
-          <div
-            id="profile-college-readonly"
-            title={resolvedAcademicAffiliation.collegeLabel}
-            className="flex w-full items-center gap-2.5 rounded-[12px] border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 sm:w-80"
-          >
+          <div className="relative w-full sm:w-80">
             <GraduationCap
-              className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400"
+              className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-600 dark:text-indigo-400"
               aria-hidden="true"
             />
-            <span className="whitespace-normal break-words leading-snug">
-              {resolvedAcademicAffiliation.collegeLabel}
-            </span>
+            <input
+              id="profile-college"
+              type="text"
+              disabled={isSubmitting}
+              value={currentCollege ?? ""}
+              onChange={(e) =>
+                setValue("college", e.target.value, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                })
+              }
+              placeholder={
+                isRtl
+                  ? "مثال: كلية الهندسة (اختياري)"
+                  : "e.g. Faculty of Engineering (Optional)"
+              }
+              maxLength={150}
+              className="w-full rounded-[12px] border border-slate-200 bg-white py-2.5 pe-3.5 ps-10 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800/60 dark:disabled:text-slate-400"
+            />
           </div>
         </SettingRow>
       </SettingsCard>

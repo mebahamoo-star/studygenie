@@ -27,4 +27,11 @@ public interface GamificationStore {
      * Retrieves the top 10 users by XP, with deterministic tie-breaking.
      */
     List<LeaderboardEntry> getTop10();
+
+    /**
+     * Retrieves the 1-based leaderboard rank for a user, or 0 if not ranked.
+     */
+    default int getLeaderboardRank(Long userId) {
+        return 0;
+    }
 }

@@ -53,7 +53,6 @@ class TopicInput(BaseModel):
 
 class GenerateStudyKitRequest(BaseModel):
     course_name: str = Field(..., max_length=150)
-    language: str = "auto"
     topics: list[TopicInput] = Field(..., min_length=1, max_length=40)
     flashcards_per_topic: int = Field(default=10, ge=1, le=25)
     questions_per_topic: int = Field(default=5, ge=1, le=15)
@@ -69,10 +68,6 @@ class GenerateStudyKitRequest(BaseModel):
                 data["quiz_type"] = "MIXED"
             else:
                 data["quiz_type"] = str(quiz_type).strip().upper()
-
-            lang = data.get("language")
-            if lang is None or not str(lang).strip():
-                data["language"] = "auto"
 
             flashcards_per_topic = (
                 data.get("flashcards_per_topic")

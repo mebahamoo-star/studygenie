@@ -63,7 +63,7 @@ class FakeProvider(Provider):
                 ]
             }
         elif schema_name == "StudyKitResult":
-            if "Target Output Language: ar" in user:
+            if "matching the language of the chapter content above (`ar`)" in user or "in the same language as the chapter content above (`ar`)" in user:
                 data = {
                     "flashcards": [
                         {"front": "ما هو الذكاء الاصطناعي؟", "back": "قدرة الأنظمة الحاسوبية على محاكاة الذكاء البشري."}

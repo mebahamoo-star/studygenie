@@ -2,11 +2,14 @@ package com.studygenie.backend.service.gamification;
 
 import com.studygenie.backend.config.GamificationProperties;
 import com.studygenie.backend.dto.gamification.Badge;
+import com.studygenie.backend.dto.gamification.BadgeCategoryProgress;
 import com.studygenie.backend.dto.gamification.GamificationProfile;
 import com.studygenie.backend.enums.ActionType;
+import com.studygenie.backend.enums.ReviewRating;
 import com.studygenie.backend.exception.BadRequestException;
 import com.studygenie.backend.repository.StudentRepository;
 import com.studygenie.backend.service.gamification.badge.BadgeRule;
+import com.studygenie.backend.service.gamification.badge.ProgressiveBadgeCatalog;
 import com.studygenie.backend.service.port.GamificationStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +64,17 @@ public class ActivityService {
         this(store, properties, levelCalculator, badgeRules, clock, null);
     }
 
+    public static final int DEFAULT_FLASHCARD_DAILY_XP_LIMIT = 300;
+
+    public record FlashcardXpAwardResult(
+            int xpEarned,
+            int dailyFlashcardXp,
+            int dailyFlashcardXpLimit,
+            boolean dailyLimitReached,
+            GamificationProfile profile,
+            List<Badge> newlyUnlockedBadges
+    ) {}
+
     @Transactional
     public GamificationProfile recordActivity(Long userId, ActionType actionType) {
         return recordActivity(userId, actionType, userId + ":" + actionType.name() + ":" + UUID.randomUUID(), 1, null);
@@ -108,6 +122,10 @@ public class ActivityService {
                 Set<String> newProcessed = new HashSet<>(profile.processedEventIds());
                 newProcessed.add(effectiveEventId);
 
+                Map<ActionType, Integer> newActionCounts = new EnumMap<>(ActionType.class);
+                newActionCounts.putAll(profile.actionCounts());
+                newActionCounts.merge(actionType, 1, Integer::sum);
+
                 GamificationProfile updatedProfile = new GamificationProfile(
                         profile.userId(),
                         displayName,
@@ -120,17 +138,142 @@ public class ActivityService {
                         newDailyXp,
                         newProcessed,
                         true,
-                        false
+                        false,
+                        newActionCounts,
+                        profile.badgeProgress()
                 );
 
                 return evaluateBadges(updatedProfile);
             });
-            return result.withEffectiveStreak(today);
+            return enrichProfileWithProgress(result.withEffectiveStreak(today));
         } finally {
             currentEventId.remove();
             currentActionType.remove();
             currentUserZone.remove();
         }
+    }
+
+    @Transactional
+    public FlashcardXpAwardResult awardFlashcardReviewXp(Long userId, String cardId, ReviewRating rating) {
+        ZoneId userZone = resolveUserZone(userId);
+        LocalDate today = LocalDate.now(clock.withZone(userZone));
+        int dailyLimit = getFlashcardDailyLimit();
+        int baseXp = flashcardXpForRating(rating);
+
+        if (rating == null || rating == ReviewRating.AGAIN || baseXp <= 0) {
+            GamificationProfile current = enrichProfileWithProgress(getProfile(userId));
+            int dailyXp = current.dailyXp().getOrDefault(ActionType.FLASHCARDS_REVIEWED, 0);
+            return new FlashcardXpAwardResult(
+                    0,
+                    dailyXp,
+                    dailyLimit,
+                    dailyXp >= dailyLimit,
+                    current,
+                    List.of()
+            );
+        }
+
+        String rawEventId = userId + ":FC:" + today + ":" + cardId;
+        String effectiveEventId = rawEventId.length() <= 128
+                ? rawEventId
+                : (userId + ":FC:" + today + ":" + UUID.nameUUIDFromBytes(cardId.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+
+        Set<String> beforeBadgeIds = new HashSet<>();
+        int[] awardedXpHolder = new int[]{0};
+
+        currentEventId.set(effectiveEventId);
+        currentActionType.set(ActionType.FLASHCARDS_REVIEWED);
+        currentUserZone.set(userZone);
+        try {
+            GamificationProfile before = store.getProfile(userId);
+            for (Badge b : before.unlockedBadges()) {
+                beforeBadgeIds.add(b.id());
+            }
+
+            GamificationProfile result = store.update(userId, currentProfile -> {
+                if (currentProfile.processedEventIds().contains(effectiveEventId)) {
+                    log.debug("Flashcard XP already awarded today for user {} card {}", userId, cardId);
+                    return currentProfile;
+                }
+
+                GamificationProfile profile = updateStreakAndDailyXp(currentProfile, today);
+                int currentToday = profile.dailyXp().getOrDefault(ActionType.FLASHCARDS_REVIEWED, 0);
+                int xpToAdd = Math.max(0, Math.min(baseXp, dailyLimit - currentToday));
+                awardedXpHolder[0] = xpToAdd;
+
+                int newXp = profile.currentXp() + xpToAdd;
+                int newLevel = levelCalculator.calculateLevel(newXp);
+
+                Map<ActionType, Integer> newDailyXp = new EnumMap<>(ActionType.class);
+                newDailyXp.putAll(profile.dailyXp());
+                newDailyXp.merge(ActionType.FLASHCARDS_REVIEWED, xpToAdd, Integer::sum);
+
+                Set<String> newProcessed = new HashSet<>(profile.processedEventIds());
+                newProcessed.add(effectiveEventId);
+
+                Map<ActionType, Integer> newActionCounts = new EnumMap<>(ActionType.class);
+                newActionCounts.putAll(profile.actionCounts());
+                newActionCounts.merge(ActionType.FLASHCARDS_REVIEWED, 1, Integer::sum);
+
+                GamificationProfile updatedProfile = new GamificationProfile(
+                        profile.userId(),
+                        profile.displayName(),
+                        newXp,
+                        newLevel,
+                        profile.currentStreakDays(),
+                        profile.longestStreakDays(),
+                        today,
+                        profile.unlockedBadges(),
+                        newDailyXp,
+                        newProcessed,
+                        true,
+                        false,
+                        newActionCounts,
+                        profile.badgeProgress()
+                );
+
+                return evaluateBadges(updatedProfile);
+            });
+
+            GamificationProfile enriched = enrichProfileWithProgress(result.withEffectiveStreak(today));
+            int dailyXp = enriched.dailyXp().getOrDefault(ActionType.FLASHCARDS_REVIEWED, 0);
+            List<Badge> newlyUnlocked = enriched.unlockedBadges().stream()
+                    .filter(b -> !beforeBadgeIds.contains(b.id()))
+                    .toList();
+
+            return new FlashcardXpAwardResult(
+                    awardedXpHolder[0],
+                    dailyXp,
+                    dailyLimit,
+                    dailyXp >= dailyLimit,
+                    enriched,
+                    newlyUnlocked
+            );
+        } finally {
+            currentEventId.remove();
+            currentActionType.remove();
+            currentUserZone.remove();
+        }
+    }
+
+    public static int flashcardXpForRating(ReviewRating rating) {
+        if (rating == null) return 0;
+        return switch (rating) {
+            case EASY -> 25;
+            case GOOD -> 15;
+            case HARD -> 5;
+            case AGAIN -> 0;
+        };
+    }
+
+    public int getFlashcardDailyLimit() {
+        if (properties != null && properties.getDailyCapPerAction() != null) {
+            Integer configured = properties.getDailyCapPerAction().get(ActionType.FLASHCARDS_REVIEWED.name());
+            if (configured != null && configured > 0) {
+                return configured;
+            }
+        }
+        return DEFAULT_FLASHCARD_DAILY_XP_LIMIT;
     }
 
     @Transactional(readOnly = true)
@@ -139,10 +282,17 @@ public class ActivityService {
         LocalDate today = LocalDate.now(clock.withZone(userZone));
         currentUserZone.set(userZone);
         try {
-            return store.getProfile(userId).withEffectiveStreak(today);
+            return enrichProfileWithProgress(store.getProfile(userId).withEffectiveStreak(today));
         } finally {
             currentUserZone.remove();
         }
+    }
+
+    private GamificationProfile enrichProfileWithProgress(GamificationProfile profile) {
+        List<Badge> mergedBadges = ProgressiveBadgeCatalog.mergeEarnedBadges(profile, clock);
+        GamificationProfile withMerged = profile.withBadgesAndProgress(mergedBadges, List.of());
+        List<BadgeCategoryProgress> progress = ProgressiveBadgeCatalog.buildProgress(withMerged);
+        return withMerged.withBadgesAndProgress(mergedBadges, progress);
     }
 
     public ZoneId resolveUserZone(Long userId) {
@@ -188,7 +338,8 @@ public class ActivityService {
             return new GamificationProfile(
                     profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
                     1, Math.max(1, profile.longestStreakDays()), today,
-                    profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false
+                    profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false,
+                    profile.actionCounts(), profile.badgeProgress()
             );
         }
 
@@ -204,7 +355,8 @@ public class ActivityService {
         return new GamificationProfile(
                 profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
                 newStreak, newLongest, today,
-                profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false
+                profile.unlockedBadges(), Map.of(), profile.processedEventIds(), true, false,
+                profile.actionCounts(), profile.badgeProgress()
         );
     }
 
@@ -237,10 +389,13 @@ public class ActivityService {
 
         boolean changed = false;
         for (BadgeRule rule : badgeRules) {
-            Optional<Badge> optBadge = rule.evaluate(profile, clock);
-            if (optBadge.isPresent() && !existingBadgeIds.contains(optBadge.get().id())) {
-                newBadges.add(optBadge.get());
-                changed = true;
+            List<Badge> candidates = rule.evaluateAll(profile, clock);
+            for (Badge candidate : candidates) {
+                if (!existingBadgeIds.contains(candidate.id())) {
+                    newBadges.add(candidate);
+                    existingBadgeIds.add(candidate.id());
+                    changed = true;
+                }
             }
         }
 
@@ -250,7 +405,8 @@ public class ActivityService {
                 profile.userId(), profile.displayName(), profile.currentXp(), profile.currentLevel(),
                 profile.currentStreakDays(), profile.longestStreakDays(), profile.lastActiveDate(),
                 newBadges, profile.dailyXp(), profile.processedEventIds(),
-                profile.studiedToday(), profile.streakAtRisk()
+                profile.studiedToday(), profile.streakAtRisk(),
+                profile.actionCounts(), profile.badgeProgress()
         );
     }
 }

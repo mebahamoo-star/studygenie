@@ -2,14 +2,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  AlertTriangle,
   BookOpen,
   CheckCircle2,
   Flame,
   Loader2,
   Lock,
   Plus,
-  Upload,
   XCircle,
 } from "lucide-react";
 import { Card, PageTitle } from "@/components/AppShell";
@@ -18,15 +16,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { pageHead } from "@/lib/head";
+import { fetchApi } from "@/lib/api/client";
 import { browseService, studyService } from "@/lib/api/services";
-import type { ClientQuizQuestion, Course, QuizQuestionResult } from "@/lib/api/types";
+import type { ClientQuizQuestion, Course, QuizQuestionResult, Topic } from "@/lib/api/types";
 import { useApp } from "@/lib/app-state";
 import {
   hasUserEnrolledCourses,
-  hasUserUploadedMaterial,
+  isCourseMaterialUploaded,
   getUserCourses,
   getUserStoragePrefix,
   getActiveCourse,
+  saveActiveCourse,
   saveQuizScore,
   getQuizScores,
   getLastQuizScore,
@@ -163,10 +163,11 @@ function Quiz() {
   const questionDurationsRef = useRef<number[]>([]);
 
   const [hasCourses, setHasCourses] = useState<boolean | null>(null);
-  const [hasMaterial, setHasMaterial] = useState<boolean | null>(null);
   const [loadingQuiz, setLoadingQuiz] = useState<boolean>(true);
+  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState<boolean>(false);
   const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>("");
+  const [courseTopics, setCourseTopics] = useState<Topic[]>([]);
   const [courseQuizzes, setCourseQuizzes] = useState<CourseQuizOption[]>([]);
   const [kitId, setKitId] = useState<string | null>(null);
   const [kitLang, setKitLang] = useState<string>(lang);
@@ -185,6 +186,7 @@ function Quiz() {
   const [pastScores, setPastScores] = useState<SavedQuizScore[]>([]);
   const [lastSavedScore, setLastSavedScore] = useState<SavedQuizScore | null>(null);
   const isFinishingRef = useRef(false);
+  const courseLoadSeqRef = useRef(0);
 
   const handleSelectMode = useCallback((nextMode: QuizMode) => {
     setQuizMode(nextMode);
@@ -238,6 +240,7 @@ function Quiz() {
 
   const loadQuizForCourse = useCallback(
     async (courseObj: Course | null, seededKitId?: string | null) => {
+      const seq = ++courseLoadSeqRef.current;
       const prefix = getUserStoragePrefix();
       const targetCourseId = courseObj?.id ? String(courseObj.id) : "";
       const options: CourseQuizOption[] = [];
@@ -246,6 +249,18 @@ function Quiz() {
         targetCourseId &&
         !targetCourseId.startsWith("c-") &&
         !targetCourseId.startsWith("course-");
+
+      let resolvedTopics: Topic[] = Array.isArray(courseObj?.topics) ? courseObj.topics : [];
+      if (isRealCourseId && resolvedTopics.length === 0) {
+        try {
+          const fetched = await browseService.getCourseTopics(targetCourseId);
+          if (Array.isArray(fetched) && fetched.length > 0) {
+            resolvedTopics = fetched;
+          }
+        } catch {}
+      }
+      if (seq !== courseLoadSeqRef.current) return;
+      setCourseTopics(resolvedTopics);
 
       if (isRealCourseId) {
         try {
@@ -275,6 +290,8 @@ function Quiz() {
         } catch {}
       }
 
+      if (seq !== courseLoadSeqRef.current) return;
+
       // Per-course saved quiz metadata fallback
       if (options.length === 0 && targetCourseId) {
         try {
@@ -303,6 +320,8 @@ function Quiz() {
         } catch {}
       }
 
+      if (seq !== courseLoadSeqRef.current) return;
+
       // Backward-compatible single kit fallback when no per-course kits are stored
       if (options.length === 0) {
         const savedKit =
@@ -330,6 +349,8 @@ function Quiz() {
           } catch {}
         }
       }
+
+      if (seq !== courseLoadSeqRef.current) return;
 
       setCourseQuizzes(options);
       if (options.length > 0) {
@@ -361,9 +382,7 @@ function Quiz() {
   useEffect(() => {
     const enrolledCourses = getUserCourses();
     const enrolled = hasUserEnrolledCourses();
-    const uploaded = hasUserUploadedMaterial();
     setHasCourses(enrolled);
-    setHasMaterial(uploaded);
     setPastScores(getQuizScores());
     setLastSavedScore(getLastQuizScore());
 
@@ -386,13 +405,19 @@ function Quiz() {
       enrolledCourses[0] ||
       null;
 
+    if (enrolledCourses.length > 0) {
+      setCourses(enrolledCourses);
+    }
+    if (localMatched?.id) {
+      setSelectedCourseId(String(localMatched.id));
+      setCourseTopics(Array.isArray(localMatched.topics) ? localMatched.topics : []);
+    }
+
     let seededKitId: string | null = null;
     if (localMatched?.id) {
       const cached = readCachedCourseQuiz(String(localMatched.id), localMatched.name);
       if (cached) {
         seededKitId = cached.kitId;
-        setCourses(enrolledCourses);
-        setSelectedCourseId(String(localMatched.id));
         setCourseQuizzes([cached]);
         setKitId(cached.kitId.startsWith("local-") ? null : cached.kitId);
         if (cached.language === "ar" || cached.language === "en") {
@@ -414,6 +439,9 @@ function Quiz() {
           }
         } catch {}
         setCourses(list);
+        if (list.length > 0) {
+          setHasCourses(true);
+        }
 
         const preferredCourseId =
           localStorage.getItem(`sg-${prefix}-selected-quiz-course-id`) ||
@@ -434,6 +462,32 @@ function Quiz() {
 
     init();
   }, [loadQuizForCourse, resetSessionState]);
+
+  // Keep courses and quiz history in sync when new courses or quiz scores are added
+  useEffect(() => {
+    const syncCoursesAndScores = () => {
+      const updatedCourses = getUserCourses();
+      if (updatedCourses.length > 0) {
+        setCourses(updatedCourses);
+        setHasCourses(true);
+        setSelectedCourseId((prev) => {
+          if (prev && updatedCourses.some((c) => String(c.id) === prev)) return prev;
+          return String(updatedCourses[0]!.id);
+        });
+      }
+      setPastScores(getQuizScores());
+      setLastSavedScore(getLastQuizScore());
+    };
+
+    window.addEventListener("sg-courses-updated", syncCoursesAndScores);
+    window.addEventListener("sg-quiz-scores-updated", syncCoursesAndScores);
+    window.addEventListener("storage", syncCoursesAndScores);
+    return () => {
+      window.removeEventListener("sg-courses-updated", syncCoursesAndScores);
+      window.removeEventListener("sg-quiz-scores-updated", syncCoursesAndScores);
+      window.removeEventListener("storage", syncCoursesAndScores);
+    };
+  }, []);
 
   const handleSelectQuizKit = (opt: CourseQuizOption) => {
     const serverId = opt.kitId && !opt.kitId.startsWith("local-") ? opt.kitId : null;
@@ -793,12 +847,37 @@ function Quiz() {
   const courseTheme = useMemo(() => getCourseTheme(activeCourseName), [activeCourseName]);
   const CourseIcon = courseTheme.Icon;
 
+  const courseHasContent = useMemo(
+    () => isCourseMaterialUploaded(selectedCourseObj) || courseTopics.length > 0,
+    [selectedCourseObj, courseTopics.length]
+  );
+
+  const activeChapterLabel = useMemo(() => {
+    const activeKit = courseQuizzes.find((oq) => oq.kitId === kitId) || courseQuizzes[0];
+    if (activeKit?.label) return activeKit.label;
+    if (courseTopics[0]?.name) return courseTopics[0].name;
+    if (selectedCourseObj?.topics?.[0]?.name) return selectedCourseObj.topics[0].name;
+    return "Chapter review";
+  }, [courseQuizzes, kitId, courseTopics, selectedCourseObj]);
+
+  const filteredPastScores = useMemo(() => {
+    if (!selectedCourseObj?.name) return [];
+    const targetName = selectedCourseObj.name.trim().toLowerCase();
+    return pastScores.filter(
+      (ps) => (ps.courseName || "").trim().toLowerCase() === targetName
+    );
+  }, [pastScores, selectedCourseObj?.name]);
+
   const handleSelectCourse = useCallback(
     async (nextId: string) => {
       setSelectedCourseId(nextId);
       const prefix = getUserStoragePrefix();
       localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, nextId);
       const nextCourse = courses.find((c) => String(c.id) === nextId) || null;
+      if (nextCourse) {
+        saveActiveCourse(nextCourse);
+      }
+      setCourseTopics(Array.isArray(nextCourse?.topics) ? nextCourse.topics : []);
       const cached = readCachedCourseQuiz(nextId, nextCourse?.name);
       if (cached) {
         setCourseQuizzes([cached]);
@@ -811,6 +890,9 @@ function Quiz() {
         setLoadingQuiz(false);
         await loadQuizForCourse(nextCourse, cached.kitId);
       } else {
+        setCourseQuizzes([]);
+        setKitId(null);
+        setAllQuizQuestions([]);
         setLoadingQuiz(true);
         resetSessionState([], false);
         try {
@@ -822,6 +904,133 @@ function Quiz() {
     },
     [courses, loadQuizForCourse, resetSessionState]
   );
+
+  const handleGenerateQuiz = useCallback(async () => {
+    if (!selectedCourseObj || isGeneratingQuiz) return;
+    setIsGeneratingQuiz(true);
+    try {
+      let topicsToUse: Topic[] =
+        courseTopics.length > 0
+          ? courseTopics
+          : Array.isArray(selectedCourseObj.topics)
+          ? selectedCourseObj.topics
+          : [];
+
+      const targetCourseId = String(selectedCourseObj.id);
+      const isRealCourseId =
+        targetCourseId &&
+        !targetCourseId.startsWith("c-") &&
+        !targetCourseId.startsWith("course-");
+
+      if (topicsToUse.length === 0 && isRealCourseId) {
+        try {
+          const fetched = await browseService.getCourseTopics(targetCourseId);
+          if (Array.isArray(fetched) && fetched.length > 0) {
+            topicsToUse = fetched;
+            setCourseTopics(fetched);
+          }
+        } catch {}
+      }
+
+      if (topicsToUse.length === 0) {
+        toast.error("Please add chapters or syllabus material in My Courses first.");
+        return;
+      }
+
+      const hasArabic =
+        /[\u0600-\u06FF]/.test(selectedCourseObj.name || "") ||
+        topicsToUse.some((t) => /[\u0600-\u06FF]/.test(t.name || ""));
+      const chapterLang = hasArabic ? "ar" : "en";
+
+      const payload = {
+        course_id: typeof selectedCourseObj.id === "number" ? selectedCourseObj.id : undefined,
+        course_name: selectedCourseObj.name,
+        language: chapterLang,
+        quiz_type: "MIXED",
+        topics: topicsToUse.map((t, idx) => ({
+          ref: String(t.id || idx + 1),
+          chapter_title: t.name,
+          subtopics:
+            Array.isArray((t as any).subtopics) && (t as any).subtopics.length > 0
+              ? (t as any).subtopics.map((s: any) => (typeof s === "object" && s?.title ? s.title : String(s)))
+              : [t.name],
+          source_excerpt: (t as any).contentExcerpt || undefined,
+          is_heavily_tested: false,
+          is_hard: false,
+        })),
+        flashcards_per_topic: 2,
+        questions_per_topic: Math.min(6, Math.max(3, Math.ceil(12 / topicsToUse.length))),
+      };
+
+      const res = await fetchApi<any>("/api/v1/study-kits/generate", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      const generatedKitId: string | null = res?.data?.id || res?.data?.kitId || null;
+      const generatedQuestions: QuestionItem[] = [];
+      if (Array.isArray(res?.data?.topics)) {
+        res.data.topics.forEach((tk: any) => {
+          (tk.quiz || []).forEach((q: any, qIdx: number) => {
+            const qType = (q.type || "MCQ").toUpperCase();
+            const options =
+              qType === "TRUE_FALSE"
+                ? ["True", "False"]
+                : qType === "SHORT_ANSWER"
+                ? []
+                : q.options || [];
+            generatedQuestions.push({
+              id: q.questionId || `q-${Date.now()}-${qIdx}`,
+              type: qType,
+              q: q.question || q.q,
+              options,
+              chapter: tk.chapterTitle || tk.ref || selectedCourseObj.name,
+            });
+          });
+        });
+      }
+
+      if (generatedQuestions.length === 0) {
+        toast.error("Could not generate quiz questions from the course syllabus. Please try again.");
+        return;
+      }
+
+      const prefix = getUserStoragePrefix();
+      const chapterTitle = topicsToUse.map((t) => t.name).join(", ");
+      const option: CourseQuizOption = {
+        kitId: generatedKitId || `local-${targetCourseId}`,
+        label: chapterTitle || selectedCourseObj.name,
+        language: chapterLang,
+        questions: generatedQuestions,
+      };
+
+      localStorage.setItem(
+        `sg-${prefix}-course-quiz-${targetCourseId}`,
+        JSON.stringify({
+          kitId: generatedKitId,
+          courseId: selectedCourseObj.id,
+          courseName: selectedCourseObj.name,
+          chapterTitle,
+          language: chapterLang,
+          questions: generatedQuestions,
+        })
+      );
+      if (generatedKitId) {
+        localStorage.setItem(`sg-${prefix}-course-kit-${targetCourseId}`, generatedKitId);
+      }
+
+      setCourseQuizzes([option]);
+      setKitId(generatedKitId);
+      setKitLang(chapterLang);
+      setAllQuizQuestions(generatedQuestions);
+      resetSessionState(generatedQuestions, false, "intro");
+      toast.success(`Generated ${generatedQuestions.length} quiz questions! ✨`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to generate quiz. Please try again.");
+    } finally {
+      setIsGeneratingQuiz(false);
+    }
+  }, [selectedCourseObj, isGeneratingQuiz, courseTopics, resetSessionState]);
 
   const daysUntilExam = useMemo(() => {
     const rawDate = (selectedCourseObj as { examDate?: string } | null)?.examDate;
@@ -840,6 +1049,7 @@ function Quiz() {
 
   const estimatedMinutes = useMemo(() => {
     if (quizMode === "timed") return timedDuration;
+    if (questions.length === 0) return 5;
     return Math.max(1, Math.ceil((questions.length * 35) / 60));
   }, [questions.length, quizMode, timedDuration]);
 
@@ -871,151 +1081,12 @@ function Quiz() {
     );
   }
 
-  if (hasMaterial === false) {
-    return (
-      <div className="mx-auto max-w-xl">
-        <PageTitle title="Quiz" sub="Active Recall Practice" />
-        <Card className="flex flex-col items-center justify-center py-16 px-6 text-center border-amber-500/40 bg-gradient-to-b from-amber-500/5 to-transparent shadow-soft">
-          <div className="mb-4 grid h-16 w-16 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
-            <AlertTriangle className="h-8 w-8" />
-          </div>
-          <h2 className="text-xl font-bold text-foreground">Course Syllabus Required</h2>
-          <p className="mt-2 max-w-md text-xs text-muted-foreground leading-relaxed">
-            Practice quizzes cannot be generated without syllabus material. Please upload your course syllabus or slide decks to automatically extract chapters and unlock practice quizzes.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <Button variant="magic" size="default" asChild className="gap-2 font-bold shadow-soft">
-              <Link to="/courses">
-                <Upload className="h-4 w-4" /> Upload Course Material
-              </Link>
-            </Button>
-            <Button variant="outline" size="default" asChild>
-              <Link to="/dashboard">Back to Dashboard</Link>
-            </Button>
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  const courseSwitcher = courses.length > 0 && (
-    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-card/70 p-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground px-1">
-        <BookOpen className="h-3.5 w-3.5 text-primary" />
-        <span>Course:</span>
-      </div>
-      <select
-        aria-label="Select quiz course"
-        value={selectedCourseId}
-        onChange={(e) => handleSelectCourse(e.target.value)}
-        className="rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40"
-      >
-        {courses.map((c) => (
-          <option key={c.id} value={String(c.id)}>
-            {c.name}
-          </option>
-        ))}
-      </select>
-
-      {courseQuizzes.length > 1 && (
-        <select
-          aria-label="Select chapter quiz"
-          value={kitId || ""}
-          onChange={(e) => {
-            const chosen = courseQuizzes.find((oq) => oq.kitId === e.target.value);
-            if (chosen) handleSelectQuizKit(chosen);
-          }}
-          className="rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/40"
-        >
-          {courseQuizzes.map((oq) => (
-            <option key={oq.kitId} value={oq.kitId}>
-              {oq.label} ({oq.questions.length} Qs)
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
-  );
-
-  if (loadingQuiz && (!questions || questions.length === 0)) {
-    return (
-      <div className="mx-auto max-w-xl" data-testid="quiz-loading-screen">
-        <PageTitle title="Quiz" sub="Active Recall Practice" />
-        {courseSwitcher}
-        <Card className="flex flex-col items-center justify-center py-16 text-center">
-          <Loader2 className="mb-4 h-8 w-8 animate-spin text-primary" />
-          <h2 className="text-lg font-semibold text-foreground">Loading Quiz...</h2>
-          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-            Preparing your latest course questions.
-          </p>
-        </Card>
-      </div>
-    );
-  }
-
-  if (!questions || questions.length === 0) {
-    return (
-      <div className="mx-auto max-w-xl">
-        <PageTitle title="Quiz" sub="Active Recall Practice" />
-        {courseSwitcher}
-        <Card className="flex flex-col items-center py-10 text-center">
-          <Genie pose="mid" className="mb-4 h-24 w-24" />
-          <h2 className="text-xl font-semibold text-foreground">
-            {pastScores.length > 0 ? "Saved Quiz History" : "No active quizzes for this course"}
-          </h2>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-            {pastScores.length > 0
-              ? `You have completed and saved ${pastScores.length} quizzes. Select a course or generate a new chapter quiz!`
-              : "Once you generate a quiz from a course's chapters, it will appear here scoped to that course."}
-          </p>
-
-          {pastScores.length > 0 && (
-            <div className="mt-6 w-full rounded-xl border border-border bg-card/60 p-4 text-left">
-              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
-                <span>Completed Quiz Scores</span>
-                <span>{pastScores.length} Saved</span>
-              </div>
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {pastScores.map((ps, idx) => (
-                  <div
-                    key={ps.id || idx}
-                    className="flex items-center justify-between rounded-lg bg-muted/40 px-3 py-2.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-foreground">{ps.courseName || "Practice Quiz"}</span>
-                      <span className="ml-2 text-[10px] text-muted-foreground">
-                        {new Date(ps.date).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-primary">
-                        {ps.score}/{ps.total} ({ps.percentage}%)
-                      </span>
-                      <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-bold text-gold">
-                        +{ps.xpAwarded} XP
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <Button variant="magic" className="mt-6" asChild>
-            <Link to="/courses">
-              <Plus className="mr-2 h-4 w-4" /> Practice from Courses
-            </Link>
-          </Button>
-        </Card>
-      </div>
-    );
-  }
-
-  if (quizPhase === "intro") {
+  if (quizPhase === "intro" || loadingQuiz || !questions || questions.length === 0) {
     return (
       <QuizIntro
         userName={user?.fullName || "Scholar"}
         courseName={activeCourseName}
+        chapterLabel={activeChapterLabel}
         courses={courses}
         selectedCourseId={selectedCourseId}
         onChangeCourse={handleSelectCourse}
@@ -1028,6 +1099,21 @@ function Quiz() {
         mode={quizMode}
         duration={timedDuration}
         muted={muted}
+        isLoading={loadingQuiz}
+        courseHasContent={courseHasContent}
+        isGeneratingQuiz={isGeneratingQuiz}
+        onGenerateQuiz={handleGenerateQuiz}
+        courseQuizzes={courseQuizzes.map((oq) => ({
+          kitId: oq.kitId,
+          label: oq.label,
+          questionCount: oq.questions.length,
+        }))}
+        selectedKitId={kitId}
+        onSelectQuizKit={(nextKitId) => {
+          const chosen = courseQuizzes.find((oq) => oq.kitId === nextKitId);
+          if (chosen) handleSelectQuizKit(chosen);
+        }}
+        pastScores={filteredPastScores}
         onSelectMode={handleSelectMode}
         onSelectDuration={handleSelectDuration}
         onToggleMute={toggleMute}
@@ -1074,11 +1160,10 @@ function Quiz() {
         questions={questions}
         questionResults={questionResults}
         answers={answers}
-        pastScores={pastScores}
+        pastScores={filteredPastScores}
         kitLang={kitLang}
         muted={muted}
         onToggleMute={toggleMute}
-        courseSwitcher={courseSwitcher}
         onPlayClick={() => play("click")}
         onRetryWrong={(wrongQs) => {
           const mapped = questions.filter((item) =>

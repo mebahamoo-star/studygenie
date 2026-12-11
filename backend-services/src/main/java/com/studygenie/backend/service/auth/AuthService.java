@@ -284,10 +284,9 @@ public class AuthService {
     public UserSummary updateProfile(Long userId, UpdateProfileRequest request) {
         UserAccount user = requireActiveUser(userId);
         String trimmedName = request.fullName().trim();
-        if (trimmedName.equals(user.fullName())) {
-            return toUserSummary(user);
-        }
-        if (user.fullNameUpdatedAt() != null) {
+        boolean nameChanged = !trimmedName.equals(user.fullName());
+
+        if (nameChanged && user.fullNameUpdatedAt() != null) {
             Instant now = clock.instant();
             Instant availableAt = user.fullNameUpdatedAt().plus(java.time.Duration.ofDays(USERNAME_CHANGE_COOLDOWN_DAYS));
             if (now.isBefore(availableAt)) {
@@ -298,11 +297,27 @@ public class AuthService {
                 );
             }
         }
-        Instant updatedAt = clock.instant();
-        userStore.updateFullName(user.id(), trimmedName, updatedAt);
+
+        String nextName = user.fullName();
+        Instant nextNameUpdatedAt = user.fullNameUpdatedAt();
+        if (nameChanged) {
+            nextName = trimmedName;
+            nextNameUpdatedAt = clock.instant();
+            userStore.updateFullName(user.id(), nextName, nextNameUpdatedAt);
+        }
+
+        String nextCollege = user.college();
+        if (request.college() != null) {
+            String trimmedCollege = request.college().trim();
+            nextCollege = trimmedCollege.isEmpty() ? null : trimmedCollege;
+            if (!java.util.Objects.equals(nextCollege, user.college())) {
+                userStore.updateCollege(user.id(), nextCollege);
+            }
+        }
+
         return new UserSummary(
                 user.id(),
-                trimmedName,
+                nextName,
                 user.email(),
                 user.role().name(),
                 user.status().name(),
@@ -310,8 +325,9 @@ public class AuthService {
                 user.avatarUpdatedAt(),
                 user.universityId(),
                 user.universityName(),
-                updatedAt,
-                user.timezone()
+                nextNameUpdatedAt,
+                user.timezone(),
+                nextCollege
         );
     }
 
@@ -360,7 +376,8 @@ public class AuthService {
                 user.universityId(),
                 user.universityName(),
                 user.fullNameUpdatedAt(),
-                user.timezone()
+                user.timezone(),
+                user.college()
         );
     }
 
@@ -381,7 +398,8 @@ public class AuthService {
                 user.universityId(),
                 user.universityName(),
                 user.fullNameUpdatedAt(),
-                user.timezone()
+                user.timezone(),
+                user.college()
         );
     }
 

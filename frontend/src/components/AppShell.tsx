@@ -49,8 +49,6 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
-import { Button } from "@/components/ui/button";
-import { ExamWarningMascotModal } from "./ExamWarningMascotModal";
 
 const nav = [
   { to: "/dashboard", key: "nav.home", icon: Home, match: ["/dashboard"] },
@@ -116,7 +114,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
-  const [isExamWarningOpen, setIsExamWarningOpen] = useState(false);
   const { triggerPageWelcome } = useGenie();
 
   // Auto-greet only on the dashboard; on other pages Genie talks only when the user clicks it
@@ -360,18 +357,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* End Controls */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            {/* Temporary preview button for ExamWarningMascotModal */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="test-genie-btn"
-              onClick={() => setIsExamWarningOpen(true)}
-              className="h-9 rounded-xl border-amber-300 bg-amber-50 px-2.5 sm:px-3 text-xs font-bold text-amber-900 shadow-2xs hover:bg-amber-100 hover:text-amber-950"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-              <span>Test Genie</span>
-            </Button>
             {isBackendOnline !== null && (
               <span
                 className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -457,10 +442,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-clip">{children}</main>
         <MobileBottomNav />
         <PostExamManager />
-        <ExamWarningMascotModal
-          open={isExamWarningOpen}
-          onOpenChange={setIsExamWarningOpen}
-        />
       </SidebarInset>
     </SidebarProvider>
   );
