@@ -17,7 +17,6 @@ StudyGenie follows a microservices architecture with the following components:
 | Backend Services | Java Spring Boot | Stateless REST APIs, JWT authentication, business logic |
 | AI Engine | Python FastAPI | RAG pipeline for PDF ingestion and retrieval |
 | Frontend | React | Web/mobile client with heatmap schedule visualization |
-| Notification Pipeline | n8n | Event-driven notification workflows |
 | Infrastructure | Docker / Kubernetes | Containerization and orchestration |
 
 ## Repository Structure
@@ -27,7 +26,6 @@ studygenie/
 ├── backend-services/     # Spring Boot microservices (JWT auth, scheduling, core APIs)
 ├── ai-engine/             # Python FastAPI RAG pipeline for PDF processing
 ├── frontend/              # React web/mobile client
-├── n8n-workflows/         # n8n notification pipeline definitions
 ├── docs/                  # Thesis documentation and supporting artifacts
 ├── docker-compose.yml     # Local multi-service orchestration
 └── README.md
@@ -73,7 +71,8 @@ You can run the entire platform using Docker Compose.
 
 ### URLs
 - Backend API (Swagger): http://localhost:8080/swagger-ui.html
-- n8n Orchestrator: http://localhost:5678 (Login with credentials from `.env`)
+
+*Note: Spring Boot calls the FastAPI AI Engine directly. Daily reminders are not implemented yet.*
 
 ### Smoke Test
 After starting the containers, run the smoke test to verify health and end-to-end functionality:
@@ -82,7 +81,7 @@ bash scripts/smoke-test.sh
 ```
 
 ### Resetting Volumes
-If you need to wipe the database and n8n data:
+If you need to wipe the database data:
 ```bash
 docker compose down -v
 ```
@@ -94,7 +93,7 @@ The Spring Boot backend refuses to start in non-`dev` profiles unless all requir
 - `DB_PASS`: PostgreSQL / Supabase database password.
 - `JWT_SECRET`: HMAC-SHA256 secret (must be at least 32 bytes).
 - `AI_INTERNAL_TOKEN`: Shared internal token between `backend-services` and `ai-engine` (at least 16 characters).
-- `INTERNAL_N8N_TOKEN`: Shared internal token for `/api/internal/**` n8n digest endpoints.
+- `INTERNAL_SERVICE_TOKEN`: Shared internal token for `/api/internal/**` internal service endpoints.
 - `CORS_ALLOWED_ORIGINS`: Comma-separated allow-list of frontend origins (defaults to `http://localhost:3000,http://localhost:5173` in local dev).
 
 ### Bootstrapping the First Admin Account
