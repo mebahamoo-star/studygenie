@@ -90,11 +90,11 @@ public record GamificationProfile(
             boolean studiedToday,
             boolean streakAtRisk,
             StreakState streakState,
-            int daysUntilLost
+            Instant expiresAt
     ) {
         this(userId, displayName, currentXp, currentLevel, currentStreakDays, longestStreakDays,
                 lastActiveDate, unlockedBadges, dailyXp, processedEventIds, studiedToday, streakAtRisk,
-                Map.of(), List.of(), streakState, daysUntilLost);
+                Map.of(), List.of(), streakState, expiresAt);
     }
 
     public GamificationProfile withBadgesAndProgress(List<Badge> badges, List<BadgeCategoryProgress> progress) {
@@ -114,7 +114,7 @@ public record GamificationProfile(
                 actionCounts,
                 progress,
                 streakState,
-                daysUntilLost
+                expiresAt
         );
     }
 
@@ -135,7 +135,7 @@ public record GamificationProfile(
                 counts,
                 badgeProgress,
                 streakState,
-                daysUntilLost
+                expiresAt
         );
     }
 

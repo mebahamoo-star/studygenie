@@ -257,7 +257,9 @@ public class JpaGamificationStore implements GamificationStore {
                 false,
                 false,
                 actionCounts,
-                List.of()
+                List.of(),
+                student.getStreakCount() > 0 ? com.studygenie.backend.enums.StreakState.NORMAL : com.studygenie.backend.enums.StreakState.NONE,
+                null
         );
     }
 
