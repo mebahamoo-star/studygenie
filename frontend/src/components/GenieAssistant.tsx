@@ -47,7 +47,7 @@ export function GenieAssistant() {
     return () => clearInterval(interval);
   }, [message?.text]);
 
-  if (!message) return null;
+  if (path.startsWith("/admin") || !message) return null;
 
   const typeConfig: Record<
     string,
@@ -260,7 +260,13 @@ export function GenieFloatButton() {
   if (message) return null;
 
   // On auth pages (login, signup, forgot-password), AuthGeniePresenter handles onboarding
-  if (path === "/login" || path === "/signup" || path === "/forgot-password") {
+  // On admin pages (/admin/**), hide the student floating Genie assistant
+  if (
+    path.startsWith("/admin") ||
+    path === "/login" ||
+    path === "/signup" ||
+    path === "/forgot-password"
+  ) {
     return null;
   }
 

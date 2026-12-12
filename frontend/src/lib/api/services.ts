@@ -3,10 +3,12 @@ import { fetchApi, getApiBaseUrl, clearAuthSession, getStoredRefreshToken, saveA
 import type {
   AccountStatus,
   AdminAuditLogDto,
+  AdminChatReportDto,
   AdminCollegeDto,
   AdminCourseDto,
   AdminOverviewDto,
   AdminPageResponse,
+  AdminReportCountsDto,
   AdminReportDto,
   AdminTopicDto,
   AdminUniversityDto,
@@ -1283,6 +1285,11 @@ export const adminService = {
     return res.data!;
   },
 
+  async getReportCounts(): Promise<AdminReportCountsDto> {
+    const res = await fetchApi<AdminReportCountsDto>("/api/admin/reports/counts");
+    return res.data!;
+  },
+
   async getReports(
     params: {
       status?: string;
@@ -1309,6 +1316,88 @@ export const adminService = {
     payload: { status?: string; adminNote?: string },
   ): Promise<AdminReportDto> {
     const res = await fetchApi<AdminReportDto>(`/api/admin/reports/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async getChatReports(
+    params: {
+      status?: string;
+      reason?: string;
+      courseId?: number;
+      search?: string;
+      page?: number;
+      size?: number;
+    } = {},
+  ): Promise<AdminPageResponse<AdminChatReportDto>> {
+    const res = await fetchApi<AdminPageResponse<AdminChatReportDto>>(
+      `/api/admin/chat-reports${buildQuery(params)}`,
+    );
+    return res.data!;
+  },
+
+  async getChatReport(id: number): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/chat-reports/${id}`);
+    return res.data!;
+  },
+
+  async updateChatReport(
+    id: number,
+    payload: { status?: string; adminNote?: string },
+  ): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/chat-reports/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async deleteReportedChatMessage(id: number): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/chat-reports/${id}/delete-message`, {
+      method: "POST",
+    });
+    return res.data!;
+  },
+
+  async muteReportedChatAuthor(
+    id: number,
+    payload: { durationMinutes?: number; reason?: string } = {},
+  ): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/chat-reports/${id}/mute-author`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async getGenieReports(
+    params: {
+      status?: string;
+      reason?: string;
+      courseId?: number;
+      search?: string;
+      page?: number;
+      size?: number;
+    } = {},
+  ): Promise<AdminPageResponse<AdminChatReportDto>> {
+    const res = await fetchApi<AdminPageResponse<AdminChatReportDto>>(
+      `/api/admin/genie-reports${buildQuery(params)}`,
+    );
+    return res.data!;
+  },
+
+  async getGenieReport(id: number): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/genie-reports/${id}`);
+    return res.data!;
+  },
+
+  async updateGenieReport(
+    id: number,
+    payload: { status?: string; adminNote?: string },
+  ): Promise<AdminChatReportDto> {
+    const res = await fetchApi<AdminChatReportDto>(`/api/admin/genie-reports/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     });

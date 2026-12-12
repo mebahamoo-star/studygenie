@@ -2,9 +2,12 @@ package com.studygenie.backend.service.admin;
 
 import com.studygenie.backend.dto.admin.*;
 import com.studygenie.backend.dto.auth.ForgotPasswordRequest;
+import com.studygenie.backend.dto.chat.ChatMuteDto;
+import com.studygenie.backend.dto.chat.ChatMuteRequest;
 import com.studygenie.backend.dto.syllabus.TopicDto;
 import com.studygenie.backend.entity.*;
 import com.studygenie.backend.entity.enums.AccountStatus;
+import com.studygenie.backend.entity.enums.ChatMessageType;
 import com.studygenie.backend.entity.enums.CourseStatus;
 import com.studygenie.backend.entity.enums.Role;
 import com.studygenie.backend.exception.BadRequestException;
@@ -14,6 +17,7 @@ import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.auth.AuthService;
 import com.studygenie.backend.service.auth.RefreshTokenStore;
 import com.studygenie.backend.service.browse.CourseService;
+import com.studygenie.backend.service.chat.CourseChatService;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.Page;
@@ -44,7 +48,12 @@ public class AdminManagementService {
     private final PlanTaskRepository planTaskRepository;
     private final ExamRepository examRepository;
     private final CourseReportRepository courseReportRepository;
+    private final ChatReportRepository chatReportRepository;
+    private final GenieWrongAnswerReportRepository genieWrongAnswerReportRepository;
+    private final ChatMessageRepository chatMessageRepository;
+    private final ChatMuteRepository chatMuteRepository;
     private final CourseService courseService;
+    private final CourseChatService courseChatService;
     private final AdminAccountGuardService accountGuardService;
     private final AdminAuditService auditService;
     private final AuthService authService;
@@ -61,7 +70,12 @@ public class AdminManagementService {
             PlanTaskRepository planTaskRepository,
             ExamRepository examRepository,
             CourseReportRepository courseReportRepository,
+            ChatReportRepository chatReportRepository,
+            GenieWrongAnswerReportRepository genieWrongAnswerReportRepository,
+            ChatMessageRepository chatMessageRepository,
+            ChatMuteRepository chatMuteRepository,
             CourseService courseService,
+            CourseChatService courseChatService,
             AdminAccountGuardService accountGuardService,
             AdminAuditService auditService,
             AuthService authService,
@@ -76,7 +90,12 @@ public class AdminManagementService {
         this.planTaskRepository = planTaskRepository;
         this.examRepository = examRepository;
         this.courseReportRepository = courseReportRepository;
+        this.chatReportRepository = chatReportRepository;
+        this.genieWrongAnswerReportRepository = genieWrongAnswerReportRepository;
+        this.chatMessageRepository = chatMessageRepository;
+        this.chatMuteRepository = chatMuteRepository;
         this.courseService = courseService;
+        this.courseChatService = courseChatService;
         this.accountGuardService = accountGuardService;
         this.auditService = auditService;
         this.authService = authService;
@@ -105,6 +124,8 @@ public class AdminManagementService {
         long enrolledCount = studentRepository.countAllEnrollments();
         long uploadsToday = syllabusRepository.countByCreatedAtGreaterThanEqual(startOfToday);
         long openReports = courseReportRepository.countByStatusIn(OPEN_REPORT_STATUSES);
+        long openChatReports = chatReportRepository.countDistinctMessageIdByStatusIn(OPEN_REPORT_STATUSES);
+        long openGenieReports = genieWrongAnswerReportRepository.countDistinctMessageIdByStatusIn(OPEN_REPORT_STATUSES);
         long failedAnalyses = courseRepository.countByStatusAndDeletedAtIsNull(CourseStatus.FAILED);
 
         List<Student> recentSignups = studentRepository.findByCreatedAtGreaterThanEqual(startOf14d);
@@ -137,6 +158,8 @@ public class AdminManagementService {
                 enrolledCount,
                 uploadsToday,
                 openReports,
+                openChatReports,
+                openGenieReports,
                 failedAnalyses,
                 dailySignups,
                 dailyActivity
@@ -237,6 +260,480 @@ public class AdminManagementService {
 
         auditService.record(actor, "UPDATE_REPORT", "COURSE_REPORT", id, before, after, httpReq);
         return after;
+    }
+
+    // =========================================================================
+    // 2B. CHAT & GENIE REPORTS (Grouped by messageId)
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public AdminReportCountsDto getReportCounts() {
+        return new AdminReportCountsDto(
+                courseReportRepository.countByStatusIn(OPEN_REPORT_STATUSES),
+                chatReportRepository.countDistinctMessageIdByStatusIn(OPEN_REPORT_STATUSES),
+                genieWrongAnswerReportRepository.countDistinctMessageIdByStatusIn(OPEN_REPORT_STATUSES)
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public AdminPageResponse<AdminChatReportDto> getChatReports(
+            String status,
+            String reason,
+            Long courseId,
+            String search,
+            int page,
+            int size) {
+        List<ChatReport> matching = chatReportRepository.findAll(
+                buildMessageReportSpec(status, reason, courseId, search),
+                Sort.by(Sort.Direction.DESC, "createdAt", "id")
+        );
+        return paginateGroupedMessageReports(
+                matching,
+                ChatReport::getMessageId,
+                msgId -> chatReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(msgId),
+                (rep, group) -> toChatReportDto(rep, group),
+                page,
+                size
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public AdminChatReportDto getChatReport(Long id) {
+        ChatReport report = chatReportRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chat report not found with id: " + id));
+        List<ChatReport> group = chatReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(report.getMessageId());
+        return toChatReportDto(report, group);
+    }
+
+    @Transactional
+    public AdminChatReportDto updateChatReport(
+            AuthenticatedUser actor,
+            Long id,
+            AdminUpdateReportRequest req,
+            HttpServletRequest httpReq) {
+        ChatReport target = chatReportRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chat report not found with id: " + id));
+        List<ChatReport> group = chatReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(target.getMessageId());
+        AdminChatReportDto before = toChatReportDto(target, group);
+
+        String normalizedStatus = validateOptionalReportStatus(req.status());
+        LocalDateTime now = LocalDateTime.now();
+        for (ChatReport r : group) {
+            applyReportStatusAndNote(r, normalizedStatus, req.adminNote(), actor, now);
+        }
+        chatReportRepository.saveAllAndFlush(group);
+
+        ChatReport updatedTarget = chatReportRepository.findById(id).orElse(target);
+        List<ChatReport> updatedGroup = chatReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(updatedTarget.getMessageId());
+        AdminChatReportDto after = toChatReportDto(updatedTarget, updatedGroup);
+
+        auditService.record(actor, "UPDATE_CHAT_REPORT", "CHAT_REPORT", id, before, after, httpReq);
+        return after;
+    }
+
+    @Transactional
+    public AdminChatReportDto deleteReportedChatMessage(
+            AuthenticatedUser actor,
+            Long reportId,
+            HttpServletRequest httpReq) {
+        ChatReport report = chatReportRepository.findById(reportId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chat report not found with id: " + reportId));
+        ChatMessage msg = chatMessageRepository.findById(report.getMessageId())
+                .orElseThrow(() -> new ResourceNotFoundException("Reported message not found with id: " + report.getMessageId()));
+
+        boolean wasDeleted = msg.isDeleted();
+        if (!wasDeleted) {
+            courseChatService.deleteMessage(report.getCourseId(), report.getMessageId(), actor);
+        }
+
+        auditService.record(
+                actor,
+                "DELETE_REPORTED_CHAT_MESSAGE",
+                "CHAT_MESSAGE",
+                report.getMessageId(),
+                Map.of("reportId", reportId, "courseId", report.getCourseId(), "messageId", report.getMessageId(), "deleted", wasDeleted),
+                Map.of("reportId", reportId, "courseId", report.getCourseId(), "messageId", report.getMessageId(), "deleted", true),
+                httpReq
+        );
+
+        return getChatReport(reportId);
+    }
+
+    @Transactional
+    public AdminChatReportDto muteReportedChatAuthor(
+            AuthenticatedUser actor,
+            Long reportId,
+            AdminMuteChatAuthorRequest req,
+            HttpServletRequest httpReq) {
+        ChatReport report = chatReportRepository.findById(reportId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chat report not found with id: " + reportId));
+
+        Long authorId = report.getMessageAuthorId();
+        if (authorId == null) {
+            authorId = chatMessageRepository.findById(report.getMessageId())
+                    .map(ChatMessage::getSender)
+                    .map(Student::getId)
+                    .orElse(null);
+        }
+        if (authorId == null) {
+            throw new BadRequestException("Cannot mute author for a system or Genie message.");
+        }
+
+        Integer durationMinutes = req != null ? req.durationMinutes() : null;
+        String muteReason = req != null && req.reason() != null && !req.reason().isBlank()
+                ? req.reason().trim()
+                : "Moderated from chat report #" + reportId;
+
+        ChatMuteDto mute = courseChatService.muteStudent(
+                report.getCourseId(),
+                actor,
+                new ChatMuteRequest(authorId, muteReason, durationMinutes)
+        );
+
+        auditService.record(
+                actor,
+                "MUTE_REPORTED_CHAT_AUTHOR",
+                "CHAT_MUTE",
+                authorId,
+                null,
+                Map.of(
+                        "reportId", reportId,
+                        "courseId", report.getCourseId(),
+                        "studentId", authorId,
+                        "durationMinutes", durationMinutes != null ? durationMinutes : "PERMANENT",
+                        "reason", muteReason,
+                        "muteId", mute.id()
+                ),
+                httpReq
+        );
+
+        return getChatReport(reportId);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminPageResponse<AdminChatReportDto> getGenieReports(
+            String status,
+            String reason,
+            Long courseId,
+            String search,
+            int page,
+            int size) {
+        List<GenieWrongAnswerReport> matching = genieWrongAnswerReportRepository.findAll(
+                buildMessageReportSpec(status, reason, courseId, search),
+                Sort.by(Sort.Direction.DESC, "createdAt", "id")
+        );
+        return paginateGroupedMessageReports(
+                matching,
+                GenieWrongAnswerReport::getMessageId,
+                msgId -> genieWrongAnswerReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(msgId),
+                (rep, group) -> toGenieReportDto(rep, group),
+                page,
+                size
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public AdminChatReportDto getGenieReport(Long id) {
+        GenieWrongAnswerReport report = genieWrongAnswerReportRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Genie report not found with id: " + id));
+        List<GenieWrongAnswerReport> group = genieWrongAnswerReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(report.getMessageId());
+        return toGenieReportDto(report, group);
+    }
+
+    @Transactional
+    public AdminChatReportDto updateGenieReport(
+            AuthenticatedUser actor,
+            Long id,
+            AdminUpdateReportRequest req,
+            HttpServletRequest httpReq) {
+        GenieWrongAnswerReport target = genieWrongAnswerReportRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Genie report not found with id: " + id));
+        List<GenieWrongAnswerReport> group = genieWrongAnswerReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(target.getMessageId());
+        AdminChatReportDto before = toGenieReportDto(target, group);
+
+        String normalizedStatus = validateOptionalReportStatus(req.status());
+        LocalDateTime now = LocalDateTime.now();
+        for (GenieWrongAnswerReport r : group) {
+            applyReportStatusAndNote(r, normalizedStatus, req.adminNote(), actor, now);
+        }
+        genieWrongAnswerReportRepository.saveAllAndFlush(group);
+
+        GenieWrongAnswerReport updatedTarget = genieWrongAnswerReportRepository.findById(id).orElse(target);
+        List<GenieWrongAnswerReport> updatedGroup = genieWrongAnswerReportRepository.findByMessageIdOrderByCreatedAtDescIdDesc(updatedTarget.getMessageId());
+        AdminChatReportDto after = toGenieReportDto(updatedTarget, updatedGroup);
+
+        auditService.record(actor, "UPDATE_GENIE_REPORT", "GENIE_REPORT", id, before, after, httpReq);
+        return after;
+    }
+
+    private <T> Specification<T> buildMessageReportSpec(
+            String status,
+            String reason,
+            Long courseId,
+            String search) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (status != null && !status.isBlank()) {
+                predicates.add(cb.equal(cb.upper(root.get("status")), status.trim().toUpperCase(Locale.ROOT)));
+            }
+            if (reason != null && !reason.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("reason")), "%" + reason.trim().toLowerCase(Locale.ROOT) + "%"));
+            }
+            if (courseId != null) {
+                predicates.add(cb.equal(root.get("courseId"), courseId));
+            }
+            if (search != null && !search.isBlank()) {
+                String pattern = "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+                List<Long> matchingCourseIds = courseRepository.findAll().stream()
+                        .filter(c -> c.getName() != null && c.getName().toLowerCase(Locale.ROOT).contains(search.trim().toLowerCase(Locale.ROOT)))
+                        .map(Course::getId)
+                        .toList();
+                List<Predicate> searchOr = new ArrayList<>();
+                searchOr.add(cb.like(cb.lower(root.get("reason")), pattern));
+                searchOr.add(cb.like(cb.lower(root.get("details")), pattern));
+                searchOr.add(cb.like(cb.lower(root.get("messageContentSnapshot")), pattern));
+                searchOr.add(cb.like(cb.lower(root.get("messageAuthorName")), pattern));
+                if (!matchingCourseIds.isEmpty()) {
+                    searchOr.add(root.get("courseId").in(matchingCourseIds));
+                }
+                predicates.add(cb.or(searchOr.toArray(new Predicate[0])));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
+
+    private <T> AdminPageResponse<AdminChatReportDto> paginateGroupedMessageReports(
+            List<T> matching,
+            java.util.function.Function<T, Long> messageIdExtractor,
+            java.util.function.Function<Long, List<T>> groupLoader,
+            java.util.function.BiFunction<T, List<T>, AdminChatReportDto> mapper,
+            int page,
+            int size) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+
+        Map<Long, T> representativeByMessage = new LinkedHashMap<>();
+        for (T item : matching) {
+            representativeByMessage.putIfAbsent(messageIdExtractor.apply(item), item);
+        }
+
+        List<Map.Entry<Long, T>> entries = new ArrayList<>(representativeByMessage.entrySet());
+        long totalElements = entries.size();
+        int totalPages = totalElements == 0 ? 0 : (int) Math.ceil((double) totalElements / safeSize);
+        int fromIndex = Math.min(safePage * safeSize, entries.size());
+        int toIndex = Math.min(fromIndex + safeSize, entries.size());
+
+        List<AdminChatReportDto> items = entries.subList(fromIndex, toIndex).stream()
+                .map(entry -> {
+                    List<T> fullGroup = groupLoader.apply(entry.getKey());
+                    if (fullGroup.isEmpty()) {
+                        fullGroup = List.of(entry.getValue());
+                    }
+                    return mapper.apply(entry.getValue(), fullGroup);
+                })
+                .toList();
+
+        return new AdminPageResponse<>(items, safePage, safeSize, totalElements, totalPages);
+    }
+
+    private String validateOptionalReportStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_REPORT_STATUSES.contains(normalized)) {
+            throw new BadRequestException("Invalid report status. Must be one of: PENDING, IN_REVIEW, RESOLVED, REJECTED");
+        }
+        return normalized;
+    }
+
+    private void applyReportStatusAndNote(
+            ChatReport report,
+            String normalizedStatus,
+            String adminNote,
+            AuthenticatedUser actor,
+            LocalDateTime now) {
+        if (normalizedStatus != null) {
+            report.setStatus(normalizedStatus);
+            if ("RESOLVED".equals(normalizedStatus) || "REJECTED".equals(normalizedStatus)) {
+                report.setResolvedById(actor != null ? actor.id() : null);
+                report.setResolvedBy(actor != null ? actor.email() : "admin");
+                report.setResolvedAt(now);
+            } else {
+                report.setResolvedById(null);
+                report.setResolvedBy(null);
+                report.setResolvedAt(null);
+            }
+        }
+        if (adminNote != null) {
+            report.setAdminNote(adminNote.trim());
+        }
+        report.setUpdatedAt(now);
+    }
+
+    private void applyReportStatusAndNote(
+            GenieWrongAnswerReport report,
+            String normalizedStatus,
+            String adminNote,
+            AuthenticatedUser actor,
+            LocalDateTime now) {
+        if (normalizedStatus != null) {
+            report.setStatus(normalizedStatus);
+            if ("RESOLVED".equals(normalizedStatus) || "REJECTED".equals(normalizedStatus)) {
+                report.setResolvedById(actor != null ? actor.id() : null);
+                report.setResolvedBy(actor != null ? actor.email() : "admin");
+                report.setResolvedAt(now);
+            } else {
+                report.setResolvedById(null);
+                report.setResolvedBy(null);
+                report.setResolvedAt(null);
+            }
+        }
+        if (adminNote != null) {
+            report.setAdminNote(adminNote.trim());
+        }
+        report.setUpdatedAt(now);
+    }
+
+    private AdminChatReportDto toChatReportDto(ChatReport r, List<ChatReport> group) {
+        List<String> reasons = group.stream()
+                .map(ChatReport::getReason)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        return buildMessageReportDto(
+                r.getId(),
+                "CHAT",
+                r.getMessageId(),
+                r.getCourseId(),
+                r.getReporterId(),
+                r.getReason(),
+                r.getDetails(),
+                r.getStatus(),
+                r.getAdminNote(),
+                r.getResolvedById(),
+                r.getResolvedBy(),
+                r.getResolvedAt(),
+                r.getUpdatedAt(),
+                r.getCreatedAt(),
+                r.getMessageContentSnapshot(),
+                r.getMessageAuthorId(),
+                r.getMessageAuthorName(),
+                r.getMessageCreatedAt(),
+                group.size(),
+                reasons
+        );
+    }
+
+    private AdminChatReportDto toGenieReportDto(GenieWrongAnswerReport r, List<GenieWrongAnswerReport> group) {
+        List<String> reasons = group.stream()
+                .map(GenieWrongAnswerReport::getReason)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        return buildMessageReportDto(
+                r.getId(),
+                "GENIE",
+                r.getMessageId(),
+                r.getCourseId(),
+                r.getReporterId(),
+                r.getReason(),
+                r.getDetails(),
+                r.getStatus(),
+                r.getAdminNote(),
+                r.getResolvedById(),
+                r.getResolvedBy(),
+                r.getResolvedAt(),
+                r.getUpdatedAt(),
+                r.getCreatedAt(),
+                r.getMessageContentSnapshot(),
+                r.getMessageAuthorId(),
+                r.getMessageAuthorName(),
+                r.getMessageCreatedAt(),
+                group.size(),
+                reasons
+        );
+    }
+
+    private AdminChatReportDto buildMessageReportDto(
+            Long id,
+            String reportType,
+            Long messageId,
+            Long courseId,
+            Long reporterId,
+            String reason,
+            String details,
+            String status,
+            String adminNote,
+            Long resolvedById,
+            String resolvedBy,
+            LocalDateTime resolvedAt,
+            LocalDateTime updatedAt,
+            LocalDateTime createdAt,
+            String contentSnapshot,
+            Long authorId,
+            String authorName,
+            LocalDateTime messageCreatedAt,
+            long reportCount,
+            List<String> reasons) {
+        String courseName = courseId != null
+                ? courseRepository.findById(courseId).map(Course::getName).orElse("Course #" + courseId)
+                : null;
+        Student reporter = reporterId != null ? studentRepository.findById(reporterId).orElse(null) : null;
+        String reporterName = reporter != null ? reporter.getFullName() : ("Student #" + reporterId);
+        String reporterEmail = reporter != null ? reporter.getEmail() : null;
+
+        ChatMessage liveMessage = messageId != null ? chatMessageRepository.findById(messageId).orElse(null) : null;
+        boolean messageDeleted = liveMessage != null && liveMessage.isDeleted();
+
+        String resolvedContent = contentSnapshot != null ? contentSnapshot : (liveMessage != null ? liveMessage.getContent() : null);
+        Long resolvedAuthorId = authorId != null
+                ? authorId
+                : (liveMessage != null && liveMessage.getSender() != null ? liveMessage.getSender().getId() : null);
+        String resolvedAuthorName = authorName;
+        if (resolvedAuthorName == null && liveMessage != null) {
+            resolvedAuthorName = (liveMessage.getType() == ChatMessageType.BOT || liveMessage.getSender() == null)
+                    ? "Genie"
+                    : liveMessage.getSender().getFullName();
+        }
+        LocalDateTime resolvedMessageCreatedAt = messageCreatedAt != null
+                ? messageCreatedAt
+                : (liveMessage != null ? liveMessage.getCreatedAt() : null);
+
+        boolean authorMuted = false;
+        if (courseId != null && resolvedAuthorId != null) {
+            authorMuted = chatMuteRepository.findByCourseIdAndStudentId(courseId, resolvedAuthorId)
+                    .filter(m -> m.isActive(LocalDateTime.now()))
+                    .isPresent();
+        }
+
+        return new AdminChatReportDto(
+                id,
+                reportType,
+                messageId,
+                courseId,
+                courseName,
+                reporterId,
+                reporterName,
+                reporterEmail,
+                reason,
+                details,
+                status,
+                adminNote,
+                resolvedById,
+                resolvedBy,
+                resolvedAt,
+                updatedAt,
+                createdAt,
+                resolvedContent,
+                resolvedAuthorId,
+                resolvedAuthorName,
+                resolvedMessageCreatedAt,
+                messageDeleted,
+                authorMuted,
+                reportCount,
+                reasons
+        );
     }
 
     private AdminReportDto toReportDto(CourseReport r) {
@@ -689,6 +1186,8 @@ public class AdminManagementService {
         University uni = col != null ? col.getUniversity() : null;
         long enrollments = studentRepository.countEnrolledStudentsByCourseId(c.getId());
         long openReports = courseReportRepository.countByCourseIdAndStatusIn(c.getId(), OPEN_REPORT_STATUSES);
+        long openChatReports = chatReportRepository.countDistinctMessageIdByCourseIdAndStatusIn(c.getId(), OPEN_REPORT_STATUSES);
+        long openGenieReports = genieWrongAnswerReportRepository.countDistinctMessageIdByCourseIdAndStatusIn(c.getId(), OPEN_REPORT_STATUSES);
 
         List<TopicDto> topics = List.of();
         int topicCount = 0;
@@ -718,6 +1217,8 @@ public class AdminManagementService {
                 enrollments,
                 topicCount,
                 openReports,
+                openChatReports,
+                openGenieReports,
                 c.getCreatedAt(),
                 topics
         );

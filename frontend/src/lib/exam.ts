@@ -34,6 +34,10 @@ export function getExamKey(): string {
 
 }
 
+function examCompositeKey(course: string, type?: string): string {
+  return `${course.toLowerCase().trim()}::${(type || "Exam").toLowerCase().trim()}`;
+}
+
 
 
 export function loadExams(): Exam[] {
@@ -246,6 +250,7 @@ export function saveExam(e: Exam): Exam {
 
 
 
+  const targetKey = examCompositeKey(e.course, e.type);
   const existingIdx = current.findIndex(
 
     (x) =>
@@ -254,7 +259,7 @@ export function saveExam(e: Exam): Exam {
 
       x.id === id ||
 
-      x.course.toLowerCase().trim() === e.course.toLowerCase().trim()
+      examCompositeKey(x.course, x.type) === targetKey
 
   );
 
@@ -364,7 +369,7 @@ export function saveExam(e: Exam): Exam {
 
           const fresh = loadExams().map((ex) =>
 
-            ex.course.toLowerCase().trim() === item.course.toLowerCase().trim()
+            ex.id === item.id || examCompositeKey(ex.course, ex.type) === examCompositeKey(item.course, item.type)
 
               ? {
 
@@ -410,21 +415,15 @@ export function deleteExam(examIdOrCourse: string): void {
 
   const current = loadExams();
 
+  const byId = current.find((x) => x.id === examIdOrCourse);
+
   const target = examIdOrCourse.trim().toLowerCase();
 
-  const match = current.find(
+  const match = byId ?? current.find((x) => x.course.trim().toLowerCase() === target);
 
-    (x) => x.id === examIdOrCourse || x.course.trim().toLowerCase() === target
-
-  );
-
-
-
-  const updated = current.filter(
-
-    (x) => x.id !== examIdOrCourse && x.course.trim().toLowerCase() !== target
-
-  );
+  const updated = byId
+    ? current.filter((x) => x.id !== examIdOrCourse)
+    : current.filter((x) => x.course.trim().toLowerCase() !== target);
 
   saveExams(updated);
 
@@ -484,7 +483,7 @@ export async function fetchAndSyncExams(
 
         const mergedMap = new Map<string, Exam>();
 
-        mapped.forEach((ex) => mergedMap.set(ex.course.toLowerCase().trim(), ex));
+        mapped.forEach((ex) => mergedMap.set(examCompositeKey(ex.course, ex.type), ex));
 
 
 
@@ -492,7 +491,7 @@ export async function fetchAndSyncExams(
 
           local.forEach((ex) => {
 
-            const key = ex.course.toLowerCase().trim();
+            const key = examCompositeKey(ex.course, ex.type);
 
             if (!mergedMap.has(key) && isCourseEnrolled(ex.course, enrolled)) {
 

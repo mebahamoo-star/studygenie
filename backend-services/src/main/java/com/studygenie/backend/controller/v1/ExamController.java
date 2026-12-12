@@ -25,6 +25,7 @@ import com.studygenie.backend.repository.StudyPlanRepository;
 
 import com.studygenie.backend.entity.enums.CourseStatus;
 
+import com.studygenie.backend.exception.BadRequestException;
 import com.studygenie.backend.exception.ResourceNotFoundException;
 import com.studygenie.backend.exception.UnauthorizedException;
 
@@ -524,39 +525,47 @@ public class ExamController {
 
 
         final Student targetStudent = student;
+        String trimmedCourseName = req.course().trim();
+        String trimmedType = req.type().trim();
 
-        Optional<Exam> existingExam = examRepository.findFirstByStudentIdAndCourseIgnoreCase(student.getId(), req.course().trim());
+        // Strongly associate exam with course in both directions
+        final Course linkedCourse;
+        if (req.courseId() != null) {
+            Course resolved = courseRepository.findById(req.courseId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+            final Long resolvedId = resolved.getId();
+            boolean alreadyEnrolled = student.getEnrolledCourses().stream()
+                    .anyMatch(c -> c.getId().equals(resolvedId));
+            if (!alreadyEnrolled) {
+                student.getEnrolledCourses().add(resolved);
+                studentRepository.save(student);
+            }
+            linkedCourse = resolved;
+        } else {
+            linkedCourse = ensureCourseEnrolled(student, trimmedCourseName);
+        }
+
+        Optional<Exam> existingExam = Optional.empty();
+        if (linkedCourse != null && linkedCourse.getId() != null) {
+            existingExam = examRepository.findFirstByStudentIdAndCourseIdAndTypeIgnoreCase(
+                    student.getId(), linkedCourse.getId(), trimmedType);
+        }
+        if (existingExam.isEmpty()) {
+            existingExam = examRepository.findFirstByStudentIdAndCourseIgnoreCaseAndTypeIgnoreCase(
+                    student.getId(), trimmedCourseName, trimmedType);
+        }
 
         Exam exam = existingExam.orElseGet(() -> Exam.builder()
-
                 .student(targetStudent)
-
-                .course(req.course().trim())
-
+                .course(trimmedCourseName)
                 .build());
 
-
-
+        exam.setCourse(trimmedCourseName);
         exam.setUploaderName(uploader.trim());
-
-        exam.setType(req.type().trim());
-
+        exam.setType(trimmedType);
         exam.setDate(req.date());
         if (req.professor() != null && !req.professor().isBlank()) {
             exam.setProfessor(req.professor().trim());
-        }
-
-        // Strongly associate exam with course in both directions
-        Course linkedCourse = null;
-        if (req.courseId() != null) {
-            linkedCourse = courseRepository.findById(req.courseId()).orElse(null);
-        }
-        if (linkedCourse == null) {
-            try {
-                linkedCourse = ensureCourseEnrolled(student, req.course().trim());
-            } catch (Exception ex) {
-                log.warn("Non-fatal: could not auto-enroll course for exam {}: {}", req.course(), ex.getMessage());
-            }
         }
         if (linkedCourse != null) {
             exam.setCourseId(linkedCourse.getId());
@@ -623,25 +632,47 @@ public class ExamController {
 
 
     private Course ensureCourseEnrolled(Student student, String courseName) {
-        String cleanName = courseName.contains("—") ? courseName.split("—")[1].trim() : (courseName.contains("-") ? courseName.split("-")[1].trim() : courseName.trim());
+        String cleanName = courseName.contains("—")
+                ? courseName.split("—")[1].trim()
+                : (courseName.contains("-") ? courseName.split("-")[1].trim() : courseName.trim());
 
-        College defaultCollege = collegeRepository.findAll().stream().findFirst().orElse(null);
-        if (defaultCollege == null) return null;
+        Course course = null;
+        if (student.getUniversity() != null && student.getUniversity().getId() != null) {
+            List<Course> uniCourses = courseRepository.findActiveByUniversityId(student.getUniversity().getId());
+            course = uniCourses.stream()
+                    .filter(c -> c.getName() != null && (c.getName().equalsIgnoreCase(cleanName) || c.getName().equalsIgnoreCase(courseName.trim())))
+                    .findFirst()
+                    .orElse(null);
+        } else {
+            course = courseRepository.findFirstByNameIgnoreCase(cleanName)
+                    .or(() -> courseRepository.findFirstByNameIgnoreCase(courseName.trim()))
+                    .orElse(null);
+        }
 
-        Course course = courseRepository.findAll().stream()
-                .filter(c -> c.getName().equalsIgnoreCase(cleanName) || c.getName().equalsIgnoreCase(courseName.trim()))
-                .findFirst()
-                .orElseGet(() -> {
-                    Course nc = Course.builder()
-                            .name(cleanName)
-                            .college(defaultCollege)
-                            .status(CourseStatus.NO_SYLLABUS)
-                            .build();
-                    return courseRepository.save(nc);
-                });
+        if (course == null) {
+            if (student.getUniversity() == null || student.getUniversity().getId() == null) {
+                throw new BadRequestException("No valid course or college found for this exam. Please set your university and college or select an existing course.");
+            }
+            List<College> uniColleges = collegeRepository.findByUniversityId(student.getUniversity().getId());
+            if (uniColleges == null || uniColleges.isEmpty()) {
+                throw new BadRequestException("No valid college found for your university to create this course.");
+            }
+            College targetCollege = uniColleges.stream()
+                    .filter(col -> student.getCollege() != null && col.getName() != null
+                            && col.getName().trim().equalsIgnoreCase(student.getCollege().trim()))
+                    .findFirst()
+                    .orElse(uniColleges.get(0));
 
+            course = courseRepository.save(Course.builder()
+                    .name(cleanName)
+                    .college(targetCollege)
+                    .status(CourseStatus.NO_SYLLABUS)
+                    .build());
+        }
+
+        final Long targetCourseId = course.getId();
         boolean alreadyEnrolled = student.getEnrolledCourses().stream()
-                .anyMatch(c -> c.getId().equals(course.getId()) || c.getName().equalsIgnoreCase(cleanName));
+                .anyMatch(c -> c.getId().equals(targetCourseId) || (c.getName() != null && c.getName().equalsIgnoreCase(cleanName)));
         if (!alreadyEnrolled) {
             student.getEnrolledCourses().add(course);
             studentRepository.save(student);

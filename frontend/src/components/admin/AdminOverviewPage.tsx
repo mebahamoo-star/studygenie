@@ -128,11 +128,14 @@ export default function AdminOverviewPage() {
         },
         {
           label: lang === "ar" ? "البلاغات المفتوحة" : "Open Reports",
-          value: data.openReports,
-          sub: "Pending or in-review reports",
+          value:
+            data.openReports +
+            (data.openChatReports ?? 0) +
+            (data.openGenieReports ?? 0),
+          sub: `${data.openReports} courses · ${data.openChatReports ?? 0} chat · ${data.openGenieReports ?? 0} Genie`,
           icon: FileWarning,
           color:
-            data.openReports > 0
+            data.openReports + (data.openChatReports ?? 0) + (data.openGenieReports ?? 0) > 0
               ? "text-rose-600 bg-rose-500/15 dark:text-rose-400"
               : "text-emerald-600 bg-emerald-500/10",
           to: "/admin/reports" as const,

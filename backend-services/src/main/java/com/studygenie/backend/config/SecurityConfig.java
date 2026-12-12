@@ -105,6 +105,8 @@ public class SecurityConfig {
                         .requestMatchers("/ws", "/ws/**").permitAll()
                         .requestMatchers("/api/internal/**").permitAll()
                         .requestMatchers("/api/admin/reports", "/api/admin/reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/chat-reports", "/api/admin/chat-reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/genie-reports", "/api/admin/genie-reports/**").hasAnyRole("ADMIN", "MODERATOR")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**", "/webjars/**").permitAll();
 

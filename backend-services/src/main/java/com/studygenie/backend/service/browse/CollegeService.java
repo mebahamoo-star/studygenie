@@ -29,7 +29,7 @@ public class CollegeService {
             throw new ResourceNotFoundException("University not found");
         }
         return collegeRepository.findByUniversityId(universityId).stream()
-                .map(c -> new CollegeDto(c.getId(), c.getName(), c.getUniversity().getId()))
+                .map(c -> new CollegeDto(c.getId(), c.getName(), c.getNameAr(), c.getUniversity().getId()))
                 .collect(Collectors.toList());
     }
 
@@ -44,12 +44,14 @@ public class CollegeService {
 
         List<College> existing = collegeRepository.findByUniversityId(universityId);
         for (College c : existing) {
-            if (c.getName().equalsIgnoreCase(trimmed)) {
-                return new CollegeDto(c.getId(), c.getName(), uni.getId());
+            boolean matchesEn = c.getName() != null && c.getName().equalsIgnoreCase(trimmed);
+            boolean matchesAr = c.getNameAr() != null && c.getNameAr().equalsIgnoreCase(trimmed);
+            if (matchesEn || matchesAr) {
+                return new CollegeDto(c.getId(), c.getName(), c.getNameAr(), uni.getId());
             }
         }
 
         College college = collegeRepository.save(College.builder().name(trimmed).university(uni).build());
-        return new CollegeDto(college.getId(), college.getName(), uni.getId());
+        return new CollegeDto(college.getId(), college.getName(), college.getNameAr(), uni.getId());
     }
 }
