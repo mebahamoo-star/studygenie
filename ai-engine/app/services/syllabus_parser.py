@@ -1,9 +1,13 @@
 import hashlib
+import logging
+import re
 import time
 
 from app.config import settings
 from app.errors import AppError
-from app.llm.factory import get_provider
+from app.llm.base import LLMInvalidOutput, ProviderBadResponse, ProviderError, ProviderRateLimited, ProviderTimeout
+from app.llm.cache import get_cache, make_cache_key
+from app.llm.factory import get_model_for_task, get_provider
 from app.prompts.parse import (
     COURSE_ANALYSIS_SCHEMA,
     PROMPT_VERSION,
@@ -21,6 +25,55 @@ from app.schemas.parse import (
     TopicItem,
 )
 
+logger = logging.getLogger(__name__)
+
+_CHAPTER_HEADING_RE = re.compile(
+    r"(?im)^(?=(?:chapter|unit|module|section|lecture|week|part)\s+\d+\b|---\s*slide\s+\d+|(?:الفصل|الوحدة|المحاضرة)\s+\S+)"
+)
+
+
+def split_text_by_chapter(text: str, max_chars: int) -> list[str]:
+    """Split large document text at chapter/section boundaries so each chunk fits token limits."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if max_chars <= 0 or len(cleaned) <= max_chars:
+        return [cleaned]
+
+    sections = [s.strip() for s in _CHAPTER_HEADING_RE.split(cleaned) if s and s.strip()]
+    if len(sections) <= 1:
+        sections = [p.strip() for p in cleaned.split("\n\n") if p.strip()]
+
+    chunks: list[str] = []
+    current = ""
+    for section in sections:
+        if len(section) > max_chars:
+            if current:
+                chunks.append(current)
+                current = ""
+            # Split oversized single chapter on paragraph/hard boundaries
+            for start in range(0, len(section), max_chars):
+                piece = section[start : start + max_chars].strip()
+                if piece:
+                    chunks.append(piece)
+            continue
+
+        candidate = f"{current}\n\n{section}" if current else section
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            if current:
+                chunks.append(current)
+            current = section
+
+    if current:
+        chunks.append(current)
+    return chunks or [cleaned[:max_chars]]
+
+
+def _is_busy_error(exc: Exception) -> bool:
+    return isinstance(exc, (ProviderRateLimited, ProviderTimeout)) or "503" in str(exc)
+
 
 async def parse_syllabus(
     file_bytes: bytes,
@@ -32,59 +85,132 @@ async def parse_syllabus(
     filename: str = ""
 ) -> ParseResponseData:
     provider = get_provider()
-    warnings = []
+    provider_name = provider.__class__.__name__
+    target_model = get_model_for_task("parse")
+    warnings: list[str] = []
     input_sha256 = hashlib.sha256(file_bytes).hexdigest()
 
+    cache = get_cache()
+    cache_key = make_cache_key(
+        "parse_syllabus",
+        provider_name,
+        target_model,
+        {
+            "sha256": input_sha256,
+            "extracted_text": extracted_text[:4000],
+            "course_name": course_name or "",
+            "language_hint": language_hint,
+        },
+    )
+    if provider_name != "FakeProvider":
+        cached = cache.get(cache_key)
+        if isinstance(cached, ParseResponseData):
+            return cached.model_copy(deep=True)
+
     is_pdf = extraction_method == "pdf" or file_bytes.startswith(b"%PDF-")
+    use_text_chunks = provider_name == "GroqProvider" or not is_pdf
 
     start_t = time.time()
 
-    if is_pdf:
-        # Step 1: For PDFs, send directly to Gemini using inlineData / File API
-        user_prompt = (
-            "Deeply and thoroughly analyze this course material / lecture slides PDF. "
-            "Extract EVERY distinct topic and section covered throughout the entire document into its own topic entry "
-            "(do NOT consolidate everything into only 1 or 2 high-level topics; extract all individual sections, protocols, configuration steps, and core concepts with rich subtopics and detailed summaries). "
-            "Generate EXACTLY 10 high-yield study flashcards according to the required schema (strict limit: exactly 10 flashcards in total)."
-        )
-        if filename:
-            user_prompt += f" Document filename is '{filename}'."
-        if course_name:
-            user_prompt += f" Course name is {course_name}."
+    try:
+        if not use_text_chunks:
+            # For multimodal providers (Gemini), send PDF bytes directly
+            user_prompt = (
+                "Deeply and thoroughly analyze this course material / lecture slides PDF. "
+                "Extract EVERY distinct topic and section covered throughout the entire document into its own topic entry "
+                "(do NOT consolidate everything into only 1 or 2 high-level topics; extract all individual sections, protocols, configuration steps, and core concepts with rich subtopics and detailed summaries). "
+                "Generate EXACTLY 10 high-yield study flashcards according to the required schema (strict limit: exactly 10 flashcards in total)."
+            )
+            if filename:
+                user_prompt += f" Document filename is '{filename}'."
+            if course_name:
+                user_prompt += f" Course name is {course_name}."
 
-        parsed_result, usage, model = await provider.generate_json_from_pdf(
-            system=SYSTEM_INSTRUCTION,
-            user=user_prompt,
-            pdf_bytes=file_bytes,
-            model=settings.llm_model_parse,
-            temperature=settings.llm_temperature_parse,
-            max_output_tokens=settings.llm_max_output_tokens_parse,
-            schema=CourseAnalysisResult,
-            response_schema=COURSE_ANALYSIS_SCHEMA,
-        )
-    else:
-        # Step 1: For PPT/PPTX and text, clean text was extracted with python-pptx (including slide titles, bodies, and speaker notes)
-        if len(extracted_text) > settings.max_input_chars:
-            extracted_text = extracted_text[:settings.max_input_chars]
-            warnings.append(f"Text truncated to {settings.max_input_chars} characters.")
+            parsed_result, usage, model = await provider.generate_json_from_pdf(
+                system=SYSTEM_INSTRUCTION,
+                user=user_prompt,
+                pdf_bytes=file_bytes,
+                model=target_model,
+                temperature=settings.llm_temperature_parse,
+                max_output_tokens=settings.llm_max_output_tokens_parse,
+                schema=CourseAnalysisResult,
+                response_schema=COURSE_ANALYSIS_SCHEMA,
+            )
+        else:
+            source_text = extracted_text
+            if is_pdf and not source_text.strip():
+                raise AppError(
+                    status_code=422,
+                    error_code="PDF_NO_TEXT",
+                    message="Could not extract text from PDF for text-based parsing.",
+                )
 
-        user_prompt = USER_PROMPT_TEMPLATE.format(document_text=extracted_text)
-        if filename:
-            user_prompt += f"\nHint: Document filename is '{filename}'."
-        if course_name:
-            user_prompt += f"\nHint: Course name is {course_name}."
-        if language_hint and language_hint != "auto":
-            user_prompt += f"\nHint: Expected language is {language_hint}."
+            max_chunk = (
+                settings.groq_max_chars_per_chunk
+                if provider_name == "GroqProvider"
+                else settings.max_input_chars
+            )
+            chunks = split_text_by_chapter(source_text, max_chunk)
+            if len(chunks) > 1:
+                warnings.append(f"Document split into {len(chunks)} chapter chunks to respect token limits.")
 
-        parsed_result, usage, model = await provider.generate_json(
-            system=SYSTEM_INSTRUCTION,
-            user=user_prompt,
-            model=settings.llm_model_parse,
-            temperature=settings.llm_temperature_parse,
-            max_output_tokens=settings.llm_max_output_tokens_parse,
-            schema=CourseAnalysisResult,
-            response_schema=COURSE_ANALYSIS_SCHEMA,
-        )
+            combined_topics: list = []
+            combined_flashcards: list = []
+            usage = {"prompt_tokens": 0, "output_tokens": 0}
+            model = target_model
+            first_course_title = None
+            first_course_type = None
+
+            for idx, chunk_text in enumerate(chunks, start=1):
+                user_prompt = USER_PROMPT_TEMPLATE.format(document_text=chunk_text)
+                if len(chunks) > 1:
+                    user_prompt += f"\nHint: Chapter chunk {idx} of {len(chunks)}."
+                if filename:
+                    user_prompt += f"\nHint: Document filename is '{filename}'."
+                if course_name:
+                    user_prompt += f"\nHint: Course name is {course_name}."
+                if language_hint and language_hint != "auto":
+                    user_prompt += f"\nHint: Expected language is {language_hint}."
+
+                chunk_res, chunk_usage, model = await provider.generate_json(
+                    system=SYSTEM_INSTRUCTION,
+                    user=user_prompt,
+                    model=target_model,
+                    temperature=settings.llm_temperature_parse,
+                    max_output_tokens=settings.llm_max_output_tokens_parse,
+                    schema=CourseAnalysisResult,
+                    response_schema=COURSE_ANALYSIS_SCHEMA,
+                )
+                usage["prompt_tokens"] += chunk_usage.get("prompt_tokens", 0)
+                usage["output_tokens"] += chunk_usage.get("output_tokens", 0)
+                combined_topics.extend(getattr(chunk_res, "topics", []) or [])
+                combined_flashcards.extend(getattr(chunk_res, "flashcards", []) or [])
+                if first_course_title is None:
+                    first_course_title = getattr(chunk_res, "courseTitle", None) or getattr(chunk_res, "course_title", None)
+                if first_course_type is None:
+                    first_course_type = getattr(chunk_res, "suggestedCourseType", None) or getattr(chunk_res, "suggested_course_type", None)
+
+            parsed_result = CourseAnalysisResult(
+                courseTitle=first_course_title or course_name or "Course",
+                suggestedCourseType=first_course_type or "THEORY",
+                topics=combined_topics,
+                flashcards=combined_flashcards[:10],
+            )
+    except AppError:
+        raise
+    except (ProviderError, LLMInvalidOutput) as exc:
+        logger.error("job=parse_syllabus file=%s provider=%s error=%s", filename or "unknown", provider_name, exc)
+        if _is_busy_error(exc):
+            raise AppError(
+                status_code=503,
+                error_code="SERVICE_BUSY",
+                message="Service busy, try again",
+            ) from exc
+        raise AppError(
+            status_code=502,
+            error_code="PARSE_FAILED",
+            message=f"Failed to parse syllabus: {exc!s}",
+        ) from exc
 
     duration_ms = int((time.time() - start_t) * 1000)
 
@@ -294,7 +420,7 @@ async def parse_syllabus(
         request_id=""
     )
 
-    return ParseResponseData(
+    response = ParseResponseData(
         course_title=course_title,
         courseTitle=course_title,
         suggested_course_type=suggested_course_type,
@@ -310,3 +436,6 @@ async def parse_syllabus(
         input_sha256=input_sha256,
         meta=meta
     )
+    if provider_name != "FakeProvider":
+        cache.set(cache_key, response)
+    return response

@@ -20,6 +20,7 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     Optional<Student> findByEmail(String email);
     Optional<Student> findByEmailIgnoreCase(String email);
     Optional<Student> findFirstByFullNameIgnoreCase(String fullName);
+    Optional<Student> findFirstByFullNameContainingIgnoreCaseOrderByIdAsc(String fullNamePart);
     boolean existsByEmail(String email);
 
     long countByRole(Role role);

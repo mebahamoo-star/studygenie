@@ -34,6 +34,8 @@ vi.mock("@/lib/api/services", async () => {
       regenerateCheatSheet: vi.fn(),
       deleteCheatSheet: vi.fn(),
       getCourseTopics: vi.fn(),
+      getEnrolledCourses: vi.fn().mockResolvedValue([]),
+      getAllCourses: vi.fn().mockResolvedValue([]),
     },
   };
 });
@@ -41,6 +43,22 @@ vi.mock("@/lib/api/services", async () => {
 vi.mock("@/lib/app-state", () => ({
   useApp: () => ({ addPoints: vi.fn(), streak: 1, points: 50 }),
 }));
+
+vi.mock("@/lib/genie-context", () => ({
+  useGenie: () => ({
+    openGenie: vi.fn(),
+    setGenieCourse: vi.fn(),
+    isOpen: false,
+  }),
+}));
+
+vi.mock("@/components/AppShell", async () => {
+  const actual = await vi.importActual<typeof import("@/components/AppShell")>("@/components/AppShell");
+  return {
+    ...actual,
+    PageTitle: ({ title }: { title: string }) => <h1>{title}</h1>,
+  };
+});
 
 describe("CheatSheetsTab & Review Mode Table button", () => {
   beforeEach(() => {
@@ -202,4 +220,42 @@ describe("CheatSheetsTab & Review Mode Table button", () => {
     expect(stored.chapterNumber).toBe(1);
     expect(navigateMock).toHaveBeenCalledWith({ to: "/courses" });
   });
+
+  it("opens the referenced course's Cheat Sheets tab instead of the first course", async () => {
+    const wirelessCourse: Course = {
+      id: 1,
+      name: "Wireless",
+      status: "ready",
+      courseType: "THEORY",
+      topics: [{ id: 101, name: "Chapter 1: Antennas", orderIndex: 1 }],
+    };
+    const gradExamCourse: Course = {
+      id: 10,
+      name: "Graduation Exam",
+      status: "ready",
+      courseType: "PROBLEM_SOLVING",
+      topics: sampleTopics,
+    };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([wirelessCourse, gradExamCourse]));
+    sessionStorage.setItem(
+      "sg-open-course-tab",
+      JSON.stringify({ courseId: "10", tab: "cheatsheets", chapterNumber: 1 })
+    );
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([wirelessCourse, gradExamCourse]);
+    vi.mocked(browseService.getCheatSheets).mockResolvedValue({
+      sheets: [],
+      dailyUsed: 0,
+      dailyLimit: 15,
+    });
+
+    const { Route } = await import("@/routes/_shell.courses");
+    const CoursesComp = (Route as any).component;
+    render(<CoursesComp />);
+
+    await waitFor(() => {
+      expect(browseService.getCheatSheets).toHaveBeenCalledWith(10);
+    }, { timeout: 10000 });
+    expect(browseService.getCheatSheets).not.toHaveBeenCalledWith(1);
+  }, 30000);
 });

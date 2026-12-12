@@ -117,7 +117,20 @@ export interface Course {
   collegeId?: number;
   status: CourseStatus;
   courseType?: CourseType;
+  ownerId?: number | null;
+  archivedAt?: string | null;
+  deletedAt?: string | null;
+  memberCount?: number;
+  readOnly?: boolean;
   topics?: Topic[];
+}
+
+export interface CourseMemberDto {
+  studentId: number;
+  fullName: string;
+  avatarUrl?: string | null;
+  role: "OWNER" | "MEMBER";
+  joinedAt?: string | null;
 }
 
 export interface Topic {
@@ -516,4 +529,102 @@ export interface AdminAuditLogDto {
   ip?: string | null;
   userAgent?: string | null;
   createdAt: string;
+}
+
+export type ChatMessageType = "GENERAL" | "QUESTION" | "BOT";
+
+export interface GenieCitationDto {
+  topicId: number;
+  chapterNumber: number;
+  label: string;
+}
+
+export interface GenieQuotaDto {
+  dailyUsed: number;
+  dailyLimit: number;
+  remainingToday: number;
+}
+
+export interface ChatMessageDto {
+  id: number;
+  courseId: number;
+  senderId?: number | null;
+  senderName: string;
+  senderAvatarUrl?: string | null;
+  isCourseOwner: boolean;
+  content: string;
+  parentId?: number | null;
+  topicId?: number | null;
+  topicTitle?: string | null;
+  type: ChatMessageType;
+  isAnswer: boolean;
+  pinned: boolean;
+  replyCount: number;
+  createdAt: string;
+  botStatus?: "THINKING" | "ANSWERED" | "LIMIT_REACHED" | "ERROR" | null;
+  citations?: GenieCitationDto[];
+  cachedFromAt?: string | null;
+  triggerMessageId?: number | null;
+  thumbsUpCount?: number;
+  thumbsDownCount?: number;
+  myFeedback?: boolean | null;
+}
+
+export interface ChatPageDto {
+  messages: ChatMessageDto[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
+  canModerate: boolean;
+  isMuted: boolean;
+  mutedUntil?: string | null;
+  genieDailyLimit?: number;
+  genieRemainingToday?: number;
+}
+
+export interface ChatThreadDto {
+  question: ChatMessageDto;
+  replies: ChatMessageDto[];
+}
+
+export interface TopHelperDto {
+  studentId: number;
+  displayName: string;
+  avatarUrl?: string | null;
+  acceptedAnswers: number;
+}
+
+export interface ChatMuteDto {
+  id: number;
+  courseId: number;
+  studentId: number;
+  studentName: string;
+  mutedByName: string;
+  reason?: string | null;
+  mutedUntil?: string | null;
+  createdAt: string;
+}
+
+export interface ChatUnreadDto {
+  courseId: number;
+  unreadCount: number;
+}
+
+export interface ChatEventDto {
+  eventType:
+    | "MESSAGE_CREATED"
+    | "MESSAGE_UPDATED"
+    | "MESSAGE_DELETED"
+    | "MESSAGE_PINNED"
+    | "ANSWER_MARKED"
+    | "USER_MUTED"
+    | "USER_UNMUTED";
+  message?: ChatMessageDto | null;
+  messageId?: number | null;
+  parentId?: number | null;
+  targetStudentId?: number | null;
+  pinned?: boolean | null;
+  isAnswer?: boolean | null;
 }

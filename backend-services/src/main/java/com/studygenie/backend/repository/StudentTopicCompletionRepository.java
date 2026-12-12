@@ -15,4 +15,6 @@ public interface StudentTopicCompletionRepository extends JpaRepository<StudentT
 
     @Query("SELECT stc.topic.id FROM StudentTopicCompletion stc WHERE stc.student.id = :studentId AND stc.courseId = :courseId")
     List<Long> findCompletedTopicIdsByStudentIdAndCourseId(@Param("studentId") Long studentId, @Param("courseId") Long courseId);
+
+    void deleteByStudentIdAndCourseId(Long studentId, Long courseId);
 }

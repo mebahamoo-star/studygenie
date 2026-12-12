@@ -49,11 +49,19 @@ public class CourseController {
 
 
     private final CourseService courseService;
+    private final com.studygenie.backend.service.browse.CourseLifecycleService courseLifecycleService;
 
-
-
-    public CourseController(CourseService courseService) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public CourseController(
+            CourseService courseService,
+            com.studygenie.backend.service.browse.CourseLifecycleService courseLifecycleService) {
         this.courseService = courseService;
+        this.courseLifecycleService = courseLifecycleService;
+    }
+
+    private boolean isAdmin(com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        return userDetails != null && (userDetails.role() == com.studygenie.backend.entity.enums.Role.ADMIN
+                || userDetails.role() == com.studygenie.backend.entity.enums.Role.MODERATOR);
     }
 
     private Long requireUserId(com.studygenie.backend.security.AuthenticatedUser userDetails) {
@@ -187,20 +195,16 @@ public class CourseController {
 
 
 
-    @Operation(summary = "Delete a course")
-
+    @Operation(summary = "Delete a course (owner or admin only; blocked if other members exist)")
     @SecurityRequirement(name = "bearerAuth")
-
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
-
     @DeleteMapping("/courses/{courseId}")
-
-    public ResponseEntity<ApiResponse<Void>> deleteCourse(@PathVariable Long courseId) {
-
-        courseService.deleteCourse(courseId);
-
-        return ResponseEntity.ok(ApiResponse.ok("Course deleted successfully", null));
-
+    public ResponseEntity<ApiResponse<Void>> deleteCourse(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        courseLifecycleService.deleteCourse(courseId, userId, isAdmin(userDetails));
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Course soft-deleted successfully", null));
     }
 
 
@@ -337,15 +341,12 @@ public class CourseController {
     @SecurityRequirement(name = "bearerAuth")
 
     @PostMapping("/colleges/{collegeId}/courses")
-
     public ResponseEntity<ApiResponse<CourseDto>> createCourse(
-
             @PathVariable Long collegeId,
-
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
             @Valid @RequestBody CourseCreateRequest request) {
-
-        return ResponseEntity.ok(ApiResponse.ok("Course created or fetched successfully", courseService.createCourse(collegeId, request.name(), request.courseType())));
-
+        Long creatorId = userDetails != null ? userDetails.id() : null;
+        return ResponseEntity.ok(ApiResponse.ok("Course created or fetched successfully", courseService.createCourse(collegeId, request.name(), request.courseType(), creatorId)));
     }
 
     @Operation(summary = "Update course type (Theory, Problem-solving, Mixed)")
@@ -636,6 +637,123 @@ public class CourseController {
         requireUserId(userDetails);
         courseService.deletePracticeFile(courseId, fileId);
         return ResponseEntity.ok(ApiResponse.ok("Practice file deleted", null));
+    }
+
+    @Operation(summary = "Leave a shared course (optionally keeping personal plans and progress)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/leave")
+    public ResponseEntity<ApiResponse<Void>> leaveCourse(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestBody(required = false) com.studygenie.backend.dto.browse.LeaveCourseRequest request) {
+        Long userId = requireUserId(userDetails);
+        boolean keepPlansAndProgress = request == null || request.keepPlansAndProgress();
+        courseLifecycleService.leaveCourse(courseId, userId, keepPlansAndProgress);
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Left course successfully", null));
+    }
+
+    @Operation(summary = "Archive a course and its chat (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/archive")
+    public ResponseEntity<ApiResponse<CourseDto>> archiveCourse(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        CourseDto dto = courseLifecycleService.archiveCourse(courseId, userId, isAdmin(userDetails));
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Course archived successfully", dto));
+    }
+
+    @Operation(summary = "Unarchive a course (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/unarchive")
+    public ResponseEntity<ApiResponse<CourseDto>> unarchiveCourse(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        CourseDto dto = courseLifecycleService.unarchiveCourse(courseId, userId, isAdmin(userDetails));
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Course unarchived successfully", dto));
+    }
+
+    @Operation(summary = "Transfer course ownership to another active member (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/transfer-ownership")
+    public ResponseEntity<ApiResponse<CourseDto>> transferOwnership(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @Valid @RequestBody com.studygenie.backend.dto.browse.TransferOwnershipRequest request) {
+        Long userId = requireUserId(userDetails);
+        CourseDto dto = courseLifecycleService.transferOwnership(courseId, userId, isAdmin(userDetails), request.newOwnerId());
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Ownership transferred successfully", dto));
+    }
+
+    @Operation(summary = "Restore a soft-deleted course within retention period (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/restore")
+    public ResponseEntity<ApiResponse<CourseDto>> restoreCourse(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        CourseDto dto = courseLifecycleService.restoreCourse(courseId, userId, isAdmin(userDetails));
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Course restored successfully", dto));
+    }
+
+    @Operation(summary = "Start a new semester chat while archiving old chat and keeping chapters (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/{courseId}/new-semester")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.dto.browse.CourseChatDto>> startNewSemester(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails,
+            @RequestBody(required = false) com.studygenie.backend.dto.browse.StartNewSemesterRequest request) {
+        Long userId = requireUserId(userDetails);
+        String label = request != null ? request.semesterLabel() : null;
+        com.studygenie.backend.dto.browse.CourseChatDto chat = courseLifecycleService.startNewSemester(courseId, userId, isAdmin(userDetails), label);
+        courseService.clearCoursesCache();
+        return ResponseEntity.ok(ApiResponse.ok("Started new semester chat", chat));
+    }
+
+    @Operation(summary = "List active members of a course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/members")
+    public ResponseEntity<ApiResponse<List<com.studygenie.backend.dto.browse.CourseMemberDto>>> getCourseMembers(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Course members fetched", courseLifecycleService.getActiveMembers(courseId)));
+    }
+
+    @Operation(summary = "List lifecycle audit logs for a course (owner or admin)")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/lifecycle-logs")
+    public ResponseEntity<ApiResponse<List<com.studygenie.backend.dto.browse.CourseLifecycleLogDto>>> getLifecycleLogs(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Lifecycle logs fetched", courseLifecycleService.getLifecycleLogs(courseId, userId, isAdmin(userDetails))));
+    }
+
+    @Operation(summary = "List chats (active and archived semesters) for a course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/chats")
+    public ResponseEntity<ApiResponse<List<com.studygenie.backend.dto.browse.CourseChatDto>>> getCourseChats(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Course chats fetched", courseLifecycleService.getChats(courseId)));
+    }
+
+    @Operation(summary = "Anonymize all course chat messages for the authenticated user (data deletion request)")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/me/messages")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Integer>>> anonymizeMyMessages(
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        int count = courseLifecycleService.anonymizeUserMessages(userId);
+        return ResponseEntity.ok(ApiResponse.ok("User messages anonymized", java.util.Map.of("anonymizedCount", count)));
     }
 
 }

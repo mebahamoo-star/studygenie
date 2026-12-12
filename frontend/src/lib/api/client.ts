@@ -263,9 +263,16 @@ export async function fetchApi<T = any>(
   }
 
   if (!response.ok || json.success === false) {
-    const message = json.message || `Request failed with status ${response.status}`;
+    const rawMessage = json.message || `Request failed with status ${response.status}`;
+    const isBusy =
+      response.status === 503 ||
+      json.errorCode === "SERVICE_BUSY" ||
+      json.error_code === "SERVICE_BUSY" ||
+      /service busy/i.test(rawMessage);
+    const message = isBusy ? "Service busy, try again" : rawMessage;
     const err = new Error(message);
     (err as any).status = response.status;
+    (err as any).isServiceBusy = isBusy;
     (err as any).data = json;
     throw err;
   }

@@ -13,11 +13,18 @@ import type {
   AdminUserDto,
   ApiResponse,
   AuthResponse,
+  ChatMessageDto,
+  ChatMessageType,
+  ChatMuteDto,
+  ChatPageDto,
+  ChatThreadDto,
+  ChatUnreadDto,
   ClientQuizQuestion,
   College,
   Course,
   CourseStatus,
   GamificationProfile,
+  GenieQuotaDto,
   LeaderboardEntry,
   PlanResponseData,
   PlanTask,
@@ -26,6 +33,7 @@ import type {
   RegisterVerificationResponse,
   ReviewItem,
   ReviewResponse,
+  TopHelperDto,
   Topic,
   University,
   UserRole,
@@ -266,14 +274,16 @@ export const browseService = {
 
       return (res.data || []).map((c) => ({
         id: c.id,
-
         name: c.name,
-
         code: c.code || `CS ${c.id}`,
-
         collegeId: c.collegeId,
-
         status: mapBackendCourseStatus(c.status),
+        courseType: c.courseType || "THEORY",
+        ownerId: c.ownerId ?? null,
+        archivedAt: c.archivedAt ?? null,
+        deletedAt: c.deletedAt ?? null,
+        memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+        readOnly: Boolean(c.readOnly),
       }));
     } catch {
       return [];
@@ -286,14 +296,16 @@ export const browseService = {
 
       return (res.data || []).map((c) => ({
         id: c.id,
-
         name: c.name,
-
         code: c.code || `C-${c.id}`,
-
         collegeId: c.collegeId,
-
         status: mapBackendCourseStatus(c.status),
+        courseType: c.courseType || "THEORY",
+        ownerId: c.ownerId ?? null,
+        archivedAt: c.archivedAt ?? null,
+        deletedAt: c.deletedAt ?? null,
+        memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+        readOnly: Boolean(c.readOnly),
       }));
     } catch {
       return [];
@@ -348,6 +360,79 @@ export const browseService = {
     await fetchApi<void>(`/api/v1/courses/${courseId}/enroll`, {
       method: "DELETE",
     });
+  },
+
+  async leaveCourse(courseId: number | string, keepPlansAndProgress: boolean): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/leave`, {
+      method: "POST",
+      body: JSON.stringify({ keepPlansAndProgress }),
+    });
+  },
+
+  async archiveCourse(courseId: number | string): Promise<Course> {
+    const res = await fetchApi<any>(`/api/v1/courses/${courseId}/archive`, {
+      method: "POST",
+    });
+    const c = res.data!;
+    return {
+      id: c.id,
+      name: c.name,
+      code: c.code || `C-${c.id}`,
+      collegeId: c.collegeId,
+      status: mapBackendCourseStatus(c.status),
+      courseType: c.courseType || "THEORY",
+      ownerId: c.ownerId ?? null,
+      archivedAt: c.archivedAt ?? null,
+      deletedAt: c.deletedAt ?? null,
+      memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+      readOnly: Boolean(c.readOnly),
+    };
+  },
+
+  async unarchiveCourse(courseId: number | string): Promise<Course> {
+    const res = await fetchApi<any>(`/api/v1/courses/${courseId}/unarchive`, {
+      method: "POST",
+    });
+    const c = res.data!;
+    return {
+      id: c.id,
+      name: c.name,
+      code: c.code || `C-${c.id}`,
+      collegeId: c.collegeId,
+      status: mapBackendCourseStatus(c.status),
+      courseType: c.courseType || "THEORY",
+      ownerId: c.ownerId ?? null,
+      archivedAt: c.archivedAt ?? null,
+      deletedAt: c.deletedAt ?? null,
+      memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+      readOnly: Boolean(c.readOnly),
+    };
+  },
+
+  async transferOwnership(courseId: number | string, newOwnerId: number): Promise<Course> {
+    const res = await fetchApi<any>(`/api/v1/courses/${courseId}/transfer-ownership`, {
+      method: "POST",
+      body: JSON.stringify({ newOwnerId }),
+    });
+    const c = res.data!;
+    return {
+      id: c.id,
+      name: c.name,
+      code: c.code || `C-${c.id}`,
+      collegeId: c.collegeId,
+      status: mapBackendCourseStatus(c.status),
+      courseType: c.courseType || "THEORY",
+      ownerId: c.ownerId ?? null,
+      archivedAt: c.archivedAt ?? null,
+      deletedAt: c.deletedAt ?? null,
+      memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+      readOnly: Boolean(c.readOnly),
+    };
+  },
+
+  async getCourseMembers(courseId: number | string): Promise<import("./types").CourseMemberDto[]> {
+    const res = await fetchApi<import("./types").CourseMemberDto[]>(`/api/v1/courses/${courseId}/members`);
+    return res.data || [];
   },
 
   async syncEnrolledCourses(courseIdentifiers: (number | string)[]): Promise<Course[]> {
@@ -1477,5 +1562,147 @@ export const adminService = {
       `/api/admin/audit-log${buildQuery(params)}`,
     );
     return res.data!;
+  },
+};
+
+export const chatService = {
+  async getMessages(
+    courseId: number | string,
+    params: { page?: number; size?: number; type?: ChatMessageType; topicId?: number | string } = {},
+  ): Promise<ChatPageDto> {
+    const res = await fetchApi<ChatPageDto>(`/api/v1/courses/${courseId}/chat/messages${buildQuery(params)}`);
+    return res.data!;
+  },
+
+  async getMissedMessages(courseId: number | string, afterId: number): Promise<ChatMessageDto[]> {
+    const res = await fetchApi<ChatMessageDto[]>(
+      `/api/v1/courses/${courseId}/chat/messages/missed?afterId=${afterId}`,
+    );
+    return res.data ?? [];
+  },
+
+  async getThread(courseId: number | string, parentId: number): Promise<ChatThreadDto> {
+    const res = await fetchApi<ChatThreadDto>(`/api/v1/courses/${courseId}/chat/messages/${parentId}/thread`);
+    return res.data!;
+  },
+
+  async sendMessage(
+    courseId: number | string,
+    payload: { content: string; type?: ChatMessageType; parentId?: number | null; topicId?: number | null },
+  ): Promise<ChatMessageDto> {
+    const res = await fetchApi<ChatMessageDto>(`/api/v1/courses/${courseId}/chat/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async deleteMessage(courseId: number | string, messageId: number): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/chat/messages/${messageId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async toggleBestAnswer(courseId: number | string, messageId: number): Promise<ChatMessageDto> {
+    const res = await fetchApi<ChatMessageDto>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/answer`, {
+      method: "PATCH",
+    });
+    return res.data!;
+  },
+
+  async togglePin(courseId: number | string, messageId: number): Promise<ChatMessageDto> {
+    const res = await fetchApi<ChatMessageDto>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/pin`, {
+      method: "PATCH",
+    });
+    return res.data!;
+  },
+
+  async reportMessage(
+    courseId: number | string,
+    messageId: number,
+    payload: { reason: string; details?: string },
+  ): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/report`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getPinned(courseId: number | string): Promise<ChatMessageDto[]> {
+    const res = await fetchApi<ChatMessageDto[]>(`/api/v1/courses/${courseId}/chat/pinned`);
+    return res.data ?? [];
+  },
+
+  async getTopHelpers(courseId: number | string): Promise<TopHelperDto[]> {
+    const res = await fetchApi<TopHelperDto[]>(`/api/v1/courses/${courseId}/chat/top-helpers`);
+    return res.data ?? [];
+  },
+
+  async getUnread(courseId: number | string): Promise<ChatUnreadDto> {
+    const res = await fetchApi<ChatUnreadDto>(`/api/v1/courses/${courseId}/chat/unread`);
+    return res.data!;
+  },
+
+  async markAsRead(courseId: number | string): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/chat/read`, {
+      method: "POST",
+    });
+  },
+
+  async getMutes(courseId: number | string): Promise<ChatMuteDto[]> {
+    const res = await fetchApi<ChatMuteDto[]>(`/api/v1/courses/${courseId}/chat/mutes`);
+    return res.data ?? [];
+  },
+
+  async muteStudent(
+    courseId: number | string,
+    payload: { studentId: number; reason?: string; durationMinutes?: number },
+  ): Promise<ChatMuteDto> {
+    const res = await fetchApi<ChatMuteDto>(`/api/v1/courses/${courseId}/chat/mutes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data!;
+  },
+
+  async unmuteStudent(courseId: number | string, studentId: number): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/chat/mutes/${studentId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async getGenieQuota(courseId: number | string): Promise<GenieQuotaDto> {
+    const res = await fetchApi<GenieQuotaDto>(`/api/v1/courses/${courseId}/chat/genie/quota`);
+    return res.data!;
+  },
+
+  async retryGenie(courseId: number | string, messageId: number): Promise<ChatMessageDto> {
+    const res = await fetchApi<ChatMessageDto>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/retry`, {
+      method: "POST",
+    });
+    return res.data!;
+  },
+
+  async feedbackGenie(
+    courseId: number | string,
+    messageId: number,
+    helpful: boolean,
+  ): Promise<ChatMessageDto> {
+    const res = await fetchApi<ChatMessageDto>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ helpful }),
+    });
+    return res.data!;
+  },
+
+  async reportWrongGenieAnswer(
+    courseId: number | string,
+    messageId: number,
+    payload: { reason: string; details?: string },
+  ): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/${courseId}/chat/messages/${messageId}/report-wrong`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 };

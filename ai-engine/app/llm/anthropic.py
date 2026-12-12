@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 from typing import Any
@@ -35,11 +36,12 @@ def _strip_json_fences(raw_text: str) -> str:
 class AnthropicProvider(Provider):
     """Anthropic Claude Messages API provider defaulting to Haiku with 429/503/529 backoff."""
 
-    def __init__(self, api_key: str | None = None):
+    def __init__(self, api_key: str | None = None, allow_model_fallback: bool = True):
         self.api_key = api_key or settings.anthropic_api_key
         if not self.api_key:
             raise ProviderNotConfigured("ANTHROPIC_API_KEY is not set.")
         self.messages_url = "https://api.anthropic.com/v1/messages"
+        self.allow_model_fallback = allow_model_fallback
         self._cooldown_until: dict[str, float] = {}
 
     async def _make_request_with_retries(self, model: str, payload: dict[str, Any]) -> httpx.Response:
@@ -48,11 +50,10 @@ class AnthropicProvider(Provider):
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        max_retries = max(2, settings.llm_max_retries)
+        max_attempts = 3 if not self.allow_model_fallback else max(3, settings.llm_max_retries + 1)
 
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
-            retries = 0
-            while retries <= max_retries:
+            for attempt in range(max_attempts):
                 response: httpx.Response | None = None
                 try:
                     async with _semaphore:
@@ -63,10 +64,10 @@ class AnthropicProvider(Provider):
                     if response.status_code in (401, 403):
                         raise ProviderAuthError("Authentication failed with Anthropic.")
                     if response.status_code == 429:
-                        if retries >= max_retries:
+                        if attempt >= max_attempts - 1:
                             raise ProviderRateLimited("Rate limited by Anthropic (429).")
                     elif response.status_code in (503, 529):
-                        if retries >= max_retries:
+                        if attempt >= max_attempts - 1:
                             raise ProviderBadResponse(
                                 f"Anthropic model temporarily unavailable ({response.status_code})"
                             )
@@ -75,18 +76,17 @@ class AnthropicProvider(Provider):
                     else:
                         return response
                 except (httpx.TimeoutException, httpx.NetworkError) as e:
-                    if retries >= max_retries:
+                    if attempt >= max_attempts - 1:
                         raise ProviderTimeout(f"Network error or timeout with Anthropic: {e!s}")
 
-                retry_after = min(15.0, 2.0 * (2**retries))
+                retry_after = min(15.0, (1.0 * (2**attempt)) + random.uniform(0.1, 0.5))
                 if response is not None and response.headers.get("Retry-After"):
                     try:
-                        retry_after = min(15.0, max(0.5, float(response.headers["Retry-After"])))
+                        retry_after = min(15.0, max(retry_after, float(response.headers["Retry-After"])))
                     except ValueError:
                         pass
 
                 await asyncio.sleep(retry_after)
-                retries += 1
 
         raise ProviderTimeout("Anthropic max retries exceeded")
 
@@ -124,10 +124,11 @@ class AnthropicProvider(Provider):
         schema: type[BaseModel],
         response_schema: dict | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
-        candidates: list[str] = []
-        for c in (model, "claude-haiku-4-5-20251001", "claude-3-5-haiku-latest"):
-            if c and c not in candidates:
-                candidates.append(c)
+        candidates: list[str] = [model] if model else []
+        if self.allow_model_fallback:
+            for c in ("claude-haiku-4-5-20251001", "claude-3-5-haiku-latest"):
+                if c and c not in candidates:
+                    candidates.append(c)
 
         now = time.monotonic()
         active_candidates = [m for m in candidates if self._cooldown_until.get(m, 0.0) <= now]

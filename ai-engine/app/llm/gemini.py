@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import random
 import time
 from typing import Any
 
@@ -24,11 +25,12 @@ logger = logging.getLogger(__name__)
 semaphore = asyncio.Semaphore(settings.llm_max_concurrency)
 
 class GeminiProvider(Provider):
-    def __init__(self):
+    def __init__(self, allow_model_fallback: bool = True):
         self.api_key = settings.gemini_api_key
         if not self.api_key:
             raise ProviderNotConfigured("GEMINI_API_KEY is not set.")
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
+        self.allow_model_fallback = allow_model_fallback
         self._cooldown_until: dict[str, float] = {}
 
     async def _make_request_with_retries(self, model: str, payload: dict) -> httpx.Response:
@@ -37,52 +39,45 @@ class GeminiProvider(Provider):
             "x-goog-api-key": self.api_key,
             "Content-Type": "application/json"
         }
-        
+
+        max_attempts = 3 if not self.allow_model_fallback else (settings.llm_max_retries + 1)
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
-            retries = 0
-            while retries <= settings.llm_max_retries:
+            for attempt in range(max_attempts):
+                response: httpx.Response | None = None
                 try:
                     async with semaphore:
                         response = await client.post(url, headers=headers, json=payload)
-                    
+
                     if response.status_code == 200:
                         return response
                     elif response.status_code in (401, 403):
                         raise ProviderAuthError("Authentication failed with Gemini.")
                     elif response.status_code == 429:
-                        raise ProviderRateLimited("Rate limited by Gemini.")
+                        if attempt >= max_attempts - 1:
+                            raise ProviderRateLimited("Rate limited by Gemini.")
                     elif response.status_code == 503:
-                        if retries >= 1:
+                        if attempt >= max_attempts - 1:
                             raise ProviderBadResponse("Model temporarily unavailable (503 high demand)")
-                        await asyncio.sleep(1.0)
-                        retries += 1
-                        continue
                     elif response.status_code >= 500:
                         raise ProviderBadResponse(f"Gemini server error {response.status_code}")
                     elif response.status_code == 400:
                         return response
-                    
-                    return response
+                    else:
+                        return response
 
                 except (httpx.TimeoutException, httpx.NetworkError) as e:
-                    if retries >= settings.llm_max_retries:
+                    if attempt >= max_attempts - 1:
                         raise ProviderTimeout(f"Network error or timeout: {e!s}")
-                except ProviderRateLimited as e:
-                    if retries >= settings.llm_max_retries:
-                        raise e
-                    
-                # Calculate backoff
-                retry_after = 2.5 * (retries + 1)
-                # Try to get Retry-After header if it's an HTTP response exception
-                if 'response' in locals() and response.headers.get("Retry-After"):
+
+                retry_after = min(15.0, (1.0 * (2 ** attempt)) + random.uniform(0.1, 0.5))
+                if response is not None and response.headers.get("Retry-After"):
                     try:
-                        retry_after = min(12.0, float(response.headers.get("Retry-After")))
+                        retry_after = min(15.0, max(retry_after, float(response.headers.get("Retry-After"))))
                     except ValueError:
                         pass
-                
+
                 await asyncio.sleep(retry_after)
-                retries += 1
-                
+
         raise ProviderTimeout("Max retries exceeded")
 
     def _build_payload(self, system: str, contents: list, temperature: float, max_tokens: int, response_schema: dict | None = None) -> dict:
@@ -137,15 +132,16 @@ class GeminiProvider(Provider):
 
     async def _execute_with_repair(self, payload: dict, model: str, schema: type[BaseModel]) -> tuple[BaseModel, dict[str, int], str]:
         candidates = [model]
-        for fallback in (
-            "gemini-flash-lite-latest",
-            "gemini-3.5-flash",
-            "gemini-3.1-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-3.5-flash-lite",
-        ):
-            if fallback not in candidates:
-                candidates.append(fallback)
+        if self.allow_model_fallback:
+            for fallback in (
+                "gemini-flash-lite-latest",
+                "gemini-3.5-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash-lite",
+            ):
+                if fallback not in candidates:
+                    candidates.append(fallback)
 
         now = time.monotonic()
         active_candidates = [m for m in candidates if self._cooldown_until.get(m, 0.0) <= now]
