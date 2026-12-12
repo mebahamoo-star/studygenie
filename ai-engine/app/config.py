@@ -9,10 +9,27 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     gemini_api_key: str | None = None
     anthropic_api_key: str | None = None
-    
+    groq_api_key: str | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+
     llm_model_parse: str = "gemini-3.5-flash-lite"
     llm_model_study_kit: str = "gemini-3.5-flash-lite"
     llm_model_cheat_sheet: str = "claude-haiku-4-5-20251001"
+
+    genie_llm_provider: str | None = None
+    llm_model_genie_gemini: str = "gemini-3.5-flash-lite"
+    llm_model_genie_anthropic: str = "claude-haiku-4-5-20251001"
+    llm_model_genie_groq: str | None = None
+    llm_temperature_genie: float = 0.15
+    llm_max_output_tokens_genie: int = 700
+    genie_context_token_budget: int = 6000
+
+    groq_model_light: str = "llama-3.1-8b-instant"
+    groq_model_generation: str = "llama-3.3-70b-versatile"
+    groq_model_parse: str | None = None
+    groq_model_study_kit: str | None = None
+    groq_model_cheat_sheet: str | None = None
+    groq_max_chars_per_chunk: int = 18000
     
     llm_thinking_budget: int | None = None
     

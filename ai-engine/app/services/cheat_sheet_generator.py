@@ -3,7 +3,8 @@ import time
 
 from app.config import settings
 from app.errors import AppError
-from app.llm.base import LLMInvalidOutput, ProviderError
+from app.llm.base import LLMInvalidOutput, ProviderError, ProviderRateLimited, ProviderTimeout
+from app.llm.cache import get_cache, make_cache_key
 from app.llm.factory import get_cheat_sheet_provider
 from app.prompts.cheat_sheet import PROMPT_VERSION, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
 from app.schemas.cheat_sheet import (
@@ -89,6 +90,26 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
     )
 
     provider, model_name = get_cheat_sheet_provider()
+    provider_name = provider.__class__.__name__
+    cache = get_cache()
+    cache_key = make_cache_key(
+        "cheat_sheets",
+        provider_name,
+        model_name,
+        {
+            "course_name": req.course_name,
+            "course_type": req.course_type,
+            "chapter_title": req.chapter_title,
+            "language": req.language or "auto",
+            "requested_types": requested_types,
+            "topics_block": topics_block,
+        },
+    )
+    if provider_name != "FakeProvider":
+        cached = cache.get(cache_key)
+        if isinstance(cached, CheatSheetResponseData):
+            return cached.model_copy(deep=True)
+
     try:
         parsed_result, usage, actual_model = await provider.generate_json(
             system=SYSTEM_PROMPT,
@@ -99,7 +120,7 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
             schema=CheatSheetLLMResult,
         )
     except (ProviderError, LLMInvalidOutput) as primary_err:
-        if settings.anthropic_api_key and settings.gemini_api_key and provider.__class__.__name__ == "AnthropicProvider":
+        if settings.anthropic_api_key and settings.gemini_api_key and provider_name == "AnthropicProvider":
             logger.warning("Anthropic Haiku failed (%s); falling back to Gemini.", primary_err)
             from app.llm.gemini import GeminiProvider
 
@@ -113,6 +134,13 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
                 schema=CheatSheetLLMResult,
             )
         else:
+            logger.error("job=cheat_sheet chapter=%s provider=%s error=%s", req.chapter_title, provider_name, primary_err)
+            if isinstance(primary_err, (ProviderRateLimited, ProviderTimeout)) or "503" in str(primary_err):
+                raise AppError(
+                    status_code=503,
+                    error_code="SERVICE_BUSY",
+                    message="Service busy, try again",
+                ) from primary_err
             raise AppError(
                 status_code=502,
                 error_code="CHEAT_SHEET_GENERATION_FAILED",
@@ -129,4 +157,7 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
         duration_ms=duration_ms,
         request_id="",
     )
-    return CheatSheetResponseData(tables=grounded_tables, meta=meta)
+    response = CheatSheetResponseData(tables=grounded_tables, meta=meta)
+    if provider_name != "FakeProvider":
+        cache.set(cache_key, response)
+    return response

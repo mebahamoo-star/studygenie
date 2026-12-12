@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CalendarIcon, Clock, Flame, Plus, RotateCcw, Shield, Trash2, Upload, Wand2, BookOpen, ChevronDown, ChevronRight, FileText, Sparkles, Loader2, Flag, User, Brain, HelpCircle, Check, Pencil, MoreHorizontal } from "lucide-react";
+import { Archive, CalendarIcon, Clock, Flame, LogOut, Plus, RotateCcw, Shield, Trash2, Upload, UserCheck, Wand2, BookOpen, ChevronDown, ChevronRight, FileText, Sparkles, Loader2, Flag, User, Brain, HelpCircle, Check, Pencil, MoreHorizontal } from "lucide-react";
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
@@ -28,6 +28,7 @@ import { Genie } from "@/components/Genie";
 import { MagicLoader, type UploadFileStatusItem } from "@/components/MagicLoader";
 import { PracticeFilesTab } from "@/components/PracticeFilesTab";
 import { CheatSheetsTab } from "@/components/CheatSheetsTab";
+import { CourseChatTab } from "@/components/CourseChatTab";
 import { COURSE_TYPE_OPTIONS, getCourseTypeMeta, normalizeCourseType } from "@/lib/course-type";
 import type { CourseType } from "@/lib/api/types";
 import {
@@ -95,9 +96,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 
 import { pageHead } from "@/lib/head";
 
-import { browseService, syllabusService, examService } from "@/lib/api/services";
+import { browseService, syllabusService, examService, chatService } from "@/lib/api/services";
 
-import { fetchApi, getStoredAccessToken } from "@/lib/api/client";
+import { fetchApi, getStoredAccessToken, getStoredUser } from "@/lib/api/client";
 import { useApp } from "@/lib/app-state";
 
 import { deduplicateTopics, getUserCourses, saveUserCourses, getUserTaskKits, saveUserTaskKits, getUserStoragePrefix, toLocalDateStr, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, isCourseMaterialUploaded } from "@/lib/courses-util";
@@ -111,7 +112,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 
 import { extractTopicSubtopics, getTopicMinutes, groupTopicsIntoChapters, type ChapterFileGroup } from "@/lib/chapter-utils";
 import { cacheLocalSyllabusFile } from "@/lib/file-cache";
-import type { Course, CourseStatus, Topic } from "@/lib/api/types";
+import type { Course, CourseMemberDto, CourseStatus, Topic } from "@/lib/api/types";
 
 import { cn } from "@/lib/utils";
 
@@ -155,7 +156,21 @@ function CoursesPage() {
 
   const [collegeCatalog, setCollegeCatalog] = useState<Course[]>([]);
 
-  const [sel, setSel] = useState<string>("");
+  const [sel, setSel] = useState<string>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const urlCourseId = sp.get("courseId");
+      if (urlCourseId) return urlCourseId;
+      const raw = sessionStorage.getItem("sg-open-course-tab");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.courseId) return String(parsed.courseId);
+      }
+      const active = getActiveCourse();
+      if (active?.id) return String(active.id);
+    } catch {}
+    return "";
+  });
 
   const [open, setOpen] = useState(false);
 
@@ -262,9 +277,32 @@ function CoursesPage() {
     saveUserCourses(myCourses);
 
     if (myCourses.length > 0) {
+      let requestedCourseId = "";
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        requestedCourseId = sp.get("courseId") || "";
+        if (!requestedCourseId) {
+          const raw = sessionStorage.getItem("sg-open-course-tab");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.courseId) requestedCourseId = String(parsed.courseId);
+          }
+        }
+      } catch {}
 
-      setSel((prev) => (prev && myCourses.some((c) => String(c.id) === String(prev)) ? prev : String(myCourses[0].id)));
-
+      setSel((prev) => {
+        if (requestedCourseId && myCourses.some((c) => String(c.id) === requestedCourseId)) {
+          return requestedCourseId;
+        }
+        if (prev && myCourses.some((c) => String(c.id) === String(prev))) {
+          return prev;
+        }
+        const active = getActiveCourse();
+        if (active?.id && myCourses.some((c) => String(c.id) === String(active.id))) {
+          return String(active.id);
+        }
+        return String(myCourses[0].id);
+      });
     }
 
 
@@ -520,6 +558,28 @@ function CoursesPage() {
   };
 
 
+
+  const handleLeaveCourse = async (courseId: string | number, keepPlansAndProgress: boolean) => {
+    const isReal = courseId && !String(courseId).startsWith("course-") && !String(courseId).startsWith("c-");
+    if (isReal) {
+      await browseService.leaveCourse(courseId, keepPlansAndProgress);
+    }
+    const leftCourse = courseList.find((c) => String(c.id) === String(courseId));
+    if (leftCourse && !keepPlansAndProgress) {
+      deleteExam(leftCourse.name);
+    }
+    const nextList = courseList.filter((c) => String(c.id) !== String(courseId));
+    setCourseList(nextList);
+    saveUserCourses(nextList);
+    if (String(sel) === String(courseId)) {
+      setSel(nextList.length > 0 ? String(nextList[0].id) : "");
+    }
+    toast.success(
+      keepPlansAndProgress
+        ? "Left course. Your plans and progress were kept."
+        : "Left course and removed your plans and progress."
+    );
+  };
 
   const handleDeleteCourse = async (
 
@@ -943,7 +1003,27 @@ function CoursesPage() {
             toast.success(`Course type set to ${getCourseTypeMeta(nextType).label}`);
           }}
           onResetChapters={() => handleResetChapters(course.id)}
-          onDeleteCourse={() => handleDeleteCourse(course.id)}
+          onLeaveCourse={(keepPlans) => handleLeaveCourse(course.id, keepPlans)}
+          onCourseUpdated={(updated) => {
+            const nextList = courseList.map((item) =>
+              String(item.id) === String(updated.id) ? { ...item, ...updated } : item
+            );
+            setCourseList(nextList);
+            saveUserCourses(nextList);
+          }}
+          onDeleteCourse={async () => {
+            const isReal = course.id && !String(course.id).startsWith("course-") && !String(course.id).startsWith("c-");
+            if (isReal) {
+              await browseService.deleteCourse(course.id);
+            }
+            const nextList = courseList.filter((c) => String(c.id) !== String(course.id));
+            setCourseList(nextList);
+            saveUserCourses(nextList);
+            if (String(sel) === String(course.id)) {
+              setSel(nextList.length > 0 ? String(nextList[0].id) : "");
+            }
+            toast.success("Course soft-deleted (restorable for 30 days).");
+          }}
         />
       ) : (
         <EmptyUpload
@@ -1538,7 +1618,8 @@ function JoinChallenge({
   onCourseTypeUpdated,
 
   onResetChapters,
-
+  onLeaveCourse,
+  onCourseUpdated,
   onDeleteCourse,
 
 }: {
@@ -1551,7 +1632,11 @@ function JoinChallenge({
 
   onResetChapters?: () => void;
 
-  onDeleteCourse?: () => void;
+  onLeaveCourse?: (keepPlansAndProgress: boolean) => Promise<void> | void;
+
+  onCourseUpdated?: (updated: Course) => void;
+
+  onDeleteCourse?: () => Promise<void> | void;
 
 }) {
 
@@ -1715,14 +1800,32 @@ function JoinChallenge({
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deleteCourseDialogOpen, setDeleteCourseDialogOpen] = useState(false);
+  const [leaveCourseDialogOpen, setLeaveCourseDialogOpen] = useState(false);
+  const [keepPlansOnLeave, setKeepPlansOnLeave] = useState(true);
+  const [leavingCourse, setLeavingCourse] = useState(false);
+  const [courseMembers, setCourseMembers] = useState<CourseMemberDto[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [selectedTransferOwnerId, setSelectedTransferOwnerId] = useState<string>("");
+  const [transferringOwner, setTransferringOwner] = useState(false);
+  const [archivingCourse, setArchivingCourse] = useState(false);
+
+  const currentUser = getStoredUser();
+  const isOwner = Boolean(currentUser?.id && course.ownerId && Number(currentUser.id) === Number(course.ownerId));
+  const isAdmin = currentUser?.role === "ADMIN" || currentUser?.role === "MODERATOR";
+  const canManageCourse = isOwner || isAdmin;
+  const isArchived = Boolean(course.archivedAt || course.readOnly);
+  const otherMembers = courseMembers.filter(
+    (m) => !currentUser?.id || Number(m.studentId) !== Number(currentUser.id)
+  );
   const [chapterToDelete, setChapterToDelete] = useState<ChapterFileGroup | null>(null);
   const [editingTimeChapter, setEditingTimeChapter] = useState<ChapterFileGroup | null>(null);
   const [editedMinutesMap, setEditedMinutesMap] = useState<Record<string, number>>({});
   const [savingTimeEdits, setSavingTimeEdits] = useState(false);
-  const [activeTab, setActiveTab] = useState<"chapters" | "practice" | "cheatsheets">(() => {
+  const [activeTab, setActiveTab] = useState<"chapters" | "practice" | "cheatsheets" | "chat">(() => {
     try {
       const sp = new URLSearchParams(window.location.search);
       if (sp.get("tab") === "cheatsheets") return "cheatsheets";
+      if (sp.get("tab") === "chat") return "chat";
       const raw = sessionStorage.getItem("sg-open-course-tab");
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -1764,6 +1867,31 @@ function JoinChallenge({
       }
     } catch {}
   }, [course.id]);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+
+  useEffect(() => {
+    const cid = Number(course.id);
+    if (!Number.isFinite(cid) || cid <= 0 || !getStoredAccessToken()) {
+      setChatUnreadCount(0);
+      return;
+    }
+    if (activeTab === "chat") {
+      setChatUnreadCount(0);
+      return;
+    }
+    let cancelled = false;
+    chatService
+      .getUnread(cid)
+      .then((res) => {
+        if (!cancelled) setChatUnreadCount(res?.unreadCount ?? 0);
+      })
+      .catch(() => {
+        if (!cancelled) setChatUnreadCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [course.id, activeTab]);
   const [suggestedCourseType, setSuggestedCourseType] = useState<CourseType | null>(() => {
     try {
       const pfx = getUserStoragePrefix();
@@ -2871,11 +2999,11 @@ function JoinChallenge({
             size="sm"
             variant="magic"
             className="gap-1.5 rounded-xl font-semibold"
-            disabled={uploadingMore}
+            disabled={uploadingMore || isArchived}
             onClick={() => fileInputRef.current?.click()}
           >
             <Upload className="h-4 w-4" />
-            {uploadingMore ? "Parsing..." : "Upload Chapter / Slides"}
+            {isArchived ? "Archived (Read-only)" : uploadingMore ? "Parsing..." : "Upload Chapter / Slides"}
           </Button>
 
           <DropdownMenu>
@@ -2922,15 +3050,67 @@ function JoinChallenge({
                   <RotateCcw className="h-3.5 w-3.5" /> Reset Materials
                 </DropdownMenuItem>
               )}
-              {onDeleteCourse && (
+              {onLeaveCourse && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setKeepPlansOnLeave(true);
+                    setLeaveCourseDialogOpen(true);
+                  }}
+                  className="cursor-pointer gap-2 text-xs font-semibold"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> Leave Course
+                </DropdownMenuItem>
+              )}
+              {canManageCourse && (
                 <>
-                  <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() => setDeleteCourseDialogOpen(true)}
-                    className="cursor-pointer gap-2 text-xs font-semibold text-destructive focus:bg-destructive/10 focus:text-destructive"
+                    disabled={archivingCourse}
+                    onClick={async () => {
+                      setArchivingCourse(true);
+                      try {
+                        const updated = isArchived
+                          ? await browseService.unarchiveCourse(course.id)
+                          : await browseService.archiveCourse(course.id);
+                        onCourseUpdated?.(updated);
+                        toast.success(isArchived ? "Course unarchived." : "Course archived (read-only).");
+                      } catch (err: any) {
+                        toast.error(err?.message || "Failed to update archive status");
+                      } finally {
+                        setArchivingCourse(false);
+                      }
+                    }}
+                    className="cursor-pointer gap-2 text-xs font-semibold"
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Delete Course
+                    <Archive className="h-3.5 w-3.5" /> {isArchived ? "Unarchive Course" : "Archive Course"}
                   </DropdownMenuItem>
+                  {onDeleteCourse && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={async () => {
+                          setDeleteCourseDialogOpen(true);
+                          setLoadingMembers(true);
+                          try {
+                            const members = await browseService.getCourseMembers(course.id);
+                            setCourseMembers(members);
+                            const others = members.filter(
+                              (m) => !currentUser?.id || Number(m.studentId) !== Number(currentUser.id)
+                            );
+                            if (others.length > 0) {
+                              setSelectedTransferOwnerId(String(others[0].studentId));
+                            }
+                          } catch {
+                            setCourseMembers([]);
+                          } finally {
+                            setLoadingMembers(false);
+                          }
+                        }}
+                        className="cursor-pointer gap-2 text-xs font-semibold text-destructive focus:bg-destructive/10 focus:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete Course
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </>
               )}
             </DropdownMenuContent>
@@ -3058,8 +3238,8 @@ function JoinChallenge({
         )}
       </div>
 
-      {/* Tabs: Chapters | Practice Files | Cheat Sheets */}
-      <div className="mb-4 flex items-center gap-2 border-b border-border/60 pb-2">
+      {/* Tabs: Chapters | Practice Files | Cheat Sheets | Chat */}
+      <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-border/60 pb-2">
         <button
           type="button"
           onClick={() => setActiveTab("chapters")}
@@ -3096,6 +3276,23 @@ function JoinChallenge({
         >
           Cheat Sheets
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("chat")}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition",
+            activeTab === "chat"
+              ? "bg-primary text-primary-foreground shadow-xs"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          Chat
+          {chatUnreadCount > 0 && activeTab !== "chat" && (
+            <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-bold leading-none text-destructive-foreground">
+              {chatUnreadCount > 99 ? "99+" : chatUnreadCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {activeTab === "practice" ? (
@@ -3106,6 +3303,14 @@ function JoinChallenge({
           topics={topics}
           chapters={chapters}
           initialChapterNumber={initialCheatSheetChapter}
+        />
+      ) : activeTab === "chat" ? (
+        <CourseChatTab
+          course={course}
+          topics={topics}
+          chapters={chapters}
+          courseExam={courseExam}
+          onMarkRead={() => setChatUnreadCount(0)}
         />
       ) : chapters.length > 0 ? (
         <div className="grid gap-3 pb-4">
@@ -3372,7 +3577,55 @@ function JoinChallenge({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete Course Confirmation Dialog (keeps Hold-to-Delete protection) */}
+      {/* Leave Course Dialog */}
+      <Dialog open={leaveCourseDialogOpen} onOpenChange={setLeaveCourseDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <LogOut className="h-5 w-5" /> Leave Course
+            </DialogTitle>
+            <DialogDescription>
+              You will leave <span className="font-semibold text-foreground">{course.name}</span>. Your shared chat messages will remain visible as &ldquo;Former member&rdquo;.
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-muted/30 p-3 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={keepPlansOnLeave}
+              onChange={(e) => setKeepPlansOnLeave(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-border"
+            />
+            <span>
+              <span className="font-semibold text-foreground block">Keep my study plans and progress</span>
+              <span className="text-muted-foreground">Uncheck to delete your personal plans and topic completions for this course.</span>
+            </span>
+          </label>
+          <DialogFooter className="gap-2 sm:justify-between pt-2">
+            <Button variant="outline" onClick={() => setLeaveCourseDialogOpen(false)} disabled={leavingCourse}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={leavingCourse}
+              onClick={async () => {
+                setLeavingCourse(true);
+                try {
+                  await onLeaveCourse?.(keepPlansOnLeave);
+                  setLeaveCourseDialogOpen(false);
+                } catch (err: any) {
+                  toast.error(err?.message || "Could not leave course");
+                } finally {
+                  setLeavingCourse(false);
+                }
+              }}
+            >
+              {leavingCourse ? "Leaving..." : "Leave Course"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Course Confirmation Dialog (blocked if other members exist; hold-to-delete when sole member) */}
       <Dialog open={deleteCourseDialogOpen} onOpenChange={setDeleteCourseDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -3380,20 +3633,91 @@ function JoinChallenge({
               <Trash2 className="h-5 w-5" /> Delete Course
             </DialogTitle>
             <DialogDescription>
-              Hold the button below to permanently remove{" "}
-              <span className="font-semibold text-foreground">{course.name}</span> from your courses.
+              {loadingMembers
+                ? "Checking course members..."
+                : otherMembers.length > 0
+                  ? `Cannot delete "${course.name}" because ${otherMembers.length} other member(s) are still enrolled. Transfer ownership or archive the course instead.`
+                  : `Hold the button below to soft-delete "${course.name}" (restorable for 30 days).`}
             </DialogDescription>
           </DialogHeader>
+          {!loadingMembers && otherMembers.length > 0 && (
+            <div className="space-y-3 py-1">
+              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 space-y-2">
+                <div className="text-xs font-semibold flex items-center gap-1.5">
+                  <UserCheck className="h-3.5 w-3.5 text-primary" /> Transfer Ownership
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedTransferOwnerId}
+                    onChange={(e) => setSelectedTransferOwnerId(e.target.value)}
+                    className="h-9 flex-1 rounded-lg border border-border bg-background px-2.5 text-xs"
+                  >
+                    {otherMembers.map((m) => (
+                      <option key={m.studentId} value={m.studentId}>
+                        {m.fullName}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    disabled={!selectedTransferOwnerId || transferringOwner}
+                    onClick={async () => {
+                      setTransferringOwner(true);
+                      try {
+                        const updated = await browseService.transferOwnership(
+                          course.id,
+                          Number(selectedTransferOwnerId)
+                        );
+                        onCourseUpdated?.(updated);
+                        setDeleteCourseDialogOpen(false);
+                        toast.success("Ownership transferred.");
+                      } catch (err: any) {
+                        toast.error(err?.message || "Failed to transfer ownership");
+                      } finally {
+                        setTransferringOwner(false);
+                      }
+                    }}
+                  >
+                    {transferringOwner ? "Transferring..." : "Transfer"}
+                  </Button>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                className="w-full gap-2"
+                disabled={archivingCourse}
+                onClick={async () => {
+                  setArchivingCourse(true);
+                  try {
+                    const updated = await browseService.archiveCourse(course.id);
+                    onCourseUpdated?.(updated);
+                    setDeleteCourseDialogOpen(false);
+                    toast.success("Course archived (read-only).");
+                  } catch (err: any) {
+                    toast.error(err?.message || "Failed to archive course");
+                  } finally {
+                    setArchivingCourse(false);
+                  }
+                }}
+              >
+                <Archive className="h-4 w-4" /> Archive Course Instead
+              </Button>
+            </div>
+          )}
           <DialogFooter className="gap-2 sm:justify-between pt-2">
             <Button variant="outline" onClick={() => setDeleteCourseDialogOpen(false)}>
               Cancel
             </Button>
-            {onDeleteCourse && (
+            {!loadingMembers && otherMembers.length === 0 && onDeleteCourse && (
               <HoldToConfirmButton
                 duration={1500}
-                onConfirm={() => {
+                onConfirm={async () => {
                   setDeleteCourseDialogOpen(false);
-                  onDeleteCourse();
+                  try {
+                    await onDeleteCourse();
+                  } catch (err: any) {
+                    toast.error(err?.message || "Could not delete course");
+                  }
                 }}
                 className="h-9 gap-1.5"
               >

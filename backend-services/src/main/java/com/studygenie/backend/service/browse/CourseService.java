@@ -100,6 +100,24 @@ public class CourseService {
     private final com.studygenie.backend.service.gamification.ActivityService activityService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CourseLifecycleService courseLifecycleService;
+
+    private CourseDto toDto(Course c) {
+        if (courseLifecycleService != null) {
+            return courseLifecycleService.toCourseDto(c);
+        }
+        return new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType());
+    }
+
+    private void requireWritable(Course course) {
+        if (courseLifecycleService != null) {
+            courseLifecycleService.requireWritable(course);
+        } else if (course.isDeleted() || course.isArchived() || course.isLocked()) {
+            throw new com.studygenie.backend.exception.ConflictException("Course is read-only.", "COURSE_READ_ONLY");
+        }
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public CourseService(CourseRepository courseRepository,
                          CollegeRepository collegeRepository,
@@ -179,8 +197,8 @@ public class CourseService {
             return cached.list();
         }
         List<CourseDto> list = courseRepository.findAll().stream()
-                .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
+                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null)
+                .map(this::toDto)
                 .collect(Collectors.toList());
         coursesCache.put("all", new CachedCourses(System.currentTimeMillis(), list));
         return list;
@@ -197,8 +215,8 @@ public class CourseService {
             return cached.list();
         }
         List<CourseDto> list = courseRepository.findByCollegeId(collegeId).stream()
-                .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
+                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null)
+                .map(this::toDto)
                 .collect(Collectors.toList());
         coursesCache.put(key, new CachedCourses(System.currentTimeMillis(), list));
         return list;
@@ -223,7 +241,7 @@ public class CourseService {
 
         return courses.stream()
                 .filter(c -> c.getDeletedAt() == null)
-                .map(c -> new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType()))
+                .map(this::toDto)
                 .collect(Collectors.toList());
     }
 
@@ -233,14 +251,20 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        requireWritable(course);
 
         if (student.getEnrolledCourses() == null) {
             student.setEnrolledCourses(new HashSet<>());
         }
         student.getEnrolledCourses().add(course);
         studentRepository.save(student);
+        if (courseLifecycleService != null) {
+            courseLifecycleService.ensureActiveMember(course, studentId);
+            courseLifecycleService.ensureActiveChat(courseId);
+        }
+        clearCoursesCache();
 
-        return new CourseDto(course.getId(), course.getName(), course.getCollege() != null ? course.getCollege().getId() : null, course.getStatus(), course.getEffectiveCourseType());
+        return toDto(course);
     }
 
     @Transactional
@@ -615,11 +639,16 @@ public class CourseService {
 
     @Transactional
     public CourseDto createCourse(Long collegeId, String name) {
-        return createCourse(collegeId, name, CourseType.THEORY);
+        return createCourse(collegeId, name, CourseType.THEORY, null);
     }
 
     @Transactional
     public CourseDto createCourse(Long collegeId, String name, CourseType courseType) {
+        return createCourse(collegeId, name, courseType, null);
+    }
+
+    @Transactional
+    public CourseDto createCourse(Long collegeId, String name, CourseType courseType, Long creatorId) {
         College college = null;
         if (collegeId != null) {
             college = collegeRepository.findById(collegeId).orElse(null);
@@ -640,7 +669,7 @@ public class CourseService {
         List<Course> existingCourses = courseRepository.findByCollegeId(college.getId());
         for (Course ec : existingCourses) {
             if (ec.getName().equalsIgnoreCase(name.trim())) {
-                return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus(), ec.getEffectiveCourseType());
+                return toDto(ec);
             }
         }
 
@@ -650,6 +679,7 @@ public class CourseService {
                 .college(college)
                 .status(CourseStatus.NO_SYLLABUS)
                 .courseType(resolvedType)
+                .ownerId(creatorId)
                 .build();
 
         try {
@@ -658,24 +688,28 @@ public class CourseService {
         } catch (DataIntegrityViolationException e) {
             for (Course ec : courseRepository.findByCollegeId(college.getId())) {
                 if (ec.getName().equalsIgnoreCase(name.trim())) {
-                    return new CourseDto(ec.getId(), ec.getName(), ec.getCollege().getId(), ec.getStatus(), ec.getEffectiveCourseType());
+                    return toDto(ec);
                 }
             }
             throw new DuplicateResourceException("Course with this name already exists in this college");
         }
 
+        if (courseLifecycleService != null) {
+            courseLifecycleService.onCourseCreated(course, creatorId);
+        }
         clearCoursesCache();
-        return new CourseDto(course.getId(), course.getName(), course.getCollege().getId(), course.getStatus(), course.getEffectiveCourseType());
+        return toDto(course);
     }
 
     @Transactional
     public CourseDto updateCourseType(Long courseId, CourseType courseType) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        requireWritable(course);
         course.setCourseType(courseType != null ? courseType : CourseType.THEORY);
         course = courseRepository.save(course);
         clearCoursesCache();
-        return new CourseDto(course.getId(), course.getName(), course.getCollege() != null ? course.getCollege().getId() : null, course.getStatus(), course.getEffectiveCourseType());
+        return toDto(course);
     }
 
     public record AutoDailyTimeEstimate(
@@ -915,6 +949,7 @@ public class CourseService {
 
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        requireWritable(course);
 
         if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
@@ -1066,6 +1101,7 @@ public class CourseService {
 
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        requireWritable(course);
 
         if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");

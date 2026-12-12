@@ -66,6 +66,21 @@ public class Course {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    @Column(name = "owner_id")
+    private Long ownerId;
+
+    @Column(name = "archived_at")
+    private LocalDateTime archivedAt;
+
+    @Column(name = "archived_by")
+    private Long archivedBy;
+
+    @Column(name = "purge_after")
+    private LocalDateTime purgeAfter;
+
+    @Column(name = "empty_since")
+    private LocalDateTime emptySince;
+
     @OneToOne(mappedBy = "course", fetch = FetchType.LAZY)
     private Syllabus syllabus;
 
@@ -79,6 +94,14 @@ public class Course {
 
     public boolean isDeleted() {
         return deletedAt != null;
+    }
+
+    public boolean isArchived() {
+        return archivedAt != null;
+    }
+
+    public boolean isReadOnly() {
+        return isArchived() || isDeleted() || isLocked();
     }
 
     @Override

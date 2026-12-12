@@ -72,5 +72,34 @@ public class MockAiEngineClient implements AiEngineClient {
                 new CheatSheetAiResponseData.ResponseMeta("fake-haiku", "cheat-sheets-v1", 10L)
         );
     }
+
+    @Override
+    public GenieChatAiResponseData askGenie(GenieChatAiRequest request) {
+        String firstTopicId = (request.getTopics() != null && !request.getTopics().isEmpty())
+                ? request.getTopics().get(0).getId()
+                : null;
+        int firstChap = (request.getTopics() != null && !request.getTopics().isEmpty()
+                && request.getTopics().get(0).getChapterNumber() != null)
+                ? request.getTopics().get(0).getChapterNumber()
+                : 1;
+        String firstTitle = (request.getTopics() != null && !request.getTopics().isEmpty())
+                ? request.getTopics().get(0).getTitle()
+                : "Topic";
+        List<GenieChatAiResponseData.CitationItem> citations = firstTopicId != null
+                ? List.of(new GenieChatAiResponseData.CitationItem(firstTopicId, firstChap, "Chapter " + firstChap + " / " + firstTitle))
+                : List.of();
+        return new GenieChatAiResponseData(
+                true,
+                "en",
+                "Mock grounded answer from course material.",
+                citations,
+                new ResponseMeta("fake-genie-light", "genie-chat-v1", new UsageMeta(25, 15), 10, "mock")
+        );
+    }
+
+    @Override
+    public ExtractMaterialTextAiResponse extractMaterialText(byte[] fileBytes, String fileName) {
+        return new ExtractMaterialTextAiResponse(List.of(), 0);
+    }
 }
 

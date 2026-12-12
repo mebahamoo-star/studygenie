@@ -5,16 +5,17 @@
  * - 100% translated via `t.*`. No hardcoded strings.
  */
 import { createFileRoute, redirect, Link, useNavigate } from "@tanstack/react-router";
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useApp } from "@/lib/app-state";
 import { arTranslations } from "@/components/landing/i18n/ar";
 import { enTranslations } from "@/components/landing/i18n/en";
 import { Genie, GenieLogo } from "@/components/Genie";
 import { ThemeToggle } from "@/components/AppShell";
+import { ExamWarningMascotModal } from "@/components/ExamWarningMascotModal";
 import { SoundToggle } from "@/components/landing/sound/SoundToggle";
 import { Button } from "@/components/ui/button";
-import { Globe, User } from "lucide-react";
+import { AlertTriangle, Globe, User } from "lucide-react";
 import { getStoredAccessToken } from "@/lib/api/client";
 
 import { BookPager } from "@/components/landing/pager/BookPager";
@@ -56,6 +57,7 @@ export const Route = createFileRoute("/")({
 function Landing() {
   const { lang, setLang, isAuthenticated } = useApp();
   const navigate = useNavigate();
+  const [isExamWarningOpen, setIsExamWarningOpen] = useState(false);
 
   useEffect(() => {
     const hasStoredSession =
@@ -148,8 +150,21 @@ function Landing() {
           <GenieLogo textClassName="hidden md:inline" />
         </Link>
 
-        {/* Ordered controls: [Language] [Theme] [Sound] [Log in] [Get Started] */}
+        {/* Ordered controls: [Test Genie] [Language] [Theme] [Sound] [Log in] [Get Started] */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Temporary preview button for ExamWarningMascotModal */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="test-genie-btn"
+            onClick={() => setIsExamWarningOpen(true)}
+            className="h-9 sm:h-10 rounded-xl border-amber-300 bg-amber-50 px-2 sm:px-3 text-xs font-bold text-amber-900 shadow-2xs hover:bg-amber-100 hover:text-amber-950 shrink-0"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <span>Test Genie</span>
+          </Button>
+
           {/* 1. Language Switcher */}
           <button
             type="button"
@@ -205,6 +220,11 @@ function Landing() {
       <main className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
         <BookPager pages={pages} lang={lang} t={t} />
       </main>
+
+      <ExamWarningMascotModal
+        open={isExamWarningOpen}
+        onOpenChange={setIsExamWarningOpen}
+      />
     </div>
   );
 }

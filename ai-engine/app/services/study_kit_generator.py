@@ -1,12 +1,17 @@
 import asyncio
+import logging
 import random
 import re
 import time
 
 from app.config import settings
 from app.errors import AppError
-from app.llm.factory import get_provider
+from app.llm.base import ProviderRateLimited, ProviderTimeout
+from app.llm.cache import get_cache, make_cache_key
+from app.llm.factory import get_model_for_task, get_provider
 from app.prompts.study_kit import PROMPT_VERSION, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
+
+logger = logging.getLogger(__name__)
 from app.schemas.common import ResponseMeta, UsageMeta
 from app.schemas.study_kit import (
     FailedTopic,
@@ -136,6 +141,28 @@ def detect_topic_language(topic: TopicInput) -> str:
 
 async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, rand: random.Random) -> tuple[TopicKit, FailedTopic, dict[str, int], str]:
     provider = get_provider()
+    provider_name = provider.__class__.__name__
+    target_model = get_model_for_task("study_kit")
+
+    cache = get_cache()
+    cache_key = make_cache_key(
+        "study_kit",
+        provider_name,
+        target_model,
+        {
+            "course_name": req.course_name,
+            "chapter_title": topic.chapter_title,
+            "subtopics": topic.subtopics,
+            "source_excerpt": topic.source_excerpt or "",
+            "flashcards_per_topic": req.flashcards_per_topic,
+            "questions_per_topic": req.questions_per_topic,
+            "quiz_type": getattr(req, "quiz_type", "MIXED") or "MIXED",
+        },
+    )
+    if provider_name != "FakeProvider":
+        cached = cache.get(cache_key)
+        if isinstance(cached, TopicKit):
+            return cached.model_copy(update={"ref": topic.ref}, deep=True), None, {"prompt_tokens": 0, "output_tokens": 0}, target_model
     
     quiz_type = getattr(req, "quiz_type", "MIXED") or "MIXED"
     feedback_parts = []
@@ -164,19 +191,21 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         parsed_result, usage, model = await provider.generate_json(
             system=SYSTEM_PROMPT,
             user=user_prompt,
-            model=settings.llm_model_study_kit,
+            model=target_model,
             temperature=settings.llm_temperature_study_kit,
             max_output_tokens=settings.llm_max_output_tokens_study_kit,
             schema=StudyKitResult
         )
         
         topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic)
+        if provider_name != "FakeProvider":
+            cache.set(cache_key, topic_kit)
         return topic_kit, None, usage, model
     except Exception as e:
-        import traceback; traceback.print_exc()
-        # Returning failure
-        err_code = getattr(e, "error_code", "TOPIC_GENERATION_FAILED")
-        return None, FailedTopic(ref=topic.ref, error_code=err_code), {"prompt_tokens": 0, "output_tokens": 0}, settings.llm_model_study_kit
+        logger.error("job=study_kit topic=%s provider=%s error=%s", topic.ref, provider_name, e)
+        is_busy = isinstance(e, (ProviderRateLimited, ProviderTimeout)) or "503" in str(e)
+        err_code = "SERVICE_BUSY" if is_busy else getattr(e, "error_code", "TOPIC_GENERATION_FAILED")
+        return None, FailedTopic(ref=topic.ref, error_code=err_code), {"prompt_tokens": 0, "output_tokens": 0}, target_model
 
 async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> StudyKitResponseData:
     start_t = time.time()
@@ -193,7 +222,7 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
     topics = []
     failed_topics = []
     total_usage = {"prompt_tokens": 0, "output_tokens": 0}
-    last_model = settings.llm_model_study_kit
+    last_model = get_model_for_task("study_kit")
     
     for t_kit, f_kit, usage, model in results:
         total_usage["prompt_tokens"] += usage["prompt_tokens"]
@@ -206,6 +235,8 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
             failed_topics.append(f_kit)
             
     if not topics:
+        if any(f.error_code == "SERVICE_BUSY" for f in failed_topics):
+            raise AppError(status_code=503, error_code="SERVICE_BUSY", message="Service busy, try again")
         raise AppError(status_code=502, error_code="ALL_TOPICS_FAILED", message="Failed to generate any valid study items")
 
     duration_ms = int((time.time() - start_t) * 1000)
