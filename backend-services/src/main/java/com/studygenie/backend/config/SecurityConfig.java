@@ -149,8 +149,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*/topics/*", "/api/v1/courses/*/syllabus").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*").hasAnyRole("ADMIN", "MODERATOR")
 
-                        // Public read-only community exam challenges feed; all personal exam reads/writes require authentication
-                        .requestMatchers(HttpMethod.GET, "/api/v1/exams/challenges").permitAll()
+                        // All personal and community exam reads/writes require authentication
                         .requestMatchers("/api/v1/exams", "/api/v1/exams/**").authenticated()
 
                         // All write operations and AI/study endpoints require authentication

@@ -26,6 +26,7 @@ import com.studygenie.backend.repository.StudyPlanRepository;
 import com.studygenie.backend.entity.enums.CourseStatus;
 
 import com.studygenie.backend.exception.ResourceNotFoundException;
+import com.studygenie.backend.exception.UnauthorizedException;
 
 import com.studygenie.backend.repository.CollegeRepository;
 
@@ -53,6 +54,7 @@ import org.slf4j.Logger;
 
 import org.slf4j.LoggerFactory;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -190,88 +192,92 @@ public class ExamController {
 
 
     @GetMapping("/challenges")
-
+    @Transactional(readOnly = true)
     @Operation(summary = "Get community exam challenges from peers in same university/college")
-
     public ResponseEntity<ApiResponse<List<CommunityExamChallengeDto>>> getCommunityChallenges(
-
             @AuthenticationPrincipal AuthenticatedUser userDetails,
+            @RequestParam(value = "college_id", required = false) String collegeIdRaw,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size) {
 
-            @RequestParam(value = "college_id", required = false) Long collegeId) {
+        if (userDetails == null || userDetails.id() == null) {
+            throw new UnauthorizedException("Unauthorized");
+        }
 
-        String cacheKey = (collegeId != null ? collegeId : "all") + "_" + (userDetails != null ? userDetails.id() : "anon");
+        Long collegeId = null;
+        if (collegeIdRaw != null && !collegeIdRaw.isBlank()) {
+            try {
+                long parsed = Long.parseLong(collegeIdRaw.trim());
+                if (parsed > 0) {
+                    collegeId = parsed;
+                }
+            } catch (NumberFormatException ignored) {
+                // Non-numeric legacy localStorage college ID (e.g. "eng", "undefined"): ignore filter instead of 400
+            }
+        }
+
+        Long currentStudentId = userDetails.id();
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+
+        String cacheKey = (collegeId != null ? collegeId : "all")
+                + "_" + currentStudentId
+                + "_p" + safePage
+                + "_s" + safeSize;
 
         CachedChallenges cached = challengesCache.get(cacheKey);
-
         if (cached != null && (System.currentTimeMillis() - cached.timestamp() < 30_000)) {
-
             return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", cached.list()));
-
         }
 
+        Student student = studentRepository.findById(currentStudentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
+        Long currentUniId = student.getUniversity() != null ? student.getUniversity().getId() : null;
+        if (currentUniId == null) {
+            return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", List.of()));
+        }
 
-        Long currentStudentId = userDetails != null ? userDetails.id() : null;
-
-        Student student = currentStudentId != null ? studentRepository.findById(currentStudentId).orElse(null) : null;
-
-
-
+        Set<Long> enrolledCourseIds = new HashSet<>();
         Set<String> enrolledCourseNames = new HashSet<>();
-
-        if (student != null && student.getEnrolledCourses() != null) {
-
+        if (student.getEnrolledCourses() != null) {
             for (Course c : student.getEnrolledCourses()) {
-
-                if (c.getName() != null) {
-
-                    enrolledCourseNames.add(c.getName().trim().toLowerCase());
-
+                if (c == null) continue;
+                if (c.getId() != null) {
+                    enrolledCourseIds.add(c.getId());
                 }
-
+                if (c.getName() != null && !c.getName().isBlank()) {
+                    enrolledCourseNames.add(c.getName().trim().toLowerCase(Locale.ROOT));
+                }
             }
-
         }
 
+        Set<Long> myExamCourseIds = new HashSet<>();
+        Set<String> myExamCourses = new HashSet<>();
+        for (Exam ownExam : examRepository.findByStudentIdOrderByDateAsc(currentStudentId)) {
+            if (ownExam == null) continue;
+            if (ownExam.getCourseId() != null) {
+                myExamCourseIds.add(ownExam.getCourseId());
+            }
+            if (ownExam.getCourse() != null && !ownExam.getCourse().isBlank()) {
+                myExamCourses.add(ownExam.getCourse().trim().toLowerCase(Locale.ROOT));
+            }
+        }
 
-
-        Set<String> myExamCourses = currentStudentId != null
-
-                ? examRepository.findByStudentIdOrderByDateAsc(currentStudentId).stream()
-
-                    .map(e -> e.getCourse().trim().toLowerCase())
-
-                    .collect(Collectors.toSet())
-
-                : Collections.emptySet();
-
-
-
-        List<Exam> allExams = examRepository.findAll();
-
-        Map<String, CommunityExamChallengeDto> challengeMap = new LinkedHashMap<>();
-
-
-
-        // Preload courses in memory to eliminate N+1 queries
-
-        List<Course> allCourses = courseRepository.findAll();
-
+        // Load only active courses in the student's university (never findAll across all universities)
+        List<Course> uniCourses = courseRepository.findActiveByUniversityId(currentUniId);
+        Map<Long, Course> courseMapById = new HashMap<>();
         Map<String, Course> courseMapByName = new HashMap<>();
-
-        for (Course c : allCourses) {
-
-            if (c.getName() != null) {
-
-                courseMapByName.putIfAbsent(c.getName().trim().toLowerCase(), c);
-
+        for (Course c : uniCourses) {
+            if (c.getId() != null) {
+                courseMapById.put(c.getId(), c);
             }
-
+            if (c.getName() != null && !c.getName().isBlank()) {
+                courseMapByName.putIfAbsent(c.getName().trim().toLowerCase(Locale.ROOT), c);
+            }
         }
 
-
-
-        // Preload student enrollment pairs for all courses to calculate authentic studying counts
+        // Preload enrollment pairs for courses in this university
         Map<Long, Set<Long>> enrollmentsByCourseId = new HashMap<>();
         try {
             List<Object[]> enrollmentPairs = studentRepository.findAllEnrollmentPairs();
@@ -279,8 +285,10 @@ public class ExamController {
                 for (Object[] pair : enrollmentPairs) {
                     if (pair != null && pair.length >= 2 && pair[0] != null && pair[1] != null) {
                         Long cId = ((Number) pair[0]).longValue();
-                        Long sId = ((Number) pair[1]).longValue();
-                        enrollmentsByCourseId.computeIfAbsent(cId, k -> new HashSet<>()).add(sId);
+                        if (courseMapById.containsKey(cId)) {
+                            Long sId = ((Number) pair[1]).longValue();
+                            enrollmentsByCourseId.computeIfAbsent(cId, k -> new HashSet<>()).add(sId);
+                        }
                     }
                 }
             }
@@ -288,122 +296,93 @@ public class ExamController {
             log.warn("Could not prefetch enrollment pairs: {}", e.getMessage());
         }
 
-        // Group exams by normalized course name, scoped to the current student's university
-        Long currentUniId = (student != null && student.getUniversity() != null)
-                ? student.getUniversity().getId()
-                : null;
+        // Query upcoming peer exams in the student's university (excluding self and past exams)
+        LocalDate today = LocalDate.now();
+        List<Exam> peerExams = examRepository.findUpcomingChallengesByUniversity(
+                currentUniId,
+                currentStudentId,
+                today,
+                PageRequest.of(0, 200)
+        );
 
-        Map<String, List<Exam>> examsByCourse = new LinkedHashMap<>();
+        record ChallengeGroup(Course matchedCourse, String normalizedName, String examType, List<Exam> exams) {}
+        Map<String, ChallengeGroup> grouped = new LinkedHashMap<>();
 
-        for (Exam e : allExams) {
-            if (currentUniId != null) {
-                Long examUniId = (e.getStudent() != null && e.getStudent().getUniversity() != null)
-                        ? e.getStudent().getUniversity().getId()
+        for (Exam e : peerExams) {
+            if (e == null) continue;
+            String rawCourseName = e.getCourse() != null ? e.getCourse().trim() : "";
+            Course matchedCourse = e.getCourseId() != null ? courseMapById.get(e.getCourseId()) : null;
+            String normalizedName = rawCourseName.toLowerCase(Locale.ROOT);
+            if (matchedCourse == null && !normalizedName.isEmpty()) {
+                matchedCourse = courseMapByName.get(normalizedName);
+            }
+
+            if (matchedCourse == null && normalizedName.isEmpty()) {
+                continue;
+            }
+
+            // Scope by college_id if provided
+            if (collegeId != null) {
+                Long matchedColId = (matchedCourse != null && matchedCourse.getCollege() != null)
+                        ? matchedCourse.getCollege().getId()
                         : null;
-                if (!currentUniId.equals(examUniId)) {
-                    continue;
-                }
-            } else {
-                // If the current student has no university attached yet, only show their own exams
-                if (currentStudentId == null || e.getStudent() == null || !currentStudentId.equals(e.getStudent().getId())) {
+                if (!collegeId.equals(matchedColId)) {
                     continue;
                 }
             }
 
-            String courseName = e.getCourse() != null ? e.getCourse().trim() : "";
+            String courseKey = matchedCourse != null
+                    ? "id:" + matchedCourse.getId()
+                    : (e.getCourseId() != null ? "id:" + e.getCourseId() : "name:" + normalizedName);
+            String examType = (e.getType() != null && !e.getType().isBlank())
+                    ? e.getType().trim()
+                    : "Exam";
+            String groupKey = courseKey + "::" + examType.toUpperCase(Locale.ROOT);
 
-            if (courseName.isBlank()) continue;
-
-            examsByCourse.computeIfAbsent(courseName.toLowerCase(), k -> new ArrayList<>()).add(e);
-
+            Course finalMatchedCourse = matchedCourse;
+            grouped.computeIfAbsent(groupKey, k -> new ChallengeGroup(finalMatchedCourse, normalizedName, examType, new ArrayList<>()))
+                    .exams()
+                    .add(e);
         }
 
-
-
-        for (Map.Entry<String, List<Exam>> entry : examsByCourse.entrySet()) {
-
-            String key = entry.getKey();
-
-            List<Exam> courseExams = entry.getValue();
-
-            if (courseExams.isEmpty()) continue;
-
-
-
-            // Pick the primary representative exam that preserves the original author / peer uploader
+        List<CommunityExamChallengeDto> result = new ArrayList<>();
+        for (ChallengeGroup group : grouped.values()) {
+            List<Exam> groupExams = group.exams();
+            if (groupExams.isEmpty()) continue;
 
             Exam rep = null;
-
-            // 1. Try finding a peer exam (not current student) with a valid uploader name
-
-            for (Exam e : courseExams) {
-
-                boolean isPeer = currentStudentId == null || (e.getStudent() != null && !e.getStudent().getId().equals(currentStudentId));
-
+            for (Exam e : groupExams) {
                 String up = e.getUploaderName();
-
-                if (isPeer && up != null && !up.isBlank() && !up.equalsIgnoreCase("You") && !up.equalsIgnoreCase("me")) {
-
+                if (up != null && !up.isBlank() && !up.equalsIgnoreCase("You") && !up.equalsIgnoreCase("me")) {
                     rep = e;
-
                     break;
-
                 }
-
             }
-
-            // 2. Fall back to any exam with a valid uploader name
-
             if (rep == null) {
-
-                for (Exam e : courseExams) {
-
-                    String up = e.getUploaderName();
-
-                    if (up != null && !up.isBlank() && !up.equalsIgnoreCase("You") && !up.equalsIgnoreCase("me")) {
-
-                        rep = e;
-
-                        break;
-
-                    }
-
-                }
-
+                rep = groupExams.get(0);
             }
 
-            // 3. Fall back to earliest created exam
+            Course matchedCourse = group.matchedCourse();
+            Long matchedCourseId = matchedCourse != null ? matchedCourse.getId() : rep.getCourseId();
+            String courseName = matchedCourse != null && matchedCourse.getName() != null
+                    ? matchedCourse.getName()
+                    : (rep.getCourse() != null && !rep.getCourse().isBlank() ? rep.getCourse().trim() : "Untitled Course");
 
-            if (rep == null) {
-
-                rep = courseExams.get(0);
-
-            }
-
-
-
-            String courseName = rep.getCourse().trim();
-
-            Course matchedCourse = courseMapByName.get(key);
-
-            Long matchedCourseId = matchedCourse != null ? matchedCourse.getId() : null;
-
-
-
-                        int chaptersCount = 0;
+            int chaptersCount = 0;
             if (matchedCourseId != null) {
                 Syllabus syl = syllabusRepository.findByCourseId(matchedCourseId).orElse(null);
                 if (syl != null) {
                     chaptersCount = topicRepository.findBySyllabusId(syl.getId()).size();
                 }
             }
-            boolean hasSyllabus = chaptersCount > 0 || (matchedCourse != null && matchedCourse.getStatus() == CourseStatus.READY);
+            boolean hasSyllabus = matchedCourse != null && matchedCourse.getStatus() == CourseStatus.READY;
 
-            boolean isJoined = enrolledCourseNames.contains(key) || myExamCourses.contains(key);
+            String normKey = group.normalizedName();
+            boolean isJoined = (matchedCourseId != null && (enrolledCourseIds.contains(matchedCourseId) || myExamCourseIds.contains(matchedCourseId)))
+                    || (!normKey.isEmpty() && (enrolledCourseNames.contains(normKey) || myExamCourses.contains(normKey)));
 
-            // Calculate authentic count of distinct students studying this course
             Set<Long> studyingStudentIds = new HashSet<>();
-            for (Exam e : courseExams) {
+            for (Exam e : groupExams) {
                 if (e.getStudent() != null && e.getStudent().getId() != null) {
                     studyingStudentIds.add(e.getStudent().getId());
                 }
@@ -424,98 +403,55 @@ public class ExamController {
             }
             int realStudyingCount = Math.max(1, studyingStudentIds.size());
 
-
-
-            String uploader = (rep.getUploaderName() != null && !rep.getUploaderName().isBlank() && !rep.getUploaderName().equalsIgnoreCase("You") && !rep.getUploaderName().equalsIgnoreCase("me"))
-
+            String uploader = (rep.getUploaderName() != null && !rep.getUploaderName().isBlank()
+                    && !rep.getUploaderName().equalsIgnoreCase("You") && !rep.getUploaderName().equalsIgnoreCase("me"))
                     ? rep.getUploaderName()
-
-                    : (rep.getStudent() != null && rep.getStudent().getFullName() != null && !rep.getStudent().getFullName().equalsIgnoreCase("You"))
-
+                    : (rep.getStudent() != null && rep.getStudent().getFullName() != null
+                    && !rep.getStudent().getFullName().equalsIgnoreCase("You"))
                     ? rep.getStudent().getFullName()
-
                     : "Peer Student";
 
-
-
             String uniName = (rep.getStudent() != null && rep.getStudent().getUniversity() != null)
-
                     ? rep.getStudent().getUniversity().getName()
-
-                    : (student != null && student.getUniversity() != null ? student.getUniversity().getName() : "University");
-
-
+                    : (student.getUniversity() != null ? student.getUniversity().getName() : "University");
 
             String colName = (matchedCourse != null && matchedCourse.getCollege() != null)
-
                     ? matchedCourse.getCollege().getName()
-
                     : "College";
 
-
-
-            CommunityExamChallengeDto dto = new CommunityExamChallengeDto(
-
+            result.add(new CommunityExamChallengeDto(
                     rep.getId(),
-
                     matchedCourseId,
-
                     courseName,
-
-                    rep.getType(),
-
+                    group.examType(),
                     rep.getDate(),
-
                     rep.getProfessor(),
-
                     uploader,
-
                     uniName,
-
                     colName,
-
                     hasSyllabus,
-
                     chaptersCount,
-
                     realStudyingCount,
-
                     isJoined
-
-            );
-
-
-
-            challengeMap.put(key, dto);
-
+            ));
         }
 
-
-
-        List<CommunityExamChallengeDto> result = new ArrayList<>(challengeMap.values());
-
         result.sort((a, b) -> {
-
             if (a.isJoined() != b.isJoined()) {
-
                 return a.isJoined() ? 1 : -1;
-
             }
-
             if (a.examDate() == null) return 1;
-
             if (b.examDate() == null) return -1;
-
             return a.examDate().compareTo(b.examDate());
-
         });
 
+        int fromIdx = safePage * safeSize;
+        List<CommunityExamChallengeDto> paged = fromIdx >= result.size()
+                ? List.of()
+                : result.subList(fromIdx, Math.min(fromIdx + safeSize, result.size()));
 
-
-        challengesCache.put(cacheKey, new CachedChallenges(System.currentTimeMillis(), result));
-
-        return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", result));
-
+        challengesCache.put(cacheKey, new CachedChallenges(System.currentTimeMillis(), paged));
+        return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", paged));
     }
 
 

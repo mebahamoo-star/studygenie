@@ -1155,11 +1155,20 @@ export interface CommunityChallenge {
 }
 
 export const examService = {
-  async getCommunityChallenges(collegeId?: number | string): Promise<CommunityChallenge[]> {
+  async getCommunityChallenges(
+    collegeId?: number | string,
+    page = 0,
+    size = 20,
+  ): Promise<CommunityChallenge[]> {
     try {
-      const url = collegeId
-        ? `/api/v1/exams/challenges?college_id=${collegeId}`
-        : "/api/v1/exams/challenges";
+      const params = new URLSearchParams();
+      if (collegeId !== undefined && collegeId !== null && /^\d+$/.test(String(collegeId).trim())) {
+        params.set("college_id", String(collegeId).trim());
+      }
+      if (page > 0) params.set("page", String(page));
+      if (size !== 20) params.set("size", String(size));
+      const qs = params.toString();
+      const url = qs ? `/api/v1/exams/challenges?${qs}` : "/api/v1/exams/challenges";
       const res = await fetchApi<any[]>(url);
       if (!res.data) return [];
       return res.data.map((item: any) => ({
@@ -1177,8 +1186,12 @@ export const examService = {
         peerCount: item.peer_count || item.peerCount || 1,
         isJoined: item.is_joined ?? item.isJoined ?? false,
       }));
-    } catch {
-      return [];
+    } catch (err: any) {
+      console.error("Failed to fetch community challenges", {
+        status: err?.status,
+        body: err?.data ?? err?.message,
+      });
+      throw err;
     }
   },
 

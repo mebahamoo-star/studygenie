@@ -4,6 +4,8 @@ import com.studygenie.backend.entity.Course;
 import com.studygenie.backend.entity.enums.CourseStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -15,4 +17,12 @@ public interface CourseRepository extends JpaRepository<Course, Long>, JpaSpecif
     Optional<Course> findFirstByNameIgnoreCase(String name);
     long countByDeletedAtIsNull();
     long countByStatusAndDeletedAtIsNull(CourseStatus status);
+
+    @Query("""
+            SELECT c FROM Course c
+            JOIN FETCH c.college col
+            WHERE col.university.id = :universityId
+              AND c.deletedAt IS NULL
+            """)
+    List<Course> findActiveByUniversityId(@Param("universityId") Long universityId);
 }
