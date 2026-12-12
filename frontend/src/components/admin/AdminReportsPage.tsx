@@ -2,17 +2,20 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   ExternalLink,
   FileWarning,
+  MessageSquareWarning,
   Pencil,
   RefreshCw,
   Search,
   Sparkles,
   Trash2,
+  VolumeX,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +24,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -29,9 +33,11 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { adminService, authService } from "@/lib/api/services";
-import type { AdminReportDto } from "@/lib/api/types";
+import type { AdminChatReportDto, AdminReportDto } from "@/lib/api/types";
 import { useApp } from "@/lib/app-state";
 import { cn } from "@/lib/utils";
+
+type ReportTab = "courses" | "chat" | "genie";
 
 const STATUS_BADGE: Record<string, string> = {
   PENDING: "bg-amber-500/15 text-amber-600 border-amber-500/30 dark:text-amber-400",
@@ -53,18 +59,33 @@ export default function AdminReportsPage() {
   const activeRole = verifiedUser?.role ?? user?.role;
   const isAdmin = activeRole === "ADMIN";
 
+  const [activeTab, setActiveTab] = useState<ReportTab>("courses");
   const [page, setPage] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [reasonFilter, setReasonFilter] = useState<string>("");
   const [searchInput, setSearchInput] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+
   const [selectedReport, setSelectedReport] = useState<AdminReportDto | null>(null);
+  const [selectedMessageReport, setSelectedMessageReport] = useState<AdminChatReportDto | null>(null);
   const [adminNote, setAdminNote] = useState<string>("");
-  const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
+
+  const [editingTopicId, setEditingTopicId] = useState<number | null>(null);
   const [editingTopicTitle, setEditingTopicTitle] = useState<string>("");
   const [editingTopicWeek, setEditingTopicWeek] = useState<string>("");
 
-  const { data, isLoading, isError, isFetching } = useQuery({
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmMuteOpen, setConfirmMuteOpen] = useState(false);
+  const [muteDuration, setMuteDuration] = useState<string>("1440");
+  const [muteReason, setMuteReason] = useState<string>("");
+
+  const { data: counts } = useQuery({
+    queryKey: ["admin", "report-counts"],
+    queryFn: () => adminService.getReportCounts(),
+    staleTime: 15_000,
+  });
+
+  const courseReportsQuery = useQuery({
     queryKey: [
       "admin",
       "reports",
@@ -78,6 +99,43 @@ export default function AdminReportsPage() {
         reason: reasonFilter || undefined,
         search: searchQuery || undefined,
       }),
+    enabled: activeTab === "courses",
+    staleTime: 15_000,
+  });
+
+  const chatReportsQuery = useQuery({
+    queryKey: [
+      "admin",
+      "chat-reports",
+      { page, size: 15, status: statusFilter, reason: reasonFilter, search: searchQuery },
+    ],
+    queryFn: () =>
+      adminService.getChatReports({
+        page,
+        size: 15,
+        status: statusFilter || undefined,
+        reason: reasonFilter || undefined,
+        search: searchQuery || undefined,
+      }),
+    enabled: activeTab === "chat",
+    staleTime: 15_000,
+  });
+
+  const genieReportsQuery = useQuery({
+    queryKey: [
+      "admin",
+      "genie-reports",
+      { page, size: 15, status: statusFilter, reason: reasonFilter, search: searchQuery },
+    ],
+    queryFn: () =>
+      adminService.getGenieReports({
+        page,
+        size: 15,
+        status: statusFilter || undefined,
+        reason: reasonFilter || undefined,
+        search: searchQuery || undefined,
+      }),
+    enabled: activeTab === "genie",
     staleTime: 15_000,
   });
 
@@ -88,29 +146,100 @@ export default function AdminReportsPage() {
     staleTime: 15_000,
   });
 
+  const invalidateAllReportQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+    queryClient.invalidateQueries({ queryKey: ["admin", "chat-reports"] });
+    queryClient.invalidateQueries({ queryKey: ["admin", "genie-reports"] });
+    queryClient.invalidateQueries({ queryKey: ["admin", "report-counts"] });
+    queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
+  };
+
   const updateReportMutation = useMutation({
     mutationFn: ({
       reportId,
       status,
       note,
     }: {
-      reportId: string;
+      reportId: number;
       status: "PENDING" | "IN_REVIEW" | "RESOLVED" | "REJECTED";
       note: string;
     }) => adminService.updateReport(reportId, { status, adminNote: note }),
     onSuccess: (updated) => {
       toast.success(`Report marked as ${updated.status}`);
       setSelectedReport(updated);
-      queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
-      queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
+      invalidateAllReportQueries();
     },
     onError: (err: Error) => {
       toast.error(err.message || "Failed to update report");
     },
   });
 
+  const updateMessageReportMutation = useMutation({
+    mutationFn: ({
+      reportId,
+      type,
+      status,
+      note,
+    }: {
+      reportId: number;
+      type: "chat" | "genie";
+      status: "PENDING" | "IN_REVIEW" | "RESOLVED" | "REJECTED";
+      note: string;
+    }) =>
+      type === "chat"
+        ? adminService.updateChatReport(reportId, { status, adminNote: note })
+        : adminService.updateGenieReport(reportId, { status, adminNote: note }),
+    onSuccess: (updated) => {
+      toast.success(`Report marked as ${updated.status}`);
+      setSelectedMessageReport(updated);
+      invalidateAllReportQueries();
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || "Failed to update report");
+    },
+  });
+
+  const deleteMessageMutation = useMutation({
+    mutationFn: (reportId: number) => adminService.deleteReportedChatMessage(reportId),
+    onSuccess: (updated) => {
+      toast.success(
+        lang === "ar" ? "تم حذف الرسالة بنجاح" : "Reported message deleted",
+      );
+      setSelectedMessageReport(updated);
+      setConfirmDeleteOpen(false);
+      invalidateAllReportQueries();
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || "Failed to delete reported message");
+    },
+  });
+
+  const muteAuthorMutation = useMutation({
+    mutationFn: ({
+      reportId,
+      durationMinutes,
+      reason,
+    }: {
+      reportId: number;
+      durationMinutes?: number;
+      reason?: string;
+    }) => adminService.muteReportedChatAuthor(reportId, { durationMinutes, reason }),
+    onSuccess: (updated) => {
+      toast.success(
+        lang === "ar" ? "تم كتم صاحب الرسالة بنجاح" : "Author muted in course chat",
+      );
+      setSelectedMessageReport(updated);
+      setConfirmMuteOpen(false);
+      setMuteReason("");
+      invalidateAllReportQueries();
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || "Failed to mute author");
+    },
+  });
+
   const reanalyzeMutation = useMutation({
-    mutationFn: (courseId: string) => adminService.reanalyzeCourse(courseId),
+    mutationFn: (courseId: number) => adminService.reanalyzeCourse(courseId),
     onSuccess: () => {
       toast.success("Course re-analysis started");
       if (selectedReport?.courseId) {
@@ -131,8 +260,8 @@ export default function AdminReportsPage() {
       title,
       weekNumber,
     }: {
-      courseId: string;
-      topicId: string;
+      courseId: number;
+      topicId: number;
       title: string;
       weekNumber?: number;
     }) => adminService.updateCourseTopic(courseId, topicId, { title, weekNumber }),
@@ -151,7 +280,7 @@ export default function AdminReportsPage() {
   });
 
   const deleteTopicMutation = useMutation({
-    mutationFn: ({ courseId, topicId }: { courseId: string; topicId: string }) =>
+    mutationFn: ({ courseId, topicId }: { courseId: number; topicId: number }) =>
       adminService.deleteCourseTopic(courseId, topicId),
     onSuccess: () => {
       toast.success("Topic deleted");
@@ -166,10 +295,24 @@ export default function AdminReportsPage() {
     },
   });
 
-  const openDrawer = (report: AdminReportDto) => {
+  const handleTabChange = (tab: ReportTab) => {
+    setActiveTab(tab);
+    setPage(0);
+    setSelectedReport(null);
+    setSelectedMessageReport(null);
+  };
+
+  const openCourseDrawer = (report: AdminReportDto) => {
     setSelectedReport(report);
+    setSelectedMessageReport(null);
     setAdminNote(report.adminNote || "");
     setEditingTopicId(null);
+  };
+
+  const openMessageDrawer = (report: AdminChatReportDto) => {
+    setSelectedMessageReport(report);
+    setSelectedReport(null);
+    setAdminNote(report.adminNote || "");
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -178,19 +321,103 @@ export default function AdminReportsPage() {
     setSearchQuery(searchInput.trim());
   };
 
+  const activeMessageQuery = activeTab === "chat" ? chatReportsQuery : genieReportsQuery;
+  const activePageData =
+    activeTab === "courses" ? courseReportsQuery.data : activeMessageQuery.data;
+  const isLoadingList =
+    activeTab === "courses" ? courseReportsQuery.isLoading : activeMessageQuery.isLoading;
+  const isErrorList =
+    activeTab === "courses" ? courseReportsQuery.isError : activeMessageQuery.isError;
+  const isFetchingList =
+    activeTab === "courses" ? courseReportsQuery.isFetching : activeMessageQuery.isFetching;
+
+  const tabs: Array<{
+    id: ReportTab;
+    label: string;
+    ar: string;
+    icon: typeof FileWarning;
+    openCount: number;
+  }> = [
+    {
+      id: "courses",
+      label: "Courses",
+      ar: "المواد",
+      icon: FileWarning,
+      openCount: counts?.openCourseReports ?? 0,
+    },
+    {
+      id: "chat",
+      label: "Chat messages",
+      ar: "رسائل الدردشة",
+      icon: MessageSquareWarning,
+      openCount: counts?.openChatReports ?? 0,
+    },
+    {
+      id: "genie",
+      label: "Genie answers",
+      ar: "إجابات الجني",
+      icon: Bot,
+      openCount: counts?.openGenieReports ?? 0,
+    },
+  ];
+
   return (
     <div className="space-y-6" data-testid="admin-reports-page">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold md:text-3xl">
-            {lang === "ar" ? "صندوق بلاغات المواد" : "Course Reports Inbox"}
+            {lang === "ar" ? "صندوق البلاغات" : "Reports Inbox"}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {lang === "ar"
-              ? "مراجعة بلاغات الطلاب حول الخطط الدراسية والمواضيع المستخرجة."
-              : "Review and resolve student reports about syllabus accuracy and extracted topics."}
+              ? "مراجعة بلاغات المواد، رسائل الدردشة، وإجابات الجني واتخاذ الإجراءات المناسبة."
+              : "Review and resolve student reports across courses, chat messages, and Genie answers."}
           </p>
         </div>
+      </div>
+
+      {/* Tabs */}
+      <div
+        role="tablist"
+        aria-label="Report categories"
+        className="flex flex-wrap gap-2 border-b border-border pb-3"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-testid={`reports-tab-${tab.id}`}
+              onClick={() => handleTabChange(tab.id)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-all",
+                isActive
+                  ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                  : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{lang === "ar" ? tab.ar : tab.label}</span>
+              <span
+                data-testid={`reports-tab-badge-${tab.id}`}
+                className={cn(
+                  "inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold",
+                  isActive
+                    ? "bg-white/20 text-white"
+                    : tab.openCount > 0
+                      ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                      : "bg-muted text-muted-foreground",
+                )}
+              >
+                {tab.openCount}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Filters bar */}
@@ -205,9 +432,13 @@ export default function AdminReportsPage() {
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={
-                lang === "ar"
-                  ? "بحث برمز المادة، السبب، أو الوصف..."
-                  : "Search course code, reason, or description..."
+                activeTab === "courses"
+                  ? lang === "ar"
+                    ? "بحث برمز المادة، السبب، أو الوصف..."
+                    : "Search course, reason, or description..."
+                  : lang === "ar"
+                    ? "بحث بمحتوى الرسالة، الكاتب، أو السبب..."
+                    : "Search message content, author, course, or reason..."
               }
               className="pl-9"
             />
@@ -246,17 +477,17 @@ export default function AdminReportsPage() {
 
       {/* Table */}
       <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-        {isLoading ? (
+        {isLoadingList ? (
           <div className="space-y-3 p-6">
             {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-14 w-full rounded-xl" />
             ))}
           </div>
-        ) : isError || !data ? (
+        ) : isErrorList || !activePageData ? (
           <div className="p-8 text-center text-sm text-destructive">
-            {lang === "ar" ? "تعذر تحميل البلاغات." : "Failed to load course reports."}
+            {lang === "ar" ? "تعذر تحميل البلاغات." : "Failed to load reports."}
           </div>
-        ) : data.items.length === 0 ? (
+        ) : activePageData.items.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 p-12 text-center">
             <FileWarning className="h-10 w-10 text-muted-foreground/50" />
             <p className="text-base font-bold">
@@ -264,11 +495,11 @@ export default function AdminReportsPage() {
             </p>
             <p className="text-xs text-muted-foreground">
               {lang === "ar"
-                ? "جميع بلاغات المواد تمت معالجتها أو لا توجد نتائج."
-                : "All student course reports are clear or no items matched."}
+                ? "جميع البلاغات في هذا القسم تمت معالجتها أو لا توجد نتائج."
+                : "All reports in this category are clear or no items matched."}
             </p>
           </div>
-        ) : (
+        ) : activeTab === "courses" ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/40 text-xs font-bold uppercase text-muted-foreground">
@@ -282,7 +513,7 @@ export default function AdminReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {data.items.map((r) => (
+                {(courseReportsQuery.data?.items ?? []).map((r) => (
                   <tr key={r.id} className="transition hover:bg-muted/30">
                     <td className="px-4 py-3.5">
                       <span
@@ -327,7 +558,94 @@ export default function AdminReportsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => openDrawer(r)}
+                        onClick={() => openCourseDrawer(r)}
+                        className="rounded-xl text-xs font-bold"
+                      >
+                        {lang === "ar" ? "فحص ومعالجة" : "Inspect"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-muted/40 text-xs font-bold uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Message & Author</th>
+                  <th className="px-4 py-3">Course</th>
+                  <th className="px-4 py-3">Reason</th>
+                  <th className="px-4 py-3">Reporter</th>
+                  <th className="px-4 py-3">Created</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {(activeMessageQuery.data?.items ?? []).map((r) => (
+                  <tr key={r.id} className="transition hover:bg-muted/30">
+                    <td className="px-4 py-3.5">
+                      <div className="flex flex-col items-start gap-1">
+                        <span
+                          className={cn(
+                            "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold",
+                            STATUS_BADGE[r.status] || "bg-muted text-foreground",
+                          )}
+                        >
+                          {r.status}
+                        </span>
+                        {r.reportCount > 1 && (
+                          <span className="inline-flex items-center rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary">
+                            {r.reportCount} reports
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="max-w-sm px-4 py-3.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-foreground">
+                          {r.messageAuthorName || (activeTab === "genie" ? "Genie" : "Student")}
+                        </span>
+                        {r.messageDeleted && (
+                          <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                            Deleted
+                          </span>
+                        )}
+                        {r.authorMuted && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                            Muted
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                        {r.messageContentSnapshot || "(No message snapshot available)"}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs font-semibold text-foreground">
+                      {r.courseName || `Course #${r.courseId}`}
+                    </td>
+                    <td className="max-w-xs px-4 py-3.5">
+                      <div className="font-semibold text-foreground">{r.reason}</div>
+                      {r.details && (
+                        <div className="truncate text-xs text-muted-foreground">{r.details}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      <div className="font-semibold text-foreground">
+                        {r.reporterName || "Student"}
+                      </div>
+                      <div className="text-muted-foreground">{r.reporterEmail || "—"}</div>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-muted-foreground">
+                      {r.createdAt ? new Date(r.createdAt).toLocaleDateString() : "—"}
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openMessageDrawer(r)}
                         className="rounded-xl text-xs font-bold"
                       >
                         {lang === "ar" ? "فحص ومعالجة" : "Inspect"}
@@ -341,11 +659,12 @@ export default function AdminReportsPage() {
         )}
 
         {/* Pagination */}
-        {data && data.totalPages > 1 && (
+        {activePageData && activePageData.totalPages > 1 && (
           <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
             <span>
-              Page {data.page + 1} of {data.totalPages} ({data.totalElements} total)
-              {isFetching ? " · Updating..." : ""}
+              Page {activePageData.page + 1} of {activePageData.totalPages} (
+              {activePageData.totalElements} total)
+              {isFetchingList ? " · Updating..." : ""}
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -359,7 +678,7 @@ export default function AdminReportsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!data.hasNext}
+                disabled={!activePageData.hasNext}
                 onClick={() => setPage((p) => p + 1)}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -369,7 +688,7 @@ export default function AdminReportsPage() {
         )}
       </div>
 
-      {/* Report Detail Drawer / Modal */}
+      {/* Course Report Detail Drawer / Modal */}
       <Dialog
         open={Boolean(selectedReport)}
         onOpenChange={(open) => {
@@ -641,6 +960,302 @@ export default function AdminReportsPage() {
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Chat / Genie Message Report Detail Drawer / Modal */}
+      <Dialog
+        open={Boolean(selectedMessageReport)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedMessageReport(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          {selectedMessageReport && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+                  {selectedMessageReport.reportType === "GENIE" ? (
+                    <Bot className="h-5 w-5 text-primary" />
+                  ) : (
+                    <MessageSquareWarning className="h-5 w-5 text-primary" />
+                  )}
+                  <span>
+                    {selectedMessageReport.reportType === "GENIE"
+                      ? "Genie Answer Report"
+                      : "Chat Message Report"}
+                    {" — "}
+                    {selectedMessageReport.courseName || `Course #${selectedMessageReport.courseId}`}
+                  </span>
+                </DialogTitle>
+                <DialogDescription>
+                  Reported by{" "}
+                  <span className="font-semibold text-foreground">
+                    {selectedMessageReport.reporterName || "Student"}
+                  </span>
+                  {selectedMessageReport.reporterEmail && (
+                    <span className="text-muted-foreground">
+                      {" "}
+                      ({selectedMessageReport.reporterEmail})
+                    </span>
+                  )}
+                  {selectedMessageReport.reportCount > 1 && (
+                    <span className="ml-1 font-bold text-primary">
+                      · {selectedMessageReport.reportCount} total reports on this message
+                    </span>
+                  )}{" "}
+                  · Status:{" "}
+                  <span className="font-bold text-foreground">{selectedMessageReport.status}</span>
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-5 pt-2">
+                {/* Message Snapshot Evidence */}
+                <div className="rounded-xl border border-border bg-card p-4 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      Message Author:{" "}
+                      <strong className="text-foreground">
+                        {selectedMessageReport.messageAuthorName || "Unknown"}
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {selectedMessageReport.messageDeleted && (
+                        <span className="rounded bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                          Message Soft-Deleted
+                        </span>
+                      )}
+                      {selectedMessageReport.authorMuted && (
+                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                          Author Muted
+                        </span>
+                      )}
+                      {selectedMessageReport.messageCreatedAt && (
+                        <span>
+                          {new Date(selectedMessageReport.messageCreatedAt).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2 rounded-lg border border-border/70 bg-muted/40 p-3 whitespace-pre-wrap text-foreground">
+                    {selectedMessageReport.messageContentSnapshot ||
+                      "(No message snapshot captured)"}
+                  </div>
+                </div>
+
+                {/* Report Reason & Details */}
+                <div className="rounded-xl border border-border bg-muted/30 p-4 text-sm">
+                  <div className="text-xs font-bold uppercase text-muted-foreground">
+                    Reason: {selectedMessageReport.reason}
+                  </div>
+                  {selectedMessageReport.reasons && selectedMessageReport.reasons.length > 1 && (
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      All reported reasons: {selectedMessageReport.reasons.join(", ")}
+                    </div>
+                  )}
+                  <p className="mt-1.5 whitespace-pre-wrap text-foreground">
+                    {selectedMessageReport.details || "No additional details provided."}
+                  </p>
+                  {selectedMessageReport.resolvedBy && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Last updated by {selectedMessageReport.resolvedBy}
+                    </p>
+                  )}
+                </div>
+
+                {/* Moderation Actions (Chat messages only) */}
+                {selectedMessageReport.reportType === "CHAT" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-4">
+                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Chat Moderation Actions
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={
+                          selectedMessageReport.messageDeleted || deleteMessageMutation.isPending
+                        }
+                        onClick={() => setConfirmDeleteOpen(true)}
+                        data-testid="chat-report-delete-message-btn"
+                        className="gap-1.5 rounded-xl text-xs"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {selectedMessageReport.messageDeleted
+                          ? "Message Deleted"
+                          : "Delete Message"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          !selectedMessageReport.messageAuthorId ||
+                          selectedMessageReport.authorMuted ||
+                          muteAuthorMutation.isPending
+                        }
+                        onClick={() => setConfirmMuteOpen(true)}
+                        data-testid="chat-report-mute-author-btn"
+                        className="gap-1.5 rounded-xl border-amber-500/40 text-amber-600 hover:bg-amber-500/10 dark:text-amber-400 text-xs"
+                      >
+                        <VolumeX className="h-3.5 w-3.5" />
+                        {selectedMessageReport.authorMuted ? "Author Muted" : "Mute Author"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Resolution Note & Status Actions */}
+                <div className="space-y-3">
+                  <Label htmlFor="msg-admin-note-input">Admin Resolution Note</Label>
+                  <Textarea
+                    id="msg-admin-note-input"
+                    value={adminNote}
+                    onChange={(e) => setAdminNote(e.target.value)}
+                    placeholder="Document what action was taken or why this report was resolved/rejected..."
+                    rows={3}
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={updateMessageReportMutation.isPending}
+                      onClick={() =>
+                        updateMessageReportMutation.mutate({
+                          reportId: selectedMessageReport.id,
+                          type: selectedMessageReport.reportType === "GENIE" ? "genie" : "chat",
+                          status: "IN_REVIEW",
+                          note: adminNote,
+                        })
+                      }
+                      className="gap-1.5 rounded-xl"
+                    >
+                      <Clock className="h-4 w-4 text-sky-500" />
+                      Mark In Review
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={updateMessageReportMutation.isPending}
+                      onClick={() =>
+                        updateMessageReportMutation.mutate({
+                          reportId: selectedMessageReport.id,
+                          type: selectedMessageReport.reportType === "GENIE" ? "genie" : "chat",
+                          status: "REJECTED",
+                          note: adminNote,
+                        })
+                      }
+                      className="gap-1.5 rounded-xl border-rose-500/30 text-rose-600 hover:bg-rose-500/10"
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Reject Report
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={updateMessageReportMutation.isPending}
+                      onClick={() =>
+                        updateMessageReportMutation.mutate({
+                          reportId: selectedMessageReport.id,
+                          type: selectedMessageReport.reportType === "GENIE" ? "genie" : "chat",
+                          status: "RESOLVED",
+                          note: adminNote,
+                        })
+                      }
+                      className="gap-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Resolve Report
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation Dialog: Soft-delete reported chat message */}
+      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Reported Message?</DialogTitle>
+            <DialogDescription>
+              This will soft-delete the message from the course chat. The evidence snapshot in this
+              report will remain visible for auditing.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setConfirmDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteMessageMutation.isPending || !selectedMessageReport}
+              onClick={() =>
+                selectedMessageReport && deleteMessageMutation.mutate(selectedMessageReport.id)
+              }
+            >
+              {deleteMessageMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation Dialog: Mute reported message author */}
+      <Dialog open={confirmMuteOpen} onOpenChange={setConfirmMuteOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Mute {selectedMessageReport?.messageAuthorName || "Author"}?
+            </DialogTitle>
+            <DialogDescription>
+              The student will be prevented from posting in this course chat for the selected
+              duration.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="mute-duration-select">Mute Duration</Label>
+              <select
+                id="mute-duration-select"
+                value={muteDuration}
+                onChange={(e) => setMuteDuration(e.target.value)}
+                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs font-semibold text-foreground"
+              >
+                <option value="60">1 hour</option>
+                <option value="1440">24 hours</option>
+                <option value="10080">7 days</option>
+                <option value="">Permanent (until unmuted)</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="mute-reason-input">Reason (optional)</Label>
+              <Input
+                id="mute-reason-input"
+                value={muteReason}
+                onChange={(e) => setMuteReason(e.target.value)}
+                placeholder="Violation of course chat guidelines"
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setConfirmMuteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={muteAuthorMutation.isPending || !selectedMessageReport}
+              onClick={() =>
+                selectedMessageReport &&
+                muteAuthorMutation.mutate({
+                  reportId: selectedMessageReport.id,
+                  durationMinutes: muteDuration ? Number(muteDuration) : undefined,
+                  reason: muteReason.trim() || undefined,
+                })
+              }
+            >
+              {muteAuthorMutation.isPending ? "Muting..." : "Confirm Mute"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -19,6 +19,8 @@ public record AdminCourseDto(
         long enrollmentCount,
         int topicCount,
         long openReportCount,
+        long openChatReportCount,
+        long openGenieReportCount,
         LocalDateTime createdAt,
         List<TopicDto> topics
 ) {

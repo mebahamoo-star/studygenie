@@ -105,6 +105,8 @@ public class SecurityConfig {
                         .requestMatchers("/ws", "/ws/**").permitAll()
                         .requestMatchers("/api/internal/**").permitAll()
                         .requestMatchers("/api/admin/reports", "/api/admin/reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/chat-reports", "/api/admin/chat-reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/genie-reports", "/api/admin/genie-reports/**").hasAnyRole("ADMIN", "MODERATOR")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**", "/webjars/**").permitAll();
 
@@ -149,8 +151,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*/topics/*", "/api/v1/courses/*/syllabus").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*").hasAnyRole("ADMIN", "MODERATOR")
 
-                        // Public read-only community exam challenges feed; all personal exam reads/writes require authentication
-                        .requestMatchers(HttpMethod.GET, "/api/v1/exams/challenges").permitAll()
+                        // All personal and community exam reads/writes require authentication
                         .requestMatchers("/api/v1/exams", "/api/v1/exams/**").authenticated()
 
                         // All write operations and AI/study endpoints require authentication

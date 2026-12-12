@@ -25,9 +25,17 @@ public class University {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
+    @Size(max = 200)
+    @Column(name = "name_ar", length = 200)
+    private String nameAr;
+
     @Size(max = 150)
     @Column(name = "city", length = 150)
     private String city;
+
+    @Size(max = 32)
+    @Column(name = "type", length = 32)
+    private String type;
 
     @Override
     public boolean equals(Object o) {

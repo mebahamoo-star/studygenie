@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import {
 
+  AlertCircle,
+
   AlertTriangle,
 
   ArrowRight,
@@ -305,6 +307,8 @@ function Dashboard() {
 
   const [loadingChallenges, setLoadingChallenges] = useState<boolean>(true);
 
+  const [challengesError, setChallengesError] = useState<string | null>(null);
+
   const [reportDialogOpen, setReportDialogOpen] = useState<boolean>(false);
 
   const [reportingCourse, setReportingCourse] = useState<{ name: string; id?: number | string | null }>({ name: "" });
@@ -366,6 +370,8 @@ function Dashboard() {
   const loadChallenges = async (currentEnrolledCourses: Course[], currentExams: Exam[]) => {
 
     setLoadingChallenges(true);
+
+    setChallengesError(null);
 
     let uniName = "";
 
@@ -455,9 +461,14 @@ function Dashboard() {
 
       setChallenges(list);
 
-    } catch (err) {
+    } catch (err: any) {
 
-      console.warn("Could not load community challenges:", err);
+      console.error("Could not load community challenges:", {
+        status: err?.status,
+        body: err?.data ?? err?.message,
+      });
+
+      setChallengesError(err?.message || "Failed to load classmate exam challenges.");
 
       setChallenges([]);
 
@@ -2313,6 +2324,30 @@ function Dashboard() {
 
           </div>
 
+        ) : challengesError ? (
+
+          <Card className="border-destructive/30 bg-destructive/5 p-4 sm:p-5">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-destructive/10 p-2.5 text-destructive shrink-0">
+                  <AlertCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Could not load classmate challenges</p>
+                  <p className="text-xs text-muted-foreground">{challengesError}</p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-xl text-xs font-semibold shrink-0"
+                onClick={() => void loadChallenges(courses, exams)}
+              >
+                Retry
+              </Button>
+            </div>
+          </Card>
+
         ) : challenges.length === 0 ? (
 
           <Card className="border-dashed bg-card/60 p-4 sm:p-5">
@@ -2379,7 +2414,7 @@ function Dashboard() {
 
                 <Card
 
-                  key={ch.courseName}
+                  key={`${ch.courseId ?? ch.courseName}-${ch.examType}-${ch.id}`}
 
                   className={cn(
 
@@ -2483,11 +2518,11 @@ function Dashboard() {
 
                         <BookOpen className="h-3.5 w-3.5 text-primary" />
 
-                        {ch.chaptersCount > 0
-
-                          ? `${ch.chaptersCount} chapters uploaded from syllabus`
-
-                          : "Full peer syllabus ready"}
+                        {!ch.hasSyllabus
+                          ? "Syllabus pending"
+                          : ch.chaptersCount > 0
+                            ? `${ch.chaptersCount} chapters uploaded from syllabus`
+                            : "Full peer syllabus ready"}
 
                       </div>
 
@@ -2553,11 +2588,15 @@ function Dashboard() {
 
                         onClick={() => handleJoinChallenge(ch)}
 
-                        disabled={joiningCourse === ch.courseName}
+                        disabled={!ch.hasSyllabus || joiningCourse === ch.courseName}
 
                       >
 
-                        {joiningCourse === ch.courseName ? (
+                        {!ch.hasSyllabus ? (
+
+                          <>Syllabus pending</>
+
+                        ) : joiningCourse === ch.courseName ? (
 
                           <>
 

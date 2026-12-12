@@ -42,12 +42,15 @@ export interface AuthResponse {
 export interface University {
   id: number;
   name: string;
+  nameAr?: string | null;
   city?: string | null;
+  type?: string | null;
 }
 
 export interface College {
   id: number;
   name: string;
+  nameAr?: string | null;
   universityId: number;
 }
 
@@ -424,6 +427,8 @@ export interface AdminOverviewDto {
   enrolledCount: number;
   uploadsToday: number;
   openReports: number;
+  openChatReports?: number;
+  openGenieReports?: number;
   failedAnalyses: number;
   dailySignups: DailyMetricPoint[];
   dailyActivity: DailyMetricPoint[];
@@ -453,6 +458,40 @@ export interface AdminReportDto {
   createdAt?: string | null;
 }
 
+export interface AdminReportCountsDto {
+  openCourseReports: number;
+  openChatReports: number;
+  openGenieReports: number;
+}
+
+export interface AdminChatReportDto {
+  id: number;
+  reportType: "CHAT" | "GENIE" | string;
+  messageId: number;
+  courseId?: number | null;
+  courseName?: string | null;
+  reporterId?: number | null;
+  reporterName?: string | null;
+  reporterEmail?: string | null;
+  reason: string;
+  details?: string | null;
+  status: "PENDING" | "IN_REVIEW" | "RESOLVED" | "REJECTED" | string;
+  adminNote?: string | null;
+  resolvedById?: number | null;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+  messageContentSnapshot?: string | null;
+  messageAuthorId?: number | null;
+  messageAuthorName?: string | null;
+  messageCreatedAt?: string | null;
+  messageDeleted: boolean;
+  authorMuted: boolean;
+  reportCount: number;
+  reasons?: string[];
+}
+
 export interface AdminTopicDto {
   id: number;
   chapterTitle?: string;
@@ -478,6 +517,8 @@ export interface AdminCourseDto {
   enrollmentCount: number;
   topicCount: number;
   openReportCount: number;
+  openChatReportCount?: number;
+  openGenieReportCount?: number;
   createdAt?: string | null;
   topics?: AdminTopicDto[];
 }

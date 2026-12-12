@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, ChevronLeft, GraduationCap, Landmark, Plus, Search, Loader2, Lock } from "lucide-react";
+import { ArrowRight, Check, ChevronLeft, Globe, GraduationCap, Landmark, Plus, Search, Loader2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { Genie, GenieLogo } from "@/components/Genie";
 import { ThemeToggle } from "@/components/AppShell";
@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useApp } from "@/lib/app-state";
 import { browseService } from "@/lib/api/services";
 import { saveUserCourses, saveUserAcademicProfile } from "@/lib/courses-util";
 import type { Course, University } from "@/lib/api/types";
@@ -63,16 +64,23 @@ const majorSuggestions = [
 
 function Onboarding() {
   const nav = useNavigate();
+  const { lang, setLang } = useApp();
+  const isAr = lang === "ar";
+  const uniLabel = (u?: { name: string; nameAr?: string | null } | null) =>
+    !u ? "" : isAr ? u.nameAr || u.name : u.name;
+  const colLabel = (c?: { name: string; nameAr?: string | null } | null) =>
+    !c ? "" : isAr ? c.nameAr || c.name : c.name;
+
   const [step, setStep] = useState(0);
   const [q, setQ] = useState("");
 
-  const [uniList, setUniList] = useState<{ id?: number | string; name: string }[]>([]);
-  const [selectedUni, setSelectedUni] = useState<{ id?: number | string; name: string } | null>(null);
+  const [uniList, setUniList] = useState<{ id?: number | string; name: string; nameAr?: string | null; type?: string | null }[]>([]);
+  const [selectedUni, setSelectedUni] = useState<{ id?: number | string; name: string; nameAr?: string | null; type?: string | null } | null>(null);
   const [customUni, setCustomUni] = useState("");
   const [savingUni, setSavingUni] = useState(false);
 
-  const [colList, setColList] = useState<{ id?: number | string; name: string }[]>([]);
-  const [selectedCol, setSelectedCol] = useState<{ id?: number | string; name: string } | null>(null);
+  const [colList, setColList] = useState<{ id?: number | string; name: string; nameAr?: string | null }[]>([]);
+  const [selectedCol, setSelectedCol] = useState<{ id?: number | string; name: string; nameAr?: string | null } | null>(null);
   const [customCol, setCustomCol] = useState("");
   const [savingCol, setSavingCol] = useState(false);
 
@@ -94,8 +102,9 @@ function Onboarding() {
       .catch(() => {});
   }, []);
 
-  const handleSelectUni = (u: { id?: number | string; name: string }) => {
+  const handleSelectUni = (u: { id?: number | string; name: string; nameAr?: string | null; type?: string | null }) => {
     setSelectedUni(u);
+    setSelectedCol(null);
     setCustomUni("");
     if (u.id && !String(u.id).startsWith("uni-")) {
       browseService
@@ -112,7 +121,11 @@ function Onboarding() {
     if (!trimmed) return;
 
     // Check if already in list
-    const existing = uniList.find((u) => u.name.toLowerCase() === trimmed.toLowerCase());
+    const existing = uniList.find(
+      (u) =>
+        u.name.toLowerCase() === trimmed.toLowerCase() ||
+        (u.nameAr && u.nameAr.toLowerCase() === trimmed.toLowerCase())
+    );
     if (existing) {
       handleSelectUni(existing);
       setCustomUni("");
@@ -359,38 +372,59 @@ function Onboarding() {
               <Genie pose="mid" className="h-16 w-16 shrink-0" />
               <div>
                 <h1 className="text-2xl font-semibold">
-                  {
-                    [
-                      "Where do you study?",
-                      "Which college or faculty?",
-                      "What is your major?",
-                      "Pick or add your courses",
-                    ][step]
-                  }
+                  {isAr
+                    ? [
+                        "أين تدرس؟",
+                        "ما هي كليتك؟",
+                        "ما هو تخصصك؟",
+                        "اختر أو أضف موادك",
+                      ][step]
+                    : [
+                        "Where do you study?",
+                        "Which college or faculty?",
+                        "What is your major?",
+                        "Pick or add your courses",
+                      ][step]}
                 </h1>
                 {step < 3 && (
                   <p className="text-xs text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1.5 mt-1">
                     <Lock className="h-3 w-3 shrink-0" />
-                    Selections are permanent and cannot be modified after registration.
+                    {isAr
+                      ? "الاختيارات دائمة ولا يمكن تعديلها بعد التسجيل."
+                      : "Selections are permanent and cannot be modified after registration."}
                   </p>
                 )}
               </div>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleSkip}
-              className="text-xs font-semibold text-muted-foreground hover:text-foreground rounded-xl shrink-0 h-8 px-3"
-            >
-              Skip
-              <ArrowRight className="h-3 w-3 ml-1" />
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setLang(isAr ? "en" : "ar")}
+                className="text-xs font-semibold rounded-xl h-8 px-2.5 gap-1"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {isAr ? "English" : "العربية"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleSkip}
+                className="text-xs font-semibold text-muted-foreground hover:text-foreground rounded-xl shrink-0 h-8 px-3"
+              >
+                {isAr ? "تخطي" : "Skip"}
+                <ArrowRight className="h-3 w-3 ml-1" />
+              </Button>
+            </div>
           </div>
 
           {step === 0 && (
             <div className="flex flex-col gap-4">
               <p className="text-sm text-muted-foreground">
-                Search for your university or enter a new one to save it to our database.
+                {isAr
+                  ? "ابحث عن جامعتك الأردنية أو أضف جامعة جديدة لحفظها في قاعدة البيانات."
+                  : "Search for your university or enter a new one to save it to our database."}
               </p>
 
               <div className="flex gap-2">
@@ -403,12 +437,12 @@ function Onboarding() {
                       handleAddCustomUni();
                     }
                   }}
-                  placeholder="Type your university name..."
+                  placeholder={isAr ? "اكتب اسم جامعتك..." : "Type your university name..."}
                   className="h-11 rounded-xl"
                   disabled={savingUni}
                 />
                 <Button type="button" onClick={() => handleAddCustomUni()} variant="secondary" disabled={savingUni || !customUni.trim()}>
-                  {savingUni ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add to DB"}
+                  {savingUni ? <Loader2 className="h-4 w-4 animate-spin" /> : isAr ? "إضافة" : "Add to DB"}
                 </Button>
               </div>
 
@@ -417,12 +451,12 @@ function Onboarding() {
                 <Input
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search existing universities..."
+                  placeholder={isAr ? "ابحث في الجامعات..." : "Search existing universities..."}
                   className="h-11 rounded-xl pl-10"
                 />
               </div>
 
-              {q.trim() && !uniList.some((u) => u.name.toLowerCase() === q.trim().toLowerCase()) && (
+              {q.trim() && !uniList.some((u) => u.name.toLowerCase() === q.trim().toLowerCase() || (u.nameAr && u.nameAr.toLowerCase() === q.trim().toLowerCase())) && (
                 <button
                   type="button"
                   onClick={() => handleAddCustomUni(q)}
@@ -430,18 +464,22 @@ function Onboarding() {
                   className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-primary/5 p-3 text-sm font-semibold text-primary hover:bg-primary/10 transition w-full text-left"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Add "<strong>{q.trim()}</strong>" to database</span>
+                  <span>{isAr ? `إضافة "${q.trim()}"` : `Add "${q.trim()}" to database`}</span>
                 </button>
               )}
 
               {uniList.length > 0 && (
                 <div>
                   <Label className="mb-2 block text-xs font-semibold text-muted-foreground">
-                    Universities in database:
+                    {isAr ? "الجامعات المتوفرة:" : "Universities in database:"}
                   </Label>
                   <div className="flex max-h-72 flex-col gap-2 overflow-auto">
                     {uniList
-                      .filter((u) => u.name.toLowerCase().includes(q.toLowerCase()))
+                      .filter(
+                        (u) =>
+                          u.name.toLowerCase().includes(q.toLowerCase()) ||
+                          (u.nameAr && u.nameAr.toLowerCase().includes(q.toLowerCase()))
+                      )
                       .map((u) => {
                         const isSelected = selectedUni?.name.toLowerCase() === u.name.toLowerCase();
                         return (
@@ -451,7 +489,7 @@ function Onboarding() {
                             onClick={() => handleSelectUni(u)}
                             className={row(isSelected)}
                           >
-                            <span>{u.name}</span>
+                            <span>{uniLabel(u)}</span>
                             {isSelected && <Check className="h-5 w-5 text-primary" />}
                           </button>
                         );
@@ -462,7 +500,8 @@ function Onboarding() {
 
               {selectedUni && (
                 <div className="rounded-xl bg-accent/60 p-3 text-sm font-semibold text-accent-foreground">
-                  Selected university: <span className="text-primary">{selectedUni.name}</span>
+                  {isAr ? "الجامعة المختارة:" : "Selected university:"}{" "}
+                  <span className="text-primary">{uniLabel(selectedUni)}</span>
                 </div>
               )}
             </div>
@@ -471,7 +510,9 @@ function Onboarding() {
           {step === 1 && (
             <div className="flex flex-col gap-4">
               <p className="text-sm text-muted-foreground">
-                Select your faculty, school, or college (e.g. College of Computer & Information Sciences, College of Engineering). You'll pick your specific major in the next step.
+                {isAr
+                  ? "اختر كليتك من قائمة كليات الجامعة المختارة."
+                  : "Select your faculty, school, or college. You'll pick your specific major in the next step."}
               </p>
 
               <div className="flex gap-2">
@@ -484,19 +525,21 @@ function Onboarding() {
                       handleAddCustomCol();
                     }
                   }}
-                  placeholder="Type college or faculty name (e.g. College of Engineering)..."
+                  placeholder={isAr ? "اكتب اسم الكلية..." : "Type college or faculty name (e.g. College of Engineering)..."}
                   className="h-11 rounded-xl"
                   disabled={savingCol}
                 />
                 <Button type="button" onClick={() => handleAddCustomCol()} variant="secondary" disabled={savingCol || !customCol.trim()}>
-                  {savingCol ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
+                  {savingCol ? <Loader2 className="h-4 w-4 animate-spin" /> : isAr ? "إضافة" : "Add"}
                 </Button>
               </div>
 
               {colList.length > 0 && (
                 <div>
                   <Label className="mb-2 block text-xs font-semibold text-muted-foreground">
-                    Available colleges at {selectedUni?.name || "selected university"}:
+                    {isAr
+                      ? `الكليات المتاحة في ${uniLabel(selectedUni)}:`
+                      : `Available colleges at ${uniLabel(selectedUni) || "selected university"}:`}
                   </Label>
                   <div className="grid max-h-64 grid-cols-1 sm:grid-cols-2 gap-2.5 overflow-auto">
                     {colList.map((c) => {
@@ -508,7 +551,7 @@ function Onboarding() {
                           onClick={() => handleSelectCol(c)}
                           className={row(isSelected)}
                         >
-                          <span className="truncate">{c.name}</span>
+                          <span className="truncate">{colLabel(c)}</span>
                           {isSelected && <Check className="h-5 w-5 shrink-0 text-primary" />}
                         </button>
                       );
@@ -517,36 +560,10 @@ function Onboarding() {
                 </div>
               )}
 
-              <div>
-                <Label className="mb-2 block text-xs font-semibold text-muted-foreground">
-                  {colList.length > 0 ? "Or choose a common college or faculty:" : "Common colleges & faculties:"}
-                </Label>
-                <div className="flex max-h-60 flex-wrap gap-2 overflow-auto pt-1">
-                  {collegeSuggestions.map((c) => {
-                    const isChosen = selectedCol?.name.toLowerCase() === c.toLowerCase();
-                    return (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => handlePickCollegeSuggestion(c)}
-                        className={cn(
-                          "rounded-xl border px-3.5 py-2 text-sm font-semibold transition hover:border-primary text-left",
-                          isChosen
-                            ? "border-primary bg-primary text-primary-foreground shadow-soft"
-                            : "bg-card text-card-foreground hover:bg-accent"
-                        )}
-                      >
-                        <Landmark className="mr-1.5 inline h-4 w-4" />
-                        {c}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               {selectedCol && (
                 <div className="rounded-xl bg-accent/60 p-3 text-sm font-semibold text-accent-foreground">
-                  Selected college: <span className="text-primary">{selectedCol.name}</span>
+                  {isAr ? "الكلية المختارة:" : "Selected college:"}{" "}
+                  <span className="text-primary">{colLabel(selectedCol)}</span>
                 </div>
               )}
             </div>

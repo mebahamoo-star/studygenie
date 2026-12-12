@@ -11,7 +11,15 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "exams")
+@Table(
+    name = "exams",
+    uniqueConstraints = {
+        @UniqueConstraint(name = "uk_exams_student_course_type", columnNames = {"student_id", "course_name", "exam_type"})
+    },
+    indexes = {
+        @Index(name = "idx_exams_course_id", columnList = "course_id")
+    }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -56,6 +64,17 @@ public class Exam {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    @PrePersist
+    @PreUpdate
+    private void normalizeFields() {
+        if (course != null) {
+            course = course.trim();
+        }
+        if (type != null) {
+            type = type.trim();
+        }
+    }
 
     @Override
     public boolean equals(Object o) {

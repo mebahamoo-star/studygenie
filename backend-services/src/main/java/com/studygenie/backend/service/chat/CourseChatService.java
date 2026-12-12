@@ -370,12 +370,18 @@ public class CourseChatService {
                 .reason(req.reason().trim())
                 .details(req.details() != null ? req.details().trim() : null)
                 .status("PENDING")
+                .messageContentSnapshot(botMsg.getContent())
+                .messageAuthorId(botMsg.getSender() != null ? botMsg.getSender().getId() : null)
+                .messageAuthorName("Genie")
+                .messageCreatedAt(botMsg.getCreatedAt())
                 .build());
     }
 
     @Transactional
     public void deleteMessage(Long courseId, Long messageId, AuthenticatedUser user) {
-        requireMember(courseId, user.id());
+        if (user.role() != Role.ADMIN && user.role() != Role.MODERATOR) {
+            requireMember(courseId, user.id());
+        }
         ChatMessage msg = chatMessageRepository.findByIdAndCourseId(messageId, courseId)
                 .filter(m -> !m.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("Message not found"));
@@ -496,6 +502,10 @@ public class CourseChatService {
             throw new BadRequestException("You have already reported this message.");
         }
 
+        String authorName = (msg.getType() == ChatMessageType.BOT || msg.getSender() == null)
+                ? "Genie"
+                : sanitizeDisplayName(msg.getSender().getFullName());
+
         chatReportRepository.save(ChatReport.builder()
                 .messageId(msg.getId())
                 .courseId(courseId)
@@ -503,12 +513,18 @@ public class CourseChatService {
                 .reason(req.reason().trim())
                 .details(req.details() != null ? req.details().trim() : null)
                 .status("PENDING")
+                .messageContentSnapshot(msg.getContent())
+                .messageAuthorId(msg.getSender() != null ? msg.getSender().getId() : null)
+                .messageAuthorName(authorName)
+                .messageCreatedAt(msg.getCreatedAt())
                 .build());
     }
 
     @Transactional
     public ChatMuteDto muteStudent(Long courseId, AuthenticatedUser user, ChatMuteRequest req) {
-        requireMember(courseId, user.id());
+        if (user.role() != Role.ADMIN && user.role() != Role.MODERATOR) {
+            requireMember(courseId, user.id());
+        }
         Long ownerId = resolveCourseOwnerId(courseId);
         if (!canModerate(courseId, user, ownerId)) {
             throw new ForbiddenException("Only the course owner or admin/moderator can mute students.");
@@ -550,7 +566,9 @@ public class CourseChatService {
 
     @Transactional
     public void unmuteStudent(Long courseId, Long targetStudentId, AuthenticatedUser user) {
-        requireMember(courseId, user.id());
+        if (user.role() != Role.ADMIN && user.role() != Role.MODERATOR) {
+            requireMember(courseId, user.id());
+        }
         Long ownerId = resolveCourseOwnerId(courseId);
         if (!canModerate(courseId, user, ownerId)) {
             throw new ForbiddenException("Only the course owner or admin/moderator can unmute students.");

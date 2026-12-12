@@ -442,7 +442,7 @@ class AdminControllerSecurityIntegrationTest {
         mockMvc.perform(get("/api/v1/courses"))
             .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/exams/challenges"))
-            .andExpect(status().isOk());
+            .andExpect(status().isUnauthorized());
 
         // Option 2: sole enrolled student can delete topic
         studentUser.setEnrolledCourses(new HashSet<>(Set.of(course)));

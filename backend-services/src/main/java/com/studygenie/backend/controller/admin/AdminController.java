@@ -47,6 +47,13 @@ public class AdminController {
     // 2. REPORTS (ADMIN or MODERATOR)
     // =========================================================================
 
+    @GetMapping("/reports/counts")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Get open report counts across course, chat, and Genie reports")
+    public ResponseEntity<ApiResponse<AdminReportCountsDto>> getReportCounts() {
+        return ResponseEntity.ok(ApiResponse.ok("Report counts fetched successfully", adminService.getReportCounts()));
+    }
+
     @GetMapping("/reports")
     @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
     @Operation(summary = "List course reports with pagination, filters, and search")
@@ -80,6 +87,103 @@ public class AdminController {
             HttpServletRequest httpRequest) {
         AdminReportDto updated = adminService.updateReport(actor, id, request, httpRequest);
         return ResponseEntity.ok(ApiResponse.ok("Report updated successfully", updated));
+    }
+
+    // =========================================================================
+    // 2B. CHAT & GENIE REPORTS (ADMIN or MODERATOR)
+    // =========================================================================
+
+    @GetMapping("/chat-reports")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "List grouped chat message reports with pagination, filters, and search")
+    public ResponseEntity<ApiResponse<AdminPageResponse<AdminChatReportDto>>> getChatReports(
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "reason", required = false) String reason,
+            @RequestParam(value = "courseId", required = false) Long courseId,
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Chat reports fetched successfully",
+                adminService.getChatReports(status, reason, courseId, search, page, size)
+        ));
+    }
+
+    @GetMapping("/chat-reports/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Get a single chat report by ID")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> getChatReport(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok("Chat report fetched successfully", adminService.getChatReport(id)));
+    }
+
+    @PatchMapping("/chat-reports/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Update chat report status and admin note")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> updateChatReport(
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable Long id,
+            @Valid @RequestBody AdminUpdateReportRequest request,
+            HttpServletRequest httpRequest) {
+        AdminChatReportDto updated = adminService.updateChatReport(actor, id, request, httpRequest);
+        return ResponseEntity.ok(ApiResponse.ok("Chat report updated successfully", updated));
+    }
+
+    @PostMapping("/chat-reports/{id}/delete-message")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Soft-delete the reported chat message")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> deleteReportedChatMessage(
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable Long id,
+            HttpServletRequest httpRequest) {
+        AdminChatReportDto updated = adminService.deleteReportedChatMessage(actor, id, httpRequest);
+        return ResponseEntity.ok(ApiResponse.ok("Reported message deleted successfully", updated));
+    }
+
+    @PostMapping("/chat-reports/{id}/mute-author")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Mute the reported message author in the course chat")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> muteReportedChatAuthor(
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) AdminMuteChatAuthorRequest request,
+            HttpServletRequest httpRequest) {
+        AdminChatReportDto updated = adminService.muteReportedChatAuthor(actor, id, request, httpRequest);
+        return ResponseEntity.ok(ApiResponse.ok("Author muted successfully", updated));
+    }
+
+    @GetMapping("/genie-reports")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "List grouped Genie wrong-answer reports with pagination, filters, and search")
+    public ResponseEntity<ApiResponse<AdminPageResponse<AdminChatReportDto>>> getGenieReports(
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "reason", required = false) String reason,
+            @RequestParam(value = "courseId", required = false) Long courseId,
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Genie reports fetched successfully",
+                adminService.getGenieReports(status, reason, courseId, search, page, size)
+        ));
+    }
+
+    @GetMapping("/genie-reports/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Get a single Genie wrong-answer report by ID")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> getGenieReport(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok("Genie report fetched successfully", adminService.getGenieReport(id)));
+    }
+
+    @PatchMapping("/genie-reports/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MODERATOR')")
+    @Operation(summary = "Update Genie report status and admin note")
+    public ResponseEntity<ApiResponse<AdminChatReportDto>> updateGenieReport(
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            @PathVariable Long id,
+            @Valid @RequestBody AdminUpdateReportRequest request,
+            HttpServletRequest httpRequest) {
+        AdminChatReportDto updated = adminService.updateGenieReport(actor, id, request, httpRequest);
+        return ResponseEntity.ok(ApiResponse.ok("Genie report updated successfully", updated));
     }
 
     // =========================================================================

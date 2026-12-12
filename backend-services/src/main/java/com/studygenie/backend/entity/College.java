@@ -26,6 +26,10 @@ public class College {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
+    @Size(max = 200)
+    @Column(name = "name_ar", length = 200)
+    private String nameAr;
+
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "university_id", nullable = false)
