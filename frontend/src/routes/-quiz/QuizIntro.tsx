@@ -4,9 +4,10 @@ import { motion, useReducedMotion } from "framer-motion";
 import {
   BookOpen,
   CalendarClock,
-  Flame,
   HelpCircle,
+  History,
   Loader2,
+  Plus,
   Sparkles,
   Star,
   Trophy,
@@ -32,16 +33,18 @@ export interface QuizIntroProps {
   userName: string;
   courseName: string;
   chapterLabel?: string;
+  chapterNames?: string[];
   courses: Course[];
   selectedCourseId: string;
   onChangeCourse: (courseId: string) => void;
   questionCount: number;
   quizTypeLabel: string;
+  difficultyLabel?: string;
   estimatedMinutes: number;
   streak: number;
   xp: number;
   daysLeft: number | null;
-  mode: QuizMode;
+  mode: QuizMode | null;
   duration: TimedDuration;
   muted: boolean;
   isLoading?: boolean;
@@ -57,6 +60,8 @@ export interface QuizIntroProps {
   onToggleMute: () => void;
   onPlayClick: () => void;
   onStart: () => void;
+  onNewQuiz?: () => void;
+  onOpenHistory?: () => void;
 }
 
 const GENIE_TIPS = [
@@ -70,11 +75,13 @@ export function QuizIntro({
   userName,
   courseName,
   chapterLabel = "Chapter review",
+  chapterNames,
   courses,
   selectedCourseId,
   onChangeCourse,
   questionCount,
   quizTypeLabel,
+  difficultyLabel,
   estimatedMinutes,
   streak,
   xp,
@@ -95,6 +102,8 @@ export function QuizIntro({
   onToggleMute,
   onPlayClick,
   onStart,
+  onNewQuiz,
+  onOpenHistory,
 }: QuizIntroProps) {
   const prefersReduced = useReducedMotion();
   const theme = useMemo(() => getCourseTheme(courseName), [courseName]);
@@ -178,7 +187,37 @@ export function QuizIntro({
               Today&apos;s quiz
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onNewQuiz && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onPlayClick();
+                    onNewQuiz();
+                  }}
+                  className="h-8 gap-1 rounded-xl text-xs font-semibold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New
+                </Button>
+              )}
+              {onOpenHistory && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onPlayClick();
+                    onOpenHistory();
+                  }}
+                  className="h-8 gap-1 rounded-xl text-xs font-semibold"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  History
+                </Button>
+              )}
               <CoursePicker
                 courses={courses}
                 selectedCourseId={selectedCourseId}
@@ -228,39 +267,47 @@ export function QuizIntro({
                       ))}
                 </bdi>
               </h1>
-              <p className="mt-1 text-xs font-semibold text-muted-foreground sm:text-sm">
-                {isLoading && questionCount === 0 ? (
-                  "Loading quiz..."
-                ) : questionCount === 0 ? (
-                  courseHasContent ? (
+              {isLoading && questionCount === 0 ? (
+                <p className="mt-1 text-xs font-semibold text-muted-foreground sm:text-sm">
+                  Loading quiz...
+                </p>
+              ) : questionCount === 0 ? (
+                <p className="mt-1 text-xs font-semibold text-muted-foreground sm:text-sm">
+                  {courseHasContent ? (
                     <>
                       <bdi>{chapterLabel}</bdi> · No quiz generated yet
                     </>
                   ) : (
                     "No course content yet"
-                  )
-                ) : (
-                  <>
-                    <bdi>{chapterLabel}</bdi> · {questionCount}{" "}
+                  )}
+                </p>
+              ) : (
+                <>
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start max-w-full">
+                    {(chapterNames && chapterNames.length > 0 ? chapterNames : [chapterLabel]).map(
+                      (chapName, idx) => (
+                        <span
+                          key={`${chapName}-${idx}`}
+                          title={chapName}
+                          className={cn(
+                            "inline-flex max-w-full sm:max-w-[220px] items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                            theme.border,
+                            theme.badgeBg,
+                          )}
+                        >
+                          <span className="truncate">
+                            <bdi>{chapName}</bdi>
+                          </span>
+                        </span>
+                      ),
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs font-semibold text-muted-foreground sm:text-sm">
+                    {questionCount}{" "}
                     {questionCount === 1 ? "question" : "questions"} · {quizTypeLabel}
-                  </>
-                )}
-              </p>
-              {courseQuizzes.length > 1 && questionCount > 0 && onSelectQuizKit && (
-                <div className="mt-2">
-                  <select
-                    aria-label="Select chapter quiz"
-                    value={selectedKitId || ""}
-                    onChange={(e) => onSelectQuizKit(e.target.value)}
-                    className="rounded-lg border border-border/70 bg-background/80 px-2.5 py-1 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-                  >
-                    {courseQuizzes.map((oq) => (
-                      <option key={oq.kitId} value={oq.kitId}>
-                        {oq.label} ({oq.questionCount} Qs)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {difficultyLabel ? ` · ${difficultyLabel}` : ""}
+                  </p>
+                </>
               )}
             </div>
           </div>
@@ -323,20 +370,13 @@ export function QuizIntro({
               </p>
 
               {/* Motivational Stats */}
-              <div className="mt-6 grid w-full grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <HelpCircle className="mx-auto mb-1 h-4 w-4 text-purple-500" />
                   <div className="text-xs font-bold text-foreground">0 Questions</div>
                   <div className="text-[11px] text-muted-foreground">
                     {courseHasContent ? "Ready to generate" : "Needs content"}
                   </div>
-                </div>
-                <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
-                  <Flame className="mx-auto mb-1 h-4 w-4 text-amber-500" />
-                  <div className="text-xs font-bold text-foreground">
-                    {streak} {streak === 1 ? "day" : "days"} 🔥
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">Day Streak</div>
                 </div>
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <Star className="mx-auto mb-1 h-4 w-4 text-yellow-500" />
@@ -346,10 +386,10 @@ export function QuizIntro({
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <CalendarClock className="mx-auto mb-1 h-4 w-4 text-indigo-500" />
                   <div className="text-xs font-bold text-foreground">
-                    {daysLeft !== null ? `${daysLeft}d left` : `~${estimatedMinutes} min`}
+                    ~{estimatedMinutes} min
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    {daysLeft !== null ? "Until Exam" : "Est. Time"}
+                    Est. Time
                   </div>
                 </div>
               </div>
@@ -458,20 +498,16 @@ export function QuizIntro({
               </div>
 
               {/* Motivational Stats */}
-              <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <HelpCircle className="mx-auto mb-1 h-4 w-4 text-purple-500" />
                   <div className="text-xs font-bold text-foreground">
                     {questionCount} {questionCount === 1 ? "Question" : "Questions"}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">{quizTypeLabel}</div>
-                </div>
-                <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
-                  <Flame className="mx-auto mb-1 h-4 w-4 text-amber-500" />
-                  <div className="text-xs font-bold text-foreground">
-                    {streak} {streak === 1 ? "day" : "days"} 🔥
+                  <div className="text-[11px] text-muted-foreground">
+                    {quizTypeLabel}
+                    {difficultyLabel ? ` · ${difficultyLabel}` : ""}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">Day Streak</div>
                 </div>
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <Star className="mx-auto mb-1 h-4 w-4 text-yellow-500" />
@@ -481,10 +517,10 @@ export function QuizIntro({
                 <div className="rounded-xl border border-border/60 bg-muted/40 p-3 text-center">
                   <CalendarClock className="mx-auto mb-1 h-4 w-4 text-indigo-500" />
                   <div className="text-xs font-bold text-foreground">
-                    {daysLeft !== null ? `${daysLeft}d left` : `~${estimatedMinutes} min`}
+                    {mode === "timed" ? `${duration} min` : mode === "relax" ? "No limit" : "—"}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    {daysLeft !== null ? "Until Exam" : "Est. Time"}
+                    Time Limit
                   </div>
                 </div>
               </div>
@@ -508,14 +544,24 @@ export function QuizIntro({
                 <Button
                   type="button"
                   size="lg"
+                  disabled={isGeneratingQuiz || !mode}
                   onClick={onStart}
                   className={cn(
                     "w-full sm:w-auto min-w-[210px] rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] px-7 py-6 text-base font-bold text-white shadow-lg transition-all",
                     !prefersReduced &&
+                      !isGeneratingQuiz &&
+                      Boolean(mode) &&
                       "hover:scale-[1.03] hover:shadow-[0_0_24px_rgba(99,102,241,0.45)]",
                   )}
                 >
-                  I&apos;m Ready! 🚀
+                  {isGeneratingQuiz ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Generating Quiz...
+                    </>
+                  ) : (
+                    <>I&apos;m Ready! 🚀</>
+                  )}
                 </Button>
 
                 <Button

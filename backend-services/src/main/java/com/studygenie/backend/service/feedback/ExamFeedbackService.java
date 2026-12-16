@@ -432,7 +432,9 @@ public class ExamFeedbackService {
                 request.questionsPerTopic(),
                 request.quizType(),
                 diff,
-                request.courseId()
+                request.courseId(),
+                request.totalQuestions(),
+                request.difficulty()
         );
     }
 

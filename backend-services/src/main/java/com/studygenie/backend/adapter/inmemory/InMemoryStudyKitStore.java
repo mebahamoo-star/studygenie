@@ -61,7 +61,13 @@ public class InMemoryStudyKitStore implements StudyKitStore {
                 ))
                 .toList();
         StoredStudyKit normalized = new StoredStudyKit(
-                kit.kitId(), kit.ownerId(), kit.courseId(), kit.courseName(), kit.language(), normalizedTopics);
+                kit.kitId(),
+                kit.ownerId(),
+                kit.courseId(),
+                kit.courseName(),
+                kit.language(),
+                normalizedTopics,
+                kit.createdAt() != null ? kit.createdAt() : java.time.Instant.now().toString());
         kits.put(normalized.kitId(), normalized);
         insertionTimes.put(normalized.kitId(), System.currentTimeMillis());
         return normalized;

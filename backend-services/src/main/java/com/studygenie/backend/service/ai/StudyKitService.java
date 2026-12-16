@@ -56,7 +56,9 @@ public class StudyKitService {
                 request.questionsPerTopic(),
                 request.quizType(),
                 request.courseDifficulty(),
-                resolvedCourseId
+                resolvedCourseId,
+                request.totalQuestions(),
+                request.difficulty()
         );
 
         GenerateStudyKitRequest enriched = feedbackService != null ? feedbackService.enrichStudyKitRequest(normalizedRequest) : normalizedRequest;
@@ -79,6 +81,11 @@ public class StudyKitService {
         }
 
         int targetLimit = request.flashcardsPerTopic() > 0 ? request.flashcardsPerTopic() : 10;
+        int maxTotalQuestions = request.totalQuestions() != null
+                ? Math.max(1, Math.min(30, request.totalQuestions()))
+                : 30;
+        java.util.concurrent.atomic.AtomicInteger remainingQuizBudget =
+                new java.util.concurrent.atomic.AtomicInteger(maxTotalQuestions);
         List<StoredTopicKit> storedTopics = data.topics().stream().map(topic -> {
             List<StoredFlashcard> storedCards = topic.flashcards() != null
                     ? topic.flashcards().stream()
@@ -87,20 +94,31 @@ public class StudyKitService {
                             .collect(Collectors.toList())
                     : List.of();
 
-            List<StoredQuizQuestion> storedQuizzes = topic.quiz() != null
+            int allowedForTopic = Math.max(0, remainingQuizBudget.get());
+            List<StoredQuizQuestion> storedQuizzes = topic.quiz() != null && allowedForTopic > 0
                     ? topic.quiz().stream()
+                            .limit(allowedForTopic)
                             .map(q -> normalizeAndShuffleQuestion(q, shuffleRand))
                             .collect(Collectors.toList())
                     : List.of();
+            remainingQuizBudget.addAndGet(-storedQuizzes.size());
 
             return new StoredTopicKit(topic.ref(), chapterTitleByRef.get(topic.ref()), storedCards, storedQuizzes);
         }).collect(Collectors.toList());
 
         String lang = (request.language() != null && !request.language().isBlank()) ? request.language() : "en";
-        StoredStudyKit storedKit = new StoredStudyKit(kitId, userId, resolvedCourseId, request.courseName(), lang, storedTopics);
+        StoredStudyKit storedKit = new StoredStudyKit(
+                kitId,
+                userId,
+                resolvedCourseId,
+                request.courseName(),
+                lang,
+                storedTopics,
+                java.time.Instant.now().toString()
+        );
         StoredStudyKit persistedKit = store.saveAndReturn(storedKit);
 
-        return ClientStudyKitResponse.fromStored(persistedKit);
+        return ClientStudyKitResponse.fromStored(persistedKit, data.quizTitle());
     }
 
     public List<ClientStudyKitResponse> getKitsForUser(Long courseId) {

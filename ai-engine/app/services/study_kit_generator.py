@@ -25,7 +25,7 @@ from app.schemas.study_kit import (
 )
 
 
-def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand: random.Random, max_flashcards: int = 10, max_quiz: int = 5) -> TopicKit:
+def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand: random.Random, max_flashcards: int = 10, max_quiz: int = 5, quiz_type: str = "MIXED") -> TopicKit:
     valid_flashcards = []
     seen_fronts = set()
     for fc in result.flashcards:
@@ -105,6 +105,10 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
             
         seen_questions.add(q_text.lower())
 
+    req_quiz_type = (quiz_type or "MIXED").strip().upper()
+    if req_quiz_type in ("MCQ", "TRUE_FALSE", "SHORT_ANSWER"):
+        valid_quiz = [q for q in valid_quiz if q.type == req_quiz_type]
+
     if max_flashcards > 0:
         valid_flashcards = valid_flashcards[:max_flashcards]
     if max_quiz > 0:
@@ -113,7 +117,10 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
     if not valid_flashcards and not valid_quiz:
         raise ValueError("No valid items found after normalization")
         
-    return TopicKit(ref=topic.ref, flashcards=valid_flashcards, quiz=valid_quiz)
+    raw_title = (getattr(result, "quiz_title", None) or "").strip()
+    quiz_title = " ".join(raw_title.split()[:6]).rstrip(".,;:!?") if raw_title else None
+
+    return TopicKit(ref=topic.ref, quiz_title=quiz_title, flashcards=valid_flashcards, quiz=valid_quiz)
 
 
 _ARABIC_WORD_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+")
@@ -157,6 +164,7 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
             "flashcards_per_topic": req.flashcards_per_topic,
             "questions_per_topic": req.questions_per_topic,
             "quiz_type": getattr(req, "quiz_type", "MIXED") or "MIXED",
+            "difficulty": getattr(req, "difficulty", "MEDIUM") or "MEDIUM",
         },
     )
     if provider_name != "FakeProvider":
@@ -165,6 +173,9 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
             return cached.model_copy(update={"ref": topic.ref}, deep=True), None, {"prompt_tokens": 0, "output_tokens": 0}, target_model
     
     quiz_type = getattr(req, "quiz_type", "MIXED") or "MIXED"
+    difficulty = (getattr(req, "difficulty", "MEDIUM") or "MEDIUM").strip().upper()
+    if difficulty not in {"EASY", "MEDIUM", "HARD"}:
+        difficulty = "MEDIUM"
     feedback_parts = []
     if getattr(topic, "is_heavily_tested", False):
         feedback_parts.append("HEAVILY TESTED on past exams (prioritize high-yield exam problem types, formulas, and mechanics)")
@@ -184,6 +195,7 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         flashcards_per_topic=req.flashcards_per_topic,
         questions_per_topic=req.questions_per_topic,
         quiz_type=quiz_type,
+        difficulty=difficulty,
         feedback_context=feedback_context,
     )
 
@@ -197,7 +209,7 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
             schema=StudyKitResult
         )
         
-        topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic)
+        topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic, quiz_type=quiz_type)
         if provider_name != "FakeProvider":
             cache.set(cache_key, topic_kit)
         return topic_kit, None, usage, model
@@ -224,12 +236,16 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
     total_usage = {"prompt_tokens": 0, "output_tokens": 0}
     last_model = get_model_for_task("study_kit")
     
+    remaining_quiz_budget = min(30, req.total_questions or 30)
     for t_kit, f_kit, usage, model in results:
         total_usage["prompt_tokens"] += usage["prompt_tokens"]
         total_usage["output_tokens"] += usage["output_tokens"]
         last_model = model
         
         if t_kit:
+            if len(t_kit.quiz) > remaining_quiz_budget:
+                t_kit = t_kit.model_copy(update={"quiz": t_kit.quiz[:remaining_quiz_budget]})
+            remaining_quiz_budget = max(0, remaining_quiz_budget - len(t_kit.quiz))
             topics.append(t_kit)
         if f_kit:
             failed_topics.append(f_kit)
@@ -249,4 +265,6 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
         request_id=""
     )
     
-    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta)
+    quiz_title = next((t.quiz_title for t in topics if getattr(t, "quiz_title", None)), None)
+
+    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta, quiz_title=quiz_title)

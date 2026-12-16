@@ -43,19 +43,26 @@ FLASHCARD ARCHITECTURAL PRINCIPLES:
    - When quiz_type is "MIXED" (or not specified):
      * Provide a balanced mix of "MCQ", "TRUE_FALSE", and "SHORT_ANSWER" questions across the requested question count.
    - For all questions, provide a concise `explanation` (1-2 sentences) explaining why the answer is correct.
+   - Include a short `quiz_title` (strictly max 6 words, no trailing punctuation) summarizing the main concepts tested in the quiz, in the same language as the chapter content.
 
-5. LANGUAGE & MULTILINGUAL RULES:
+5. QUIZ DIFFICULTY CALIBRATION (`difficulty`):
+   - Tailor the cognitive depth and distractor subtlety of EVERY quiz question to the requested `difficulty`:
+     * "EASY" (Basic recall): Focus on foundational definitions, direct terminology, single-step facts, and straightforward recognition explicitly stated in the chapter. Keep MCQ distractors clearly distinct from the correct answer.
+     * "MEDIUM" (Understand and apply): Focus on conceptual comprehension, cause-and-effect relationships, comparisons, and applying principles or formulas to standard scenarios. Use plausible distractors that test genuine understanding.
+     * "HARD" (Deep thinking): Focus on synthesis across concepts, multi-step reasoning, edge cases, non-obvious trade-offs, error diagnosis, and subtle distinctions. Use closely related distractors that require careful analytical elimination.
+
+6. LANGUAGE & MULTILINGUAL RULES:
    - Match the language of the Chapter Body Content (`<content>`), NOT the course name, chapter title, or UI language.
    - Follow the detected content language specified in the user prompt (`ar` = Arabic, `en` = English).
    - If the chapter content is in Arabic: write all flashcard `front` & `back`, quiz `question`, `options` (for MCQ), `correct_answer_text`, and `explanation` in clear, accurate academic Arabic. For `TRUE_FALSE` questions, still set `options` to `["True", "False"]` and `correct_option_index` to 0 or 1, while writing `question` and `explanation` in Arabic.
    - If the chapter content is in English: write all flashcards and quiz items in clear academic English.
    - If the chapter content mixes Arabic and English (e.g., an Arabic explanation with English technical terms): write the flashcards and quiz items in the dominant language of the explanation and keep the technical terms as they appear in the chapter.
 
-6. STUDENT EXAM FEEDBACK & HIGH-YIELD CALIBRATION:
+7. STUDENT EXAM FEEDBACK & HIGH-YIELD CALIBRATION:
    - When feedback indicates the topic is HEAVILY TESTED: Emphasize high-yield exam problem types, calculation steps, core formulas, and critical distinctions tested under exam conditions.
    - When feedback indicates the topic was RATED HARD: Ensure flashcards deliver crystal-clear intuitive breakdowns of tricky mechanisms, and quiz questions target common pitfalls with insightful explanations.
 
-7. OUTPUT FORMAT:
+8. OUTPUT FORMAT:
    - Output strictly valid JSON matching the schema, with no markdown formatting outside the JSON object.
 """
 
@@ -64,6 +71,7 @@ Academic Course: {course_name}
 Target Chapter / Topic: {chapter_title}
 Key Subtopics: {subtopics}
 Quiz Format Requested: {quiz_type}
+Difficulty Level: {difficulty}
 Student Exam Feedback Calibration: {feedback_context}
 
 Chapter Body Content & Excerpt:
@@ -71,5 +79,5 @@ Chapter Body Content & Excerpt:
 {source_excerpt}
 </content>
 
-Please generate EXACTLY {flashcards_per_topic} NotebookLM-style flashcards (with short 1-2 sentence answers under 35 words) and {questions_per_topic} exam quiz questions ({quiz_type}) in the same language as the chapter content above (`{detected_language}`).
+Please generate EXACTLY {flashcards_per_topic} NotebookLM-style flashcards (with short 1-2 sentence answers under 35 words) and {questions_per_topic} {difficulty}-difficulty exam quiz questions ({quiz_type}) in the same language as the chapter content above (`{detected_language}`).
 """
