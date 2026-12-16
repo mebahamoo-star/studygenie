@@ -185,7 +185,10 @@ public class JpaStudyKitStore implements StudyKitStore {
                 studyKit.getCourseId(),
                 studyKit.getCourseName(),
                 studyKit.getLanguage(),
-                savedTopics
+                savedTopics,
+                studyKit.getCreatedAt() != null
+                        ? studyKit.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toString()
+                        : null
         );
     }
 
@@ -284,7 +287,10 @@ public class JpaStudyKitStore implements StudyKitStore {
                 kit.getCourseId(),
                 kit.getCourseName(),
                 kit.getLanguage(),
-                topicKits
+                topicKits,
+                kit.getCreatedAt() != null
+                        ? kit.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toString()
+                        : null
         );
     }
 

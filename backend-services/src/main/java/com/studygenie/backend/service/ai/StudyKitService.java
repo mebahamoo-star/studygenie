@@ -107,10 +107,18 @@ public class StudyKitService {
         }).collect(Collectors.toList());
 
         String lang = (request.language() != null && !request.language().isBlank()) ? request.language() : "en";
-        StoredStudyKit storedKit = new StoredStudyKit(kitId, userId, resolvedCourseId, request.courseName(), lang, storedTopics);
+        StoredStudyKit storedKit = new StoredStudyKit(
+                kitId,
+                userId,
+                resolvedCourseId,
+                request.courseName(),
+                lang,
+                storedTopics,
+                java.time.Instant.now().toString()
+        );
         StoredStudyKit persistedKit = store.saveAndReturn(storedKit);
 
-        return ClientStudyKitResponse.fromStored(persistedKit);
+        return ClientStudyKitResponse.fromStored(persistedKit, data.quizTitle());
     }
 
     public List<ClientStudyKitResponse> getKitsForUser(Long courseId) {

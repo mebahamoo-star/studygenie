@@ -43,6 +43,7 @@ FLASHCARD ARCHITECTURAL PRINCIPLES:
    - When quiz_type is "MIXED" (or not specified):
      * Provide a balanced mix of "MCQ", "TRUE_FALSE", and "SHORT_ANSWER" questions across the requested question count.
    - For all questions, provide a concise `explanation` (1-2 sentences) explaining why the answer is correct.
+   - Include a short `quiz_title` (strictly max 6 words, no trailing punctuation) summarizing the main concepts tested in the quiz, in the same language as the chapter content.
 
 5. QUIZ DIFFICULTY CALIBRATION (`difficulty`):
    - Tailor the cognitive depth and distractor subtlety of EVERY quiz question to the requested `difficulty`:

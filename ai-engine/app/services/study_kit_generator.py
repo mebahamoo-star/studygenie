@@ -117,7 +117,10 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
     if not valid_flashcards and not valid_quiz:
         raise ValueError("No valid items found after normalization")
         
-    return TopicKit(ref=topic.ref, flashcards=valid_flashcards, quiz=valid_quiz)
+    raw_title = (getattr(result, "quiz_title", None) or "").strip()
+    quiz_title = " ".join(raw_title.split()[:6]).rstrip(".,;:!?") if raw_title else None
+
+    return TopicKit(ref=topic.ref, quiz_title=quiz_title, flashcards=valid_flashcards, quiz=valid_quiz)
 
 
 _ARABIC_WORD_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+")
@@ -262,4 +265,6 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
         request_id=""
     )
     
-    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta)
+    quiz_title = next((t.quiz_title for t in topics if getattr(t, "quiz_title", None)), None)
+
+    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta, quiz_title=quiz_title)

@@ -130,6 +130,7 @@ class QuizQuestion(BaseModel):
 
 class TopicKit(BaseModel):
     ref: str
+    quiz_title: str | None = None
     flashcards: list[Flashcard]
     quiz: list[QuizQuestion]
 
@@ -138,6 +139,7 @@ class FailedTopic(BaseModel):
     error_code: str
 
 class StudyKitResult(BaseModel):
+    quiz_title: str | None = Field(default=None, max_length=100)
     flashcards: list[Flashcard]
     quiz: list[QuizQuestion]
 
@@ -145,3 +147,4 @@ class StudyKitResponseData(BaseModel):
     topics: list[TopicKit]
     failed_topics: list[FailedTopic]
     meta: ResponseMeta
+    quiz_title: str | None = None

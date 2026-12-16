@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarClock,
   HelpCircle,
+  History,
   Loader2,
   Plus,
   Sparkles,
@@ -60,6 +61,7 @@ export interface QuizIntroProps {
   onPlayClick: () => void;
   onStart: () => void;
   onNewQuiz?: () => void;
+  onOpenHistory?: () => void;
 }
 
 const GENIE_TIPS = [
@@ -101,6 +103,7 @@ export function QuizIntro({
   onPlayClick,
   onStart,
   onNewQuiz,
+  onOpenHistory,
 }: QuizIntroProps) {
   const prefersReduced = useReducedMotion();
   const theme = useMemo(() => getCourseTheme(courseName), [courseName]);
@@ -184,7 +187,7 @@ export function QuizIntro({
               Today&apos;s quiz
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onNewQuiz && (
                 <Button
                   type="button"
@@ -198,6 +201,21 @@ export function QuizIntro({
                 >
                   <Plus className="h-3.5 w-3.5" />
                   New
+                </Button>
+              )}
+              {onOpenHistory && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onPlayClick();
+                    onOpenHistory();
+                  }}
+                  className="h-8 gap-1 rounded-xl text-xs font-semibold"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  History
                 </Button>
               )}
               <CoursePicker

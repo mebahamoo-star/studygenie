@@ -9,10 +9,15 @@ public record StoredStudyKit(
         Long courseId,
         String courseName,
         String language,
-        List<StoredTopicKit> topics
+        List<StoredTopicKit> topics,
+        String createdAt
 ) {
     public StoredStudyKit(String kitId, Long ownerId, List<StoredTopicKit> topics) {
-        this(kitId, ownerId, null, null, "en", topics);
+        this(kitId, ownerId, null, null, "en", topics, null);
+    }
+
+    public StoredStudyKit(String kitId, Long ownerId, Long courseId, String courseName, String language, List<StoredTopicKit> topics) {
+        this(kitId, ownerId, courseId, courseName, language, topics, null);
     }
 
     public int totalQuestions() {

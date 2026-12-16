@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   BookOpen,
@@ -8,6 +9,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  X,
   XCircle,
 } from "lucide-react";
 import { Card, PageTitle } from "@/components/AppShell";
@@ -30,6 +32,10 @@ import {
   saveQuizScore,
   getQuizScores,
   getLastQuizScore,
+  saveGeneratedQuiz,
+  getGeneratedQuizzes,
+  type SavedQuizRecord,
+  type SavedQuizReviewItem,
   type SavedQuizScore,
 } from "@/lib/courses-util";
 import { toast } from "sonner";
@@ -44,6 +50,10 @@ import {
   type GenerateQuizSubmitParams,
   type QuizDifficulty,
 } from "./-quiz/GenerateQuizDialog";
+import {
+  QuizHistoryDialog,
+  type QuizHistoryEntry,
+} from "./-quiz/QuizHistoryDialog";
 import {
   formatQuizTypeLabel,
   type QuizQuestionType,
@@ -119,6 +129,8 @@ interface AnswerSubmission {
 interface CourseQuizOption {
   kitId: string;
   label: string;
+  title?: string | undefined;
+  createdAt?: string | undefined;
   chapters?: string[] | undefined;
   language?: string | undefined;
   difficulty?: QuizDifficulty | undefined;
@@ -163,6 +175,8 @@ function readCachedCourseQuiz(courseId: string, courseName?: string): CourseQuiz
     return {
       kitId: parsed.kitId || `local-${courseId}`,
       label: parsed.chapterTitle || courseName || "Course Quiz",
+      title: typeof parsed.title === "string" ? parsed.title : undefined,
+      createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : undefined,
       chapters: Array.isArray(parsed.chapters) ? parsed.chapters : undefined,
       language: parsed.language,
       difficulty:
@@ -181,10 +195,16 @@ function Quiz() {
   const prefersReduced = useReducedMotion();
   const { muted, toggleMute, play } = useSound();
   const [quizPhase, setQuizPhase] = useState<QuizPhase>("intro");
+  const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
   const [generateDialogOpen, setGenerateDialogOpen] = useState<boolean>(false);
+  const [historyDialogOpen, setHistoryDialogOpen] = useState<boolean>(false);
+  const [retakingHistoryId, setRetakingHistoryId] = useState<string | null>(null);
   const autoOpenedForCourseRef = useRef<string | null>(null);
   const [selectedQuizType, setSelectedQuizType] = useState<QuizQuestionType>("MIXED");
   const [selectedDifficulty, setSelectedDifficulty] = useState<QuizDifficulty>("MEDIUM");
+  const [selectedQuizTitle, setSelectedQuizTitle] = useState<string | undefined>(undefined);
+  const [activeQuizId, setActiveQuizId] = useState<string | null>(null);
+  const [generatedQuizzes, setGeneratedQuizzes] = useState<SavedQuizRecord[]>(() => getGeneratedQuizzes());
   const [quizMode, setQuizMode] = useState<QuizMode | null>(null);
   const [timedDuration, setTimedDuration] = useState<TimedDuration>(readSavedDuration);
   const timedDurationRef = useRef<TimedDuration>(timedDuration);
@@ -302,6 +322,12 @@ function Quiz() {
 
       if (isRealCourseId) {
         try {
+          let cachedMeta: any = null;
+          try {
+            const rawMeta = localStorage.getItem(`sg-${prefix}-course-quiz-${targetCourseId}`);
+            if (rawMeta) cachedMeta = JSON.parse(rawMeta);
+          } catch {}
+
           const kits = await studyService.getStudyKits(targetCourseId);
           if (Array.isArray(kits)) {
             kits.forEach((sk: any, idx: number) => {
@@ -317,9 +343,32 @@ function Quiz() {
               });
               if (qs.length > 0 && sk.kitId) {
                 const cappedQs = qs.slice(0, MAX_QUIZ_QUESTIONS);
+                const matchesCached = cachedMeta && cachedMeta.kitId === sk.kitId;
+                const backendTitle =
+                  typeof sk.quizTitle === "string"
+                    ? sk.quizTitle
+                    : typeof sk.quiz_title === "string"
+                      ? sk.quiz_title
+                      : undefined;
+                const backendCreatedAt =
+                  typeof sk.createdAt === "string"
+                    ? sk.createdAt
+                    : typeof sk.created_at === "string"
+                      ? sk.created_at
+                      : undefined;
                 options.push({
                   kitId: sk.kitId,
                   label: titles.length > 0 ? titles.join(", ") : `${courseObj?.name || "Course"} Quiz #${idx + 1}`,
+                  title: backendTitle || (matchesCached && typeof cachedMeta.title === "string" ? cachedMeta.title : undefined),
+                  createdAt: backendCreatedAt || (matchesCached && typeof cachedMeta.createdAt === "string" ? cachedMeta.createdAt : undefined),
+                  difficulty:
+                    matchesCached &&
+                    (cachedMeta.difficulty === "EASY" ||
+                      cachedMeta.difficulty === "MEDIUM" ||
+                      cachedMeta.difficulty === "HARD")
+                      ? cachedMeta.difficulty
+                      : undefined,
+                  chapters: titles.length > 0 ? titles : undefined,
                   language: sk.language,
                   questions: cappedQs,
                 });
@@ -561,6 +610,7 @@ function Quiz() {
     let total = questions.length;
     let pct = total > 0 ? Math.round((finalScore / total) * 100) : 0;
     let earnedXp = 0;
+    let finalResults: Record<string, QuizQuestionResult> = { ...questionResults };
 
     if (kitId && !isRetryWrongMode) {
       try {
@@ -575,6 +625,7 @@ function Quiz() {
           res.results.forEach((r) => {
             merged[r.questionId] = r;
           });
+          finalResults = { ...finalResults, ...merged };
           setQuestionResults((prev) => ({ ...prev, ...merged }));
         }
         await refreshGamification();
@@ -607,15 +658,48 @@ function Quiz() {
     if (!isRetryWrongMode) {
       const selectedCourseObj = courses.find((c) => String(c.id) === selectedCourseId);
       const courseName = selectedCourseObj?.name || getActiveCourse()?.name || "Course Practice";
+      const reviewItems: SavedQuizReviewItem[] = questions.map((item) => {
+        const res = finalResults[item.id];
+        const ans = answers.find((a) => a.questionId === item.id);
+        const opts = item.options || [];
+        const isShortQ = (item.type || "MCQ").toUpperCase() === "SHORT_ANSWER";
+        const userAnswer = isShortQ
+          ? ans?.answerText || "—"
+          : typeof ans?.selectedOptionIndex === "number" && opts[ans.selectedOptionIndex] !== undefined
+            ? opts[ans.selectedOptionIndex]!
+            : "—";
+        const correctAnswer = isShortQ
+          ? res?.correctAnswerText || "—"
+          : typeof res?.correctOptionIndex === "number" && opts[res.correctOptionIndex] !== undefined
+            ? opts[res.correctOptionIndex]!
+            : res?.correctAnswerText || "—";
+        return {
+          questionId: item.id,
+          question: item.q,
+          userAnswer,
+          correctAnswer,
+          correct: Boolean(res?.correct),
+          explanation: res?.explanation,
+        };
+      });
 
       const scoreRecord: SavedQuizScore = {
         id: `quiz-${Date.now()}`,
         date: new Date().toISOString(),
+        title: selectedQuizTitle,
+        quizId: activeQuizId || kitId || undefined,
+        courseId: selectedCourseId || undefined,
         courseName,
+        kitId,
+        chapters: activeChapterNames,
+        quizType: selectedQuizType,
+        difficulty: selectedDifficulty,
         score: finalScore,
         total,
         percentage: pct,
         xpAwarded: earnedXp,
+        questions,
+        reviewItems,
       };
 
       saveQuizScore(scoreRecord);
@@ -844,6 +928,17 @@ function Quiz() {
     return () => window.clearInterval(id);
   }, [quizPhase, quizMode, play]);
 
+  // Warn before refreshing or closing the tab while a quiz is running
+  useEffect(() => {
+    if (quizPhase !== "playing" && quizPhase !== "countdown") return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [quizPhase]);
+
   // Keyboard shortcuts during quiz (1-4 / A-D to answer, Enter to continue)
   useEffect(() => {
     if (quizPhase !== "playing" || !activeQuestion) return;
@@ -1027,7 +1122,13 @@ function Quiz() {
         });
 
         const generatedKitId: string | null = res?.data?.id || res?.data?.kitId || null;
-        const rawQuestions: QuestionItem[] = [];
+        const rawQuestions: Array<
+          QuestionItem & {
+            correctOptionIndex?: number;
+            correctAnswerText?: string | null;
+            explanation?: string;
+          }
+        > = [];
         if (Array.isArray(res?.data?.topics)) {
           res.data.topics.forEach((tk: any) => {
             (tk.quiz || []).forEach((q: any, qIdx: number) => {
@@ -1043,6 +1144,9 @@ function Quiz() {
                 type: qType,
                 q: q.question || q.q,
                 options,
+                correctOptionIndex: typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : undefined,
+                correctAnswerText: q.correctAnswerText ?? null,
+                explanation: typeof q.explanation === "string" ? q.explanation : undefined,
                 chapter: tk.chapterTitle || tk.ref || selectedCourseObj.name,
               });
             });
@@ -1064,26 +1168,61 @@ function Quiz() {
         }
 
         const prefix = getUserStoragePrefix();
+        const generatedTitle: string | undefined =
+          typeof res?.data?.quizTitle === "string" && res.data.quizTitle.trim()
+            ? res.data.quizTitle.trim()
+            : typeof res?.data?.quiz_title === "string" && res.data.quiz_title.trim()
+              ? res.data.quiz_title.trim()
+              : undefined;
+        const createdAt =
+          typeof res?.data?.createdAt === "string" && res.data.createdAt.trim()
+            ? res.data.createdAt.trim()
+            : typeof res?.data?.created_at === "string" && res.data.created_at.trim()
+              ? res.data.created_at.trim()
+              : new Date().toISOString();
+
         const chapterLabels =
           selectedChapters.length > 0
             ? selectedChapters.map(formatChapterLabel)
             : groupTopicsIntoChapters(topicsToUse, selectedCourseObj.name).map(formatChapterLabel);
         const chapterTitle = chapterLabels.join(", ");
+        const stableQuizId = generatedKitId || `local-${targetCourseId}-${Date.now()}`;
         const option: CourseQuizOption = {
-          kitId: generatedKitId || `local-${targetCourseId}`,
+          kitId: stableQuizId,
           label: chapterTitle || selectedCourseObj.name,
+          title: generatedTitle,
+          createdAt,
           chapters: chapterLabels,
           language: chapterLang,
           difficulty,
           questions: generatedQuestions,
         };
 
+        saveGeneratedQuiz({
+          id: stableQuizId,
+          kitId: generatedKitId,
+          courseId: targetCourseId,
+          courseName: selectedCourseObj.name,
+          title: generatedTitle,
+          chapters: chapterLabels,
+          quizType,
+          difficulty,
+          createdAt,
+          language: chapterLang,
+          questions: generatedQuestions,
+        });
+        setGeneratedQuizzes(getGeneratedQuizzes());
+        setActiveQuizId(stableQuizId);
+
         localStorage.setItem(
           `sg-${prefix}-course-quiz-${targetCourseId}`,
           JSON.stringify({
             kitId: generatedKitId,
+            quizId: stableQuizId,
             courseId: selectedCourseObj.id,
             courseName: selectedCourseObj.name,
+            title: generatedTitle,
+            createdAt,
             chapterTitle,
             chapters: chapterLabels,
             language: chapterLang,
@@ -1097,8 +1236,9 @@ function Quiz() {
 
         setSelectedQuizType(quizType);
         setSelectedDifficulty(difficulty);
+        setSelectedQuizTitle(generatedTitle);
         setQuizMode(null);
-        setCourseQuizzes([option]);
+        setCourseQuizzes((prev) => [option, ...prev.filter((p) => p.kitId !== option.kitId)]);
         setKitId(generatedKitId);
         setKitLang(chapterLang);
         setAllQuizQuestions(generatedQuestions);
@@ -1182,6 +1322,223 @@ function Quiz() {
     );
   }
 
+  const historyEntries = useMemo<QuizHistoryEntry[]>(() => {
+    const targetName = (selectedCourseObj?.name || "").trim().toLowerCase();
+
+    const savedQuizzesByKey = new Map<string, SavedQuizRecord>();
+    generatedQuizzes.forEach((gq) => {
+      const matchesCourse =
+        (gq.courseId && selectedCourseId && String(gq.courseId) === String(selectedCourseId)) ||
+        (targetName && (gq.courseName || "").trim().toLowerCase() === targetName);
+      if (matchesCourse) {
+        savedQuizzesByKey.set(gq.id, gq);
+        if (gq.kitId) savedQuizzesByKey.set(gq.kitId, gq);
+      }
+    });
+
+    const kitById = new Map<string, CourseQuizOption>();
+    courseQuizzes.forEach((oq) => {
+      if (oq.kitId) kitById.set(oq.kitId, oq);
+    });
+
+    const completedForCourse = pastScores.filter((ps) => {
+      if (ps.courseId && selectedCourseId) {
+        return String(ps.courseId) === String(selectedCourseId);
+      }
+      return targetName && (ps.courseName || "").trim().toLowerCase() === targetName;
+    });
+
+    // Group taken attempts by quiz (one card per quiz)
+    const grouped = new Map<
+      string,
+      {
+        quizId?: string;
+        kitId?: string | null;
+        title?: string;
+        courseName?: string;
+        chapters?: string[];
+        quizType?: string;
+        difficulty?: string;
+        questions?: SavedQuizRecord["questions"];
+        attempts: SavedQuizScore[];
+      }
+    >();
+
+    completedForCourse.forEach((ps) => {
+      const key = ps.quizId || ps.kitId || ps.id;
+      const savedQuiz =
+        (ps.quizId ? savedQuizzesByKey.get(ps.quizId) : undefined) ||
+        (ps.kitId ? savedQuizzesByKey.get(ps.kitId) : undefined);
+      const backendKit = ps.kitId ? kitById.get(ps.kitId) : undefined;
+
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.attempts.push(ps);
+        if (!existing.title) existing.title = ps.title || savedQuiz?.title || backendKit?.title;
+        if (!existing.difficulty) existing.difficulty = ps.difficulty || savedQuiz?.difficulty || backendKit?.difficulty;
+        if (!existing.quizType) existing.quizType = ps.quizType || savedQuiz?.quizType;
+        if (!existing.chapters?.length) existing.chapters = ps.chapters || savedQuiz?.chapters || backendKit?.chapters;
+        if (!existing.questions?.length) {
+          existing.questions =
+            (Array.isArray(ps.questions) && ps.questions.length > 0 ? ps.questions : undefined) ||
+            savedQuiz?.questions ||
+            backendKit?.questions;
+        }
+        return;
+      }
+
+      const resolvedQuestions =
+        (Array.isArray(ps.questions) && ps.questions.length > 0 ? ps.questions : undefined) ||
+        savedQuiz?.questions ||
+        backendKit?.questions;
+
+      grouped.set(key, {
+        quizId: ps.quizId || savedQuiz?.id,
+        kitId: ps.kitId || savedQuiz?.kitId || backendKit?.kitId,
+        title: ps.title || savedQuiz?.title || backendKit?.title,
+        courseName: ps.courseName || savedQuiz?.courseName || activeCourseName,
+        chapters: ps.chapters || savedQuiz?.chapters || backendKit?.chapters,
+        quizType:
+          ps.quizType ||
+          savedQuiz?.quizType ||
+          (resolvedQuestions?.length
+            ? inferQuizTypeFromQuestions(resolvedQuestions as QuestionItem[])
+            : undefined),
+        difficulty: ps.difficulty || savedQuiz?.difficulty || backendKit?.difficulty,
+        questions: resolvedQuestions,
+        attempts: [ps],
+      });
+    });
+
+    const entries: QuizHistoryEntry[] = [];
+    grouped.forEach((item, key) => {
+      const sortedAttempts = [...item.attempts].sort((a, b) => {
+        const ta = a.date ? new Date(a.date).getTime() : 0;
+        const tb = b.date ? new Date(b.date).getTime() : 0;
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      });
+
+      const latest = sortedAttempts[0]!;
+      const best = sortedAttempts.reduce((acc, cur) =>
+        cur.percentage > acc.percentage ||
+        (cur.percentage === acc.percentage && cur.score > acc.score)
+          ? cur
+          : acc
+      );
+
+      entries.push({
+        id: key,
+        quizId: item.quizId,
+        title: item.title,
+        courseName: item.courseName,
+        date: latest.date || undefined,
+        kitId: item.kitId,
+        chapters: item.chapters,
+        questionCount: item.questions?.length || latest.total,
+        quizType: item.quizType,
+        difficulty: item.difficulty,
+        latestScore: {
+          score: latest.score,
+          total: latest.total,
+          percentage: latest.percentage,
+        },
+        bestScore: {
+          score: best.score,
+          total: best.total,
+          percentage: best.percentage,
+        },
+        attemptCount: sortedAttempts.length,
+        questions: item.questions,
+        reviewItems: latest.reviewItems,
+      });
+    });
+
+    entries.sort((a, b) => {
+      const ta = a.date ? new Date(a.date).getTime() : NaN;
+      const tb = b.date ? new Date(b.date).getTime() : NaN;
+      const validA = Number.isFinite(ta);
+      const validB = Number.isFinite(tb);
+      if (validA && validB) return tb - ta;
+      if (validA) return -1;
+      if (validB) return 1;
+      return 0;
+    });
+
+    return entries;
+  }, [generatedQuizzes, pastScores, selectedCourseId, selectedCourseObj?.name, courseQuizzes, activeCourseName]);
+
+  const handleRetakeHistoryEntry = useCallback(
+    async (entry: QuizHistoryEntry) => {
+      if (retakingHistoryId) return;
+      setRetakingHistoryId(entry.id);
+      try {
+        let questionsToLoad: QuestionItem[] = Array.isArray(entry.questions)
+          ? entry.questions.slice(0, MAX_QUIZ_QUESTIONS)
+          : [];
+
+        if (questionsToLoad.length === 0 && entry.kitId && !String(entry.kitId).startsWith("local-")) {
+          const fetched = await studyService.getQuizQuestions(entry.kitId);
+          questionsToLoad = (Array.isArray(fetched) ? fetched : [])
+            .slice(0, MAX_QUIZ_QUESTIONS)
+            .map(mapClientQuestion);
+        }
+
+        if (questionsToLoad.length === 0) {
+          toast.error("Questions for this quiz are no longer available.");
+          return;
+        }
+
+        const nextType: QuizQuestionType =
+          entry.quizType === "MIXED" ||
+          entry.quizType === "MCQ" ||
+          entry.quizType === "TRUE_FALSE" ||
+          entry.quizType === "SHORT_ANSWER"
+            ? entry.quizType
+            : inferQuizTypeFromQuestions(questionsToLoad);
+
+        const nextDiff: QuizDifficulty =
+          entry.difficulty === "EASY" || entry.difficulty === "MEDIUM" || entry.difficulty === "HARD"
+            ? entry.difficulty
+            : "MEDIUM";
+
+        const restoredOption: CourseQuizOption = {
+          kitId: entry.kitId || `local-${selectedCourseId}`,
+          label: (entry.chapters && entry.chapters.join(", ")) || activeCourseName,
+          title: entry.title,
+          createdAt: entry.date,
+          chapters: entry.chapters,
+          difficulty: nextDiff,
+          questions: questionsToLoad,
+        };
+
+        setCourseQuizzes((prev) => [
+          restoredOption,
+          ...prev.filter((p) => p.kitId !== restoredOption.kitId),
+        ]);
+        setKitId(entry.kitId && !String(entry.kitId).startsWith("local-") ? entry.kitId : null);
+        setActiveQuizId(entry.quizId || entry.kitId || entry.id);
+        setSelectedQuizType(nextType);
+        setSelectedDifficulty(nextDiff);
+        setSelectedQuizTitle(entry.title);
+        setQuizMode(null);
+        setAllQuizQuestions(questionsToLoad);
+        resetSessionState(questionsToLoad, false, "intro");
+        setHistoryDialogOpen(false);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (err: any) {
+        toast.error(err?.message || "Failed to load saved quiz.");
+      } finally {
+        setRetakingHistoryId(null);
+      }
+    },
+    [retakingHistoryId, selectedCourseId, activeCourseName, resetSessionState]
+  );
+
+  const handleExitFocusMode = useCallback(() => {
+    setExitConfirmOpen(false);
+    resetSessionState(allQuizQuestions.length > 0 ? allQuizQuestions : questions, false, "intro");
+  }, [allQuizQuestions, questions, resetSessionState]);
+
   if (quizPhase === "intro" || loadingQuiz || !questions || questions.length === 0) {
     return (
       <>
@@ -1200,7 +1557,7 @@ function Quiz() {
           streak={streak}
           xp={points}
           daysLeft={daysUntilExam}
-          mode={quizMode ?? "relax"}
+          mode={quizMode}
           duration={timedDuration}
           muted={muted}
           isLoading={loadingQuiz}
@@ -1208,6 +1565,7 @@ function Quiz() {
           isGeneratingQuiz={isGeneratingQuiz}
           onGenerateQuiz={() => setGenerateDialogOpen(true)}
           onNewQuiz={() => setGenerateDialogOpen(true)}
+          onOpenHistory={() => setHistoryDialogOpen(true)}
           courseQuizzes={courseQuizzes.map((oq) => ({
             kitId: oq.kitId,
             label: oq.label,
@@ -1226,9 +1584,14 @@ function Quiz() {
           onStart={() => {
             if (!quizMode) return;
             play("click");
-            setTimeLeft(timedDuration * 60);
+            setExitConfirmOpen(false);
             questionStartRef.current = Date.now();
-            setQuizPhase("countdown");
+            if (quizMode === "timed") {
+              setTimeLeft(timedDuration * 60);
+              setQuizPhase("countdown");
+            } else {
+              setQuizPhase("playing");
+            }
           }}
         />
         <GenerateQuizDialog
@@ -1239,354 +1602,455 @@ function Quiz() {
           isGenerating={isGeneratingQuiz}
           onGenerate={handleGenerateQuiz}
         />
+        <QuizHistoryDialog
+          open={historyDialogOpen}
+          onOpenChange={setHistoryDialogOpen}
+          courseName={activeCourseName}
+          entries={historyEntries}
+          isLoading={loadingQuiz}
+          retakingId={retakingHistoryId}
+          onRetake={handleRetakeHistoryEntry}
+        />
       </>
     );
   }
 
-  if (quizPhase === "countdown") {
-    return (
-      <QuizCountdown
-        courseName={activeCourseName}
-        muted={muted}
-        onToggleMute={toggleMute}
-        onPlaySound={play}
-        onComplete={() => {
-          setTimeLeft(timedDuration * 60);
-          questionStartRef.current = Date.now();
-          setQuizPhase("playing");
-        }}
-      />
-    );
-  }
-
-  const q = questions[i]!;
-
-  if (quizPhase === "results") {
-    return (
-      <QuizResults
-        courseName={activeCourseName}
-        score={score}
-        total={questions.length}
-        xpAwarded={xpAwardedThisSession}
-        bestStreak={bestStreak}
-        averageTimeSeconds={averageTimeSeconds}
-        mode={quizMode ?? "relax"}
-        isRetryWrongMode={isRetryWrongMode}
-        questions={questions}
-        questionResults={questionResults}
-        answers={answers}
-        pastScores={filteredPastScores}
-        kitLang={kitLang}
-        muted={muted}
-        onToggleMute={toggleMute}
-        onPlayClick={() => play("click")}
-        onRetryWrong={(wrongQs) => {
-          const mapped = questions.filter((item) =>
-            wrongQs.some((w) => w.id === item.id)
-          );
-          resetSessionState(mapped, true, "playing");
-        }}
-        onTryAgain={() =>
-          resetSessionState(
-            allQuizQuestions.length > 0 ? allQuizQuestions : questions,
-            false,
-            "intro"
-          )
-        }
-      />
-    );
-  }
-
+  const q = questions[i];
   const currentType = activeQuestionType;
   const isShort = isActiveShort;
   const isTrueFalse = currentType === "TRUE_FALSE";
   const currentResult = activeResult;
   const answered = isActiveAnswered;
   const isCurrentCorrect = Boolean(currentResult?.correct);
-
-  const isRtl = isRtlContent(q.q, kitLang);
+  const isRtl = isRtlContent(q?.q, kitLang);
+  const progressPercent =
+    quizPhase === "results"
+      ? 100
+      : ((i + (answered ? 1 : 0)) / questions.length) * 100;
 
   return (
-    <div className="mx-auto max-w-2xl" dir={isRtl ? "rtl" : "ltr"}>
-      <PageTitle
-        title="Quiz"
-        sub={
-          isRetryWrongMode
-            ? "Retrying missed questions"
-            : lastSavedScore
-            ? `Chapter review · Last score: ${lastSavedScore.score}/${lastSavedScore.total} (${lastSavedScore.percentage}%)`
-            : "Chapter review"
-        }
-        right={
-          <div className="flex items-center gap-2">
-            {currentStreak >= 2 && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-300">
-                <Flame className="h-3.5 w-3.5" />
-                <span>🔥 {currentStreak} in a row!</span>
-              </span>
-            )}
-            <SoundToggle muted={muted} onToggle={toggleMute} />
-          </div>
-        }
-      />
-      <div className="mb-4 h-2.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className={cn(
-            "h-full rounded-full bg-gradient-to-r transition-all duration-300",
-            courseTheme.gradientBg
-          )}
-          style={{ width: `${((i + (answered ? 1 : 0)) / questions.length) * 100}%` }}
-        />
-      </div>
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={q.id}
-          initial={prefersReduced ? false : { opacity: 0, x: 18 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -18 }}
-          transition={{ duration: 0.22 }}
+    <DialogPrimitive.Root open={true} onOpenChange={() => {}}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-background/95 backdrop-blur-xs" />
+        <DialogPrimitive.Content
+          aria-label="Quiz focus mode"
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          className="fixed inset-0 z-[100] flex h-[100dvh] w-screen max-w-none flex-col overflow-hidden bg-background text-foreground outline-none"
         >
-          <Card
-            className={cn(
-              "transition-all duration-200",
-              answered && isCurrentCorrect && "border-emerald-500/60 shadow-[0_0_24px_rgba(16,185,129,0.16)]",
-              answered && !isCurrentCorrect && "border-rose-500/50"
-            )}
-          >
-            {/* Slim Sticky Course Header */}
-            <div className="sticky top-16 z-10 -mx-4 -mt-4 mb-4 flex items-center justify-between gap-2 rounded-t-2xl border-b border-border/60 bg-card/95 px-4 py-2.5 backdrop-blur-sm sm:-mx-6 sm:-mt-6 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2">
+          <DialogPrimitive.Title className="sr-only">
+            {activeCourseName} Quiz
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">
+            Full-screen quiz focus mode
+          </DialogPrimitive.Description>
+
+          {/* Top Bar */}
+          <header className="shrink-0 border-b border-border/70 bg-card/95 backdrop-blur-sm">
+            <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <div
                   className={cn(
-                    "grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br text-white shadow-2xs",
+                    "grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-white shadow-2xs",
                     courseTheme.gradientBg
                   )}
                 >
-                  <CourseIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <CourseIcon className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <span
-                  className="truncate text-xs font-bold text-foreground sm:text-sm"
+                  className="truncate text-sm font-bold text-foreground sm:text-base"
                   title={activeCourseName}
                 >
                   <bdi>{activeCourseName}</bdi>
                 </span>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="hidden text-xs font-semibold text-muted-foreground sm:inline">
-                  Question {i + 1} of {questions.length}
-                </span>
-                <span className="text-xs font-bold text-muted-foreground sm:hidden">
-                  {i + 1} / {questions.length}
-                </span>
-                {quizMode === "timed" && (
-                  <QuizTimer timeLeft={timeLeft} totalTime={timedDuration * 60} />
+              <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                {quizPhase === "playing" && (
+                  <>
+                    <span className="text-xs font-bold text-muted-foreground sm:text-sm">
+                      Question {i + 1} of {questions.length}
+                    </span>
+                    {quizMode === "timed" && (
+                      <QuizTimer timeLeft={timeLeft} totalTime={timedDuration * 60} />
+                    )}
+                    {currentStreak >= 2 && (
+                      <span className="hidden items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-300 sm:inline-flex">
+                        <Flame className="h-3.5 w-3.5" />
+                        <span>🔥 {currentStreak}</span>
+                      </span>
+                    )}
+                  </>
+                )}
+
+                <SoundToggle muted={muted} onToggle={toggleMute} />
+
+                {quizPhase === "results" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      play("click");
+                      handleExitFocusMode();
+                    }}
+                    className="gap-1.5 rounded-xl font-semibold"
+                  >
+                    <X className="h-4 w-4" />
+                    Close
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      play("click");
+                      setExitConfirmOpen(true);
+                    }}
+                    className="gap-1.5 rounded-xl font-semibold"
+                  >
+                    <X className="h-4 w-4" />
+                    Exit
+                  </Button>
                 )}
               </div>
             </div>
-        <div className="mb-3 flex items-center justify-between">
-          {isTrueFalse ? (
-            <Badge variant="outline" className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold gap-1">
-              ⚖️ True / False
-            </Badge>
-          ) : isShort ? (
-            <Badge variant="outline" className="border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400 font-semibold gap-1">
-              ✍️ Short Answer
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold gap-1">
-              🔘 Multiple Choice
-            </Badge>
-          )}
-          <span className="text-xs text-muted-foreground">Question {i + 1} of {questions.length}</span>
-        </div>
 
-        <h2 className="text-xl sm:text-2xl font-semibold leading-relaxed">{q.q}</h2>
-
-        {isTrueFalse && (
-          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              { label: "True", sub: "Statement is correct", val: 0 },
-              { label: "False", sub: "Statement is incorrect", val: 1 },
-            ].map((tf) => {
-              const isSelected = pick === tf.val;
-              const isTargetAnswer = answered && currentResult?.correctOptionIndex === tf.val;
-              return (
-                <button
-                  key={tf.label}
-                  disabled={answered || gradingQuestion}
-                  onClick={() => handlePickOption(tf.val)}
+            {quizPhase === "playing" && (
+              <div className="h-1.5 w-full overflow-hidden bg-muted">
+                <div
                   className={cn(
-                    "group relative flex items-center justify-between rounded-2xl border-2 p-5 text-left font-bold transition shadow-sm",
-                    !answered && "hover:border-primary hover:bg-muted/40 bg-card/60",
-                    answered && isTargetAnswer && "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-                    answered && isSelected && !isTargetAnswer && "border-destructive bg-destructive/10 text-destructive"
+                    "h-full bg-gradient-to-r transition-all duration-300",
+                    courseTheme.gradientBg
                   )}
-                >
-                  <div className="flex items-center gap-3">
-                    <div
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            )}
+          </header>
+
+          {/* Scrollable Center Content */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6">
+            {quizPhase === "countdown" ? (
+              <div className="mx-auto flex min-h-full max-w-2xl items-center justify-center">
+                <div className="w-full">
+                  <QuizCountdown
+                    courseName={activeCourseName}
+                    muted={muted}
+                    onToggleMute={toggleMute}
+                    onPlaySound={play}
+                    onComplete={() => {
+                      setTimeLeft(timedDuration * 60);
+                      questionStartRef.current = Date.now();
+                      setQuizPhase("playing");
+                    }}
+                  />
+                </div>
+              </div>
+            ) : quizPhase === "results" ? (
+              <div className="mx-auto max-w-2xl">
+                <QuizResults
+                  courseName={activeCourseName}
+                  score={score}
+                  total={questions.length}
+                  xpAwarded={xpAwardedThisSession}
+                  bestStreak={bestStreak}
+                  averageTimeSeconds={averageTimeSeconds}
+                  mode={quizMode ?? "relax"}
+                  isRetryWrongMode={isRetryWrongMode}
+                  questions={questions}
+                  questionResults={questionResults}
+                  answers={answers}
+                  pastScores={filteredPastScores}
+                  kitLang={kitLang}
+                  muted={muted}
+                  onToggleMute={toggleMute}
+                  onPlayClick={() => play("click")}
+                  onRetryWrong={(wrongQs) => {
+                    const mapped = questions.filter((item) =>
+                      wrongQs.some((w) => w.id === item.id)
+                    );
+                    resetSessionState(mapped, true, "playing");
+                  }}
+                  onTryAgain={handleExitFocusMode}
+                />
+              </div>
+            ) : q ? (
+              <div
+                className="mx-auto flex min-h-full max-w-2xl flex-col justify-center"
+                dir={isRtl ? "rtl" : "ltr"}
+              >
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={q.id}
+                    initial={prefersReduced ? false : { opacity: 0, x: 18 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -18 }}
+                    transition={{ duration: 0.22 }}
+                  >
+                    <Card
                       className={cn(
-                        "grid h-10 w-10 place-items-center rounded-xl border text-base font-bold",
-                        answered && isTargetAnswer
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-                          : "border-border bg-muted/60"
+                        "transition-all duration-200",
+                        answered && isCurrentCorrect && "border-emerald-500/60 shadow-[0_0_24px_rgba(16,185,129,0.16)]",
+                        answered && !isCurrentCorrect && "border-rose-500/50"
                       )}
                     >
-                      {tf.label[0]}
-                    </div>
-                    <div>
-                      <div className="text-lg">{tf.label}</div>
-                      <div className="text-xs font-normal text-muted-foreground">{tf.sub}</div>
-                    </div>
-                  </div>
-                  {answered && isTargetAnswer && <CheckCircle2 className="h-6 w-6 text-emerald-500" />}
-                  {answered && isSelected && !isTargetAnswer && <XCircle className="h-6 w-6 text-destructive" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
+                      <div className="mb-3 flex items-center justify-between">
+                        {isTrueFalse ? (
+                          <Badge variant="outline" className="border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold gap-1">
+                            ⚖️ True / False
+                          </Badge>
+                        ) : isShort ? (
+                          <Badge variant="outline" className="border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400 font-semibold gap-1">
+                            ✍️ Short Answer
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold gap-1">
+                            🔘 Multiple Choice
+                          </Badge>
+                        )}
+                        <span className="text-xs text-muted-foreground">Question {i + 1} of {questions.length}</span>
+                      </div>
 
-        {isShort && (
-          <div className="mt-6 space-y-3">
-            <div className="relative">
-              <Input
-                disabled={answered || gradingQuestion}
-                value={shortInput}
-                onChange={(e) => setShortInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !answered && !gradingQuestion && shortInput.trim()) {
-                    handleShortSubmit();
-                  }
-                }}
-                placeholder={isRtl ? "اكتب إجابتك هنا (اضغط Enter للإرسال)..." : "Type your answer here (press Enter to submit)..."}
-                className={cn(
-                  "h-14 text-base px-4 rounded-xl transition font-medium",
-                  isRtl ? "pl-32 text-right" : "pr-32",
-                  answered && isCurrentCorrect && "border-emerald-500 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300",
-                  answered && !isCurrentCorrect && "border-destructive bg-destructive/5 text-destructive"
-                )}
-              />
-              {!answered && (
-                <Button
-                  size="sm"
-                  variant="magic"
-                  disabled={!shortInput.trim() || gradingQuestion}
-                  onClick={handleShortSubmit}
-                  className={cn("absolute top-2 h-10 px-4 font-bold", isRtl ? "left-2" : "right-2")}
-                >
-                  {gradingQuestion ? "Grading..." : "Submit Answer"}
-                </Button>
-              )}
-            </div>
-            {!answered && (
-              <p className="text-[11px] text-muted-foreground">
-                Tip: Press <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted font-mono text-[10px]">Enter</kbd> to submit. Graded on the server with Unicode & Arabic normalization.
-              </p>
-            )}
-          </div>
-        )}
+                      <h2 className="text-xl sm:text-2xl font-semibold leading-relaxed">{q.q}</h2>
 
-        {!isTrueFalse && !isShort && (
-          <div className="mt-6 grid gap-3">
-            {(q.options || []).map((o, idx) => {
-              const letters = ["A", "B", "C", "D", "E"];
-              const correct = answered && currentResult?.correctOptionIndex === idx;
-              return (
-                <button
-                  key={`${q.id}-${idx}`}
-                  disabled={answered || gradingQuestion}
-                  onClick={() => handlePickOption(idx)}
-                  className={cn(
-                    "flex items-center justify-between rounded-xl border-2 px-4 py-3.5 text-left font-semibold transition shadow-sm",
-                    !answered && "hover:border-primary hover:bg-muted/40",
-                    answered && correct && "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-                    answered && pick === idx && !correct && "border-destructive bg-destructive/10 text-destructive"
-                  )}
-                >
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={cn(
-                        "grid h-7 w-7 place-items-center rounded-lg border text-xs font-bold shrink-0",
-                        answered && correct
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-                          : "border-border bg-muted/60"
+                      {isTrueFalse && (
+                        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {[
+                            { label: "True", sub: "Statement is correct", val: 0 },
+                            { label: "False", sub: "Statement is incorrect", val: 1 },
+                          ].map((tf) => {
+                            const isSelected = pick === tf.val;
+                            const isTargetAnswer = answered && currentResult?.correctOptionIndex === tf.val;
+                            return (
+                              <button
+                                key={tf.label}
+                                disabled={answered || gradingQuestion}
+                                onClick={() => handlePickOption(tf.val)}
+                                className={cn(
+                                  "group relative flex items-center justify-between rounded-2xl border-2 p-5 text-left font-bold transition shadow-sm",
+                                  !answered && "hover:border-primary hover:bg-muted/40 bg-card/60",
+                                  answered && isTargetAnswer && "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+                                  answered && isSelected && !isTargetAnswer && "border-destructive bg-destructive/10 text-destructive"
+                                )}
+                              >
+                                <div className="flex items-center gap-3">
+                                  <div
+                                    className={cn(
+                                      "grid h-10 w-10 place-items-center rounded-xl border text-base font-bold",
+                                      answered && isTargetAnswer
+                                        ? "border-emerald-500 bg-emerald-500 text-white"
+                                        : "border-border bg-muted/60"
+                                    )}
+                                  >
+                                    {tf.label[0]}
+                                  </div>
+                                  <div>
+                                    <div className="text-lg">{tf.label}</div>
+                                    <div className="text-xs font-normal text-muted-foreground">{tf.sub}</div>
+                                  </div>
+                                </div>
+                                {answered && isTargetAnswer && <CheckCircle2 className="h-6 w-6 text-emerald-500" />}
+                                {answered && isSelected && !isTargetAnswer && <XCircle className="h-6 w-6 text-destructive" />}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                    >
-                      {letters[idx] || idx + 1}
-                    </span>
-                    <span>{o}</span>
-                  </div>
-                  {answered && correct && <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />}
-                  {answered && pick === idx && !correct && <XCircle className="h-5 w-5 text-destructive shrink-0" />}
-                </button>
-              );
-            })}
+
+                      {isShort && (
+                        <div className="mt-6 space-y-3">
+                          <div className="relative">
+                            <Input
+                              disabled={answered || gradingQuestion}
+                              value={shortInput}
+                              onChange={(e) => setShortInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && !answered && !gradingQuestion && shortInput.trim()) {
+                                  handleShortSubmit();
+                                }
+                              }}
+                              placeholder={isRtl ? "اكتب إجابتك هنا (اضغط Enter للإرسال)..." : "Type your answer here (press Enter to submit)..."}
+                              className={cn(
+                                "h-14 text-base px-4 rounded-xl transition font-medium",
+                                isRtl ? "pl-32 text-right" : "pr-32",
+                                answered && isCurrentCorrect && "border-emerald-500 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300",
+                                answered && !isCurrentCorrect && "border-destructive bg-destructive/5 text-destructive"
+                              )}
+                            />
+                            {!answered && (
+                              <Button
+                                size="sm"
+                                variant="magic"
+                                disabled={!shortInput.trim() || gradingQuestion}
+                                onClick={handleShortSubmit}
+                                className={cn("absolute top-2 h-10 px-4 font-bold", isRtl ? "left-2" : "right-2")}
+                              >
+                                {gradingQuestion ? "Grading..." : "Submit Answer"}
+                              </Button>
+                            )}
+                          </div>
+                          {!answered && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Tip: Press <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted font-mono text-[10px]">Enter</kbd> to submit. Graded on the server with Unicode & Arabic normalization.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {!isTrueFalse && !isShort && (
+                        <div className="mt-6 grid gap-3">
+                          {(q.options || []).map((o, idx) => {
+                            const letters = ["A", "B", "C", "D", "E"];
+                            const correct = answered && currentResult?.correctOptionIndex === idx;
+                            return (
+                              <button
+                                key={`${q.id}-${idx}`}
+                                disabled={answered || gradingQuestion}
+                                onClick={() => handlePickOption(idx)}
+                                className={cn(
+                                  "flex items-center justify-between rounded-xl border-2 px-4 py-3.5 text-left font-semibold transition shadow-sm",
+                                  !answered && "hover:border-primary hover:bg-muted/40",
+                                  answered && correct && "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+                                  answered && pick === idx && !correct && "border-destructive bg-destructive/10 text-destructive"
+                                )}
+                              >
+                                <div className="flex items-center gap-3">
+                                  <span
+                                    className={cn(
+                                      "grid h-7 w-7 place-items-center rounded-lg border text-xs font-bold shrink-0",
+                                      answered && correct
+                                        ? "border-emerald-500 bg-emerald-500 text-white"
+                                        : "border-border bg-muted/60"
+                                    )}
+                                  >
+                                    {letters[idx] || idx + 1}
+                                  </span>
+                                  <span>{o}</span>
+                                </div>
+                                {answered && correct && <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />}
+                                {answered && pick === idx && !correct && <XCircle className="h-5 w-5 text-destructive shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {answered && currentResult && (
+                        <div
+                          className={cn(
+                            "mt-5 rounded-xl border p-4 text-sm transition",
+                            isCurrentCorrect
+                              ? "border-emerald-500/30 bg-emerald-500/5 text-foreground"
+                              : "border-destructive/30 bg-destructive/5 text-foreground"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-bold mb-1.5">
+                            {isCurrentCorrect ? (
+                              <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="h-4 w-4" /> Correct! {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+                                <XCircle className="h-4 w-4" /> Not quite. {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
+                              </span>
+                            )}
+
+                            {isShort && !isCurrentCorrect && kitId && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={gradingQuestion}
+                                onClick={handleSelfAssessCorrect}
+                                className="h-7 text-xs font-semibold border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10"
+                              >
+                                My answer was right (Self-Assess)
+                              </Button>
+                            )}
+                          </div>
+
+                          {isShort && !isCurrentCorrect && currentResult.correctAnswerText && (
+                            <div className="mb-2 text-xs">
+                              <span className="font-semibold text-muted-foreground">Expected answer: </span>
+                              <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                {currentResult.correctAnswerText}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="text-xs text-muted-foreground leading-relaxed">{currentResult.explanation}</div>
+                        </div>
+                      )}
+                    </Card>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            ) : null}
           </div>
-        )}
 
-        {answered && currentResult && (
-          <div
-            className={cn(
-              "mt-5 rounded-xl border p-4 text-sm transition",
-              isCurrentCorrect
-                ? "border-emerald-500/30 bg-emerald-500/5 text-foreground"
-                : "border-destructive/30 bg-destructive/5 text-foreground"
-            )}
-          >
-            <div className="flex items-center justify-between gap-2 font-bold mb-1.5">
-              {isCurrentCorrect ? (
-                <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" /> Correct! {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
-                </span>
-              ) : (
-                <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
-                  <XCircle className="h-4 w-4" /> Not quite. {feedbackBanner && <span className="font-semibold">{feedbackBanner}</span>}
-                </span>
-              )}
-
-              {isShort && !isCurrentCorrect && kitId && (
+          {/* Sticky Bottom Action Bar for Next / See Results */}
+          {quizPhase === "playing" && q && (
+            <footer className="shrink-0 border-t border-border/70 bg-card/95 px-4 py-3 backdrop-blur-sm sm:px-6">
+              <div className="mx-auto flex max-w-2xl items-center justify-center">
                 <Button
                   type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={gradingQuestion}
-                  onClick={handleSelfAssessCorrect}
-                  className="h-7 text-xs font-semibold border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10"
+                  size="lg"
+                  variant="magic"
+                  disabled={!answered || gradingQuestion}
+                  onClick={() => {
+                    play("click");
+                    handleAdvanceQuestion();
+                  }}
+                  className="min-w-[180px] rounded-xl font-bold"
                 >
-                  My answer was right (Self-Assess)
+                  {i === questions.length - 1 ? "See results" : "Next"}
                 </Button>
-              )}
-            </div>
-
-            {isShort && !isCurrentCorrect && currentResult.correctAnswerText && (
-              <div className="mb-2 text-xs">
-                <span className="font-semibold text-muted-foreground">Expected answer: </span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {currentResult.correctAnswerText}
-                </span>
               </div>
-            )}
+            </footer>
+          )}
 
-            <div className="text-xs text-muted-foreground leading-relaxed">{currentResult.explanation}</div>
-          </div>
-        )}
-
-        <div className="mt-6 flex justify-end">
-          <Button
-            variant="magic"
-            disabled={!answered || gradingQuestion}
-            onClick={() => {
-              play("click");
-              handleAdvanceQuestion();
-            }}
-          >
-            {i === questions.length - 1 ? "See results" : "Next"}
-          </Button>
-        </div>
-      </Card>
-        </motion.div>
-      </AnimatePresence>
-    </div>
+          {/* In-app Exit Confirmation Overlay */}
+          {exitConfirmOpen && (
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="quiz-exit-title"
+              aria-describedby="quiz-exit-desc"
+              className="fixed inset-0 z-[110] grid place-items-center bg-black/60 p-4 backdrop-blur-xs"
+            >
+              <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-2xl">
+                <h3 id="quiz-exit-title" className="text-lg font-bold text-foreground">
+                  Exit Quiz?
+                </h3>
+                <p id="quiz-exit-desc" className="mt-2 text-sm text-muted-foreground">
+                  Are you sure? Your progress will be lost.
+                </p>
+                <div className="mt-5 flex items-center justify-center gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setExitConfirmOpen(false)}
+                    className="rounded-xl"
+                  >
+                    Keep Going
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={handleExitFocusMode}
+                    className="rounded-xl"
+                  >
+                    Exit Quiz
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
