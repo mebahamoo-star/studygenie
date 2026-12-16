@@ -355,6 +355,39 @@ function Dashboard() {
   const refetchChallenges = () =>
     isAuthenticated ? summaryQuery.refetch() : refetchHookChallenges();
 
+  const [highlightExamId, setHighlightExamId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("highlightExamId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [highlightCourseId, setHighlightCourseId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("courseId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOpenExamNotif = (e: Event) => {
+      const detail = (e as CustomEvent<{ highlightExamId?: string; courseId?: string }>).detail;
+      const exId = Number(detail?.highlightExamId);
+      const cId = Number(detail?.courseId);
+      setHighlightExamId(Number.isFinite(exId) && exId > 0 ? exId : null);
+      setHighlightCourseId(Number.isFinite(cId) && cId > 0 ? cId : null);
+      void invalidateChallenges();
+      void refetchChallenges();
+    };
+    window.addEventListener("sg-open-exam-notification", onOpenExamNotif);
+    return () => window.removeEventListener("sg-open-exam-notification", onOpenExamNotif);
+  }, [invalidateChallenges, refetchChallenges]);
+
   const [reportDialogOpen, setReportDialogOpen] = useState<boolean>(false);
 
   const [reportingCourse, setReportingCourse] = useState<{ name: string; id?: number | string | null }>({ name: "" });
@@ -872,6 +905,7 @@ function Dashboard() {
 
 
       // 7. Show success celebration modal
+      const courseKit = kits[ch.courseName.toLowerCase().trim()];
 
       setJoinedResult({
 
@@ -885,9 +919,9 @@ function Dashboard() {
 
         planDays: daysUntilExam,
 
-        cardsCount: flashcards.length,
+        cardsCount: courseKit?.flashcards?.length ?? 0,
 
-        quizCount: quizQuestions.length,
+        quizCount: courseKit?.quiz?.length ?? 0,
 
       });
 
@@ -2179,6 +2213,8 @@ function Dashboard() {
           error={challengesError}
           isProfileIncomplete={challengesProfileIncomplete}
           timezone={user?.timezone}
+          highlightExamId={highlightExamId}
+          highlightCourseId={highlightCourseId}
           onRetry={() => void refetchChallenges()}
           onJoinSubmit={handleJoinChallengeWithOptions}
         />

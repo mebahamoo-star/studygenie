@@ -45,7 +45,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { getApiBaseUrl, getStoredAccessToken, getStoredUser } from "@/lib/api/client";
-import { chatService } from "@/lib/api/services";
+import { chatService, notificationService } from "@/lib/api/services";
 import type {
   ChatEventDto,
   ChatMessageDto,
@@ -75,6 +75,9 @@ interface CourseChatTabProps {
   chapters: ChapterFileGroup[];
   courseExam?: CourseExamSummary | null;
   onMarkRead?: () => void;
+  initialChannel?: "GENERAL" | "QUESTION";
+  targetMessageId?: number | null;
+  targetThreadId?: number | null;
 }
 
 function getWsUrl(): string {
@@ -127,6 +130,9 @@ export function CourseChatTab({
   chapters,
   courseExam,
   onMarkRead,
+  initialChannel,
+  targetMessageId,
+  targetThreadId,
 }: CourseChatTabProps) {
   const nav = useNavigate();
   const currentUser = getStoredUser();
@@ -134,7 +140,11 @@ export function CourseChatTab({
   const courseId = Number(course.id);
   const hasServerCourseId = Number.isFinite(courseId) && courseId > 0;
 
-  const [subTab, setSubTab] = useState<Exclude<ChatMessageType, "BOT">>("GENERAL");
+  const [subTab, setSubTab] = useState<Exclude<ChatMessageType, "BOT">>(
+    initialChannel === "QUESTION" ? "QUESTION" : "GENERAL"
+  );
+  const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
+  const handledTargetRef = useRef<string | null>(null);
   const [selectedTopicId, setSelectedTopicId] = useState<string>("all");
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [pinnedMessages, setPinnedMessages] = useState<ChatMessageDto[]>([]);
@@ -296,6 +306,31 @@ export function CourseChatTab({
     void loadSidebar();
   }, [loadSidebar]);
 
+  // Report active chat view so backend suppresses notifications for the chat currently being viewed
+  useEffect(() => {
+    if (!hasServerCourseId) return;
+    let active = true;
+    void notificationService
+      .setActiveChat(courseId, subTab)
+      .then((res) => {
+        if (active) {
+          window.dispatchEvent(new CustomEvent("sg-notifications-sync", { detail: { unreadCount: res.unreadCount } }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      void notificationService.setActiveChat(null).catch(() => {});
+    };
+  }, [courseId, hasServerCourseId, subTab]);
+
+  // Switch subTab when initialChannel changes from a notification click
+  useEffect(() => {
+    if (initialChannel === "QUESTION" || initialChannel === "GENERAL") {
+      setSubTab(initialChannel);
+    }
+  }, [initialChannel]);
+
   // Open thread drawer
   const openThread = useCallback(
     async (questionId: number) => {
@@ -314,6 +349,30 @@ export function CourseChatTab({
     },
     [courseId],
   );
+
+  // Scroll to and highlight targetMessageId when opened from a notification
+  useEffect(() => {
+    if (!targetMessageId || loading) return;
+    const key = `${courseId}-${subTab}-${targetMessageId}-${targetThreadId ?? ""}`;
+    if (handledTargetRef.current === key) return;
+
+    if (targetThreadId) {
+      handledTargetRef.current = key;
+      void openThread(targetThreadId);
+      setHighlightedMessageId(targetMessageId);
+      const timer = setTimeout(() => setHighlightedMessageId(null), 2500);
+      return () => clearTimeout(timer);
+    }
+
+    const el = document.querySelector(`[data-message-id="${targetMessageId}"]`);
+    if (el) {
+      handledTargetRef.current = key;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedMessageId(targetMessageId);
+      const timer = setTimeout(() => setHighlightedMessageId(null), 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [courseId, subTab, targetMessageId, targetThreadId, loading, messages, openThread]);
 
   // Handle incoming STOMP events
   const handleChatEvent = useCallback(
@@ -1040,11 +1099,14 @@ export function CourseChatTab({
                 return (
                   <div
                     key={msg.id}
+                    data-message-id={msg.id}
                     className={cn(
-                      "group rounded-xl border p-3 transition",
-                      msg.pinned
-                        ? "border-amber-500/40 bg-amber-500/5"
-                        : "border-border/50 bg-background/80 hover:border-border",
+                      "group rounded-xl border p-3 transition duration-300",
+                      highlightedMessageId === msg.id
+                        ? "border-primary bg-primary/10 ring-2 ring-primary/50"
+                        : msg.pinned
+                          ? "border-amber-500/40 bg-amber-500/5"
+                          : "border-border/50 bg-background/80 hover:border-border",
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">

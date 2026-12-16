@@ -318,6 +318,9 @@ public class StudySessionService {
         List<ClientQuizQuestion> questions = new ArrayList<>();
         for (StoredTopicKit t : kit.topics()) {
             for (StoredQuizQuestion q : t.quiz()) {
+                if (questions.size() >= 30) {
+                    return questions;
+                }
                 questions.add(ClientQuizQuestion.fromStored(q, t.ref(), t.chapterTitle()));
             }
         }

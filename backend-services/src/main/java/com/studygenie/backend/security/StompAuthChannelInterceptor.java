@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final Pattern COURSE_TOPIC_PATTERN = Pattern.compile("^/topic/courses/(\\d+)/chat$");
+    private static final Pattern USER_NOTIFICATIONS_TOPIC_PATTERN = Pattern.compile("^/topic/users/(\\d+)/notifications$");
     private static final Pattern COURSE_SEND_PATTERN = Pattern.compile("^/app/courses/(\\d+)/chat\\.send$");
 
     private final JwtService jwtService;
@@ -53,6 +54,14 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                 throw new AccessDeniedException("Missing subscription destination.");
             }
             if ("/user/queue/errors".equals(destination)) {
+                return message;
+            }
+            Matcher userNotifMatcher = USER_NOTIFICATIONS_TOPIC_PATTERN.matcher(destination);
+            if (userNotifMatcher.matches()) {
+                Long targetUserId = Long.parseLong(userNotifMatcher.group(1));
+                if (!user.id().equals(targetUserId)) {
+                    throw new AccessDeniedException("Cannot subscribe to another user's notifications.");
+                }
                 return message;
             }
             Matcher matcher = COURSE_TOPIC_PATTERN.matcher(destination);

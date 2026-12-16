@@ -24,8 +24,9 @@ class Settings(BaseSettings):
     llm_max_output_tokens_genie: int = 700
     genie_context_token_budget: int = 6000
 
-    groq_model_light: str = "llama-3.1-8b-instant"
-    groq_model_generation: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_model_light: str = "openai/gpt-oss-20b"
+    groq_model_generation: str = "openai/gpt-oss-120b"
     groq_model_parse: str | None = None
     groq_model_study_kit: str | None = None
     groq_model_cheat_sheet: str | None = None

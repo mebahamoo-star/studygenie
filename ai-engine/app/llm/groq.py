@@ -65,8 +65,13 @@ class GroqProvider(Provider):
                     pass
         return min(30.0, delay)
 
-    async def _make_request_with_retries(self, payload: dict[str, Any]) -> httpx.Response:
-        url = f"{self.base_url}/chat/completions"
+    async def _request_with_retries(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        url = f"{self.base_url}{path}"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -77,12 +82,12 @@ class GroqProvider(Provider):
                 response: httpx.Response | None = None
                 try:
                     async with _groq_semaphore:
-                        response = await client.post(url, headers=headers, json=payload)
+                        response = await client.request(method, url, headers=headers, json=payload)
 
                     if response.status_code == 200:
                         return response
                     if response.status_code in (401, 403):
-                        raise ProviderAuthError("Authentication failed with Groq.")
+                        raise ProviderAuthError("Authentication failed with Groq (401): invalid or unauthorized GROQ_API_KEY.")
                     if response.status_code == 429:
                         if attempt >= self.MAX_ATTEMPTS - 1:
                             raise ProviderRateLimited("Rate limited by Groq (429).")
@@ -95,12 +100,51 @@ class GroqProvider(Provider):
                         raise ProviderBadResponse(f"Groq error {response.status_code}: {response.text}")
                 except (httpx.TimeoutException, httpx.NetworkError) as exc:
                     if attempt >= self.MAX_ATTEMPTS - 1:
-                        raise ProviderTimeout(f"Network error or timeout with Groq: {exc!s}") from exc
+                        raise ProviderTimeout(f"Connection failure or timeout with Groq: {exc!s}") from exc
 
                 delay = self._compute_backoff(attempt, response)
                 await asyncio.sleep(delay)
 
         raise ProviderTimeout("Groq max attempts exceeded")
+
+    async def _make_request_with_retries(self, payload: dict[str, Any]) -> httpx.Response:
+        return await self._request_with_retries("POST", "/chat/completions", payload=payload)
+
+    async def list_models(self) -> list[dict[str, Any]]:
+        """Fetch available models from Groq's OpenAI-compatible /models endpoint."""
+        response = await self._request_with_retries("GET", "/models")
+        data = response.json()
+        return data.get("data", [])
+
+    async def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        model: str | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 512,
+    ) -> tuple[str, dict[str, int], str]:
+        """Run a plain text chat completion against Groq using GROQ_MODEL by default."""
+        chosen_model = model or settings.groq_model
+        payload: dict[str, Any] = {
+            "model": chosen_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        response = await self._make_request_with_retries(payload)
+        data = response.json()
+        choices = data.get("choices", [])
+        if not choices:
+            raise ProviderBadResponse("No choices returned by Groq.")
+        content = (choices[0].get("message", {}).get("content") or "").strip()
+        if not content:
+            raise ProviderBadResponse("Empty content returned by Groq.")
+        usage_meta = data.get("usage", {}) or {}
+        usage = {
+            "prompt_tokens": int(usage_meta.get("prompt_tokens", 0) or 0),
+            "output_tokens": int(usage_meta.get("completion_tokens", 0) or 0),
+        }
+        return content, usage, chosen_model
 
     def _parse_response(self, response: httpx.Response) -> tuple[Any, dict[str, int], str]:
         data = response.json()
