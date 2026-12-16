@@ -88,6 +88,7 @@ class EmailVerificationFlowTest {
                 new LoginAttemptService(5, 15, clock),
                 emailService,
                 emailValidationService,
+                mock(com.studygenie.backend.service.gamification.ActivityService.class),
                 clock,
                 15L
         );

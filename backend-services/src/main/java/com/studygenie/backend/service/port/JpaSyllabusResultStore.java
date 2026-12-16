@@ -7,17 +7,22 @@ import com.studygenie.backend.dto.ai.TopicItem;
 import com.studygenie.backend.entity.College;
 import com.studygenie.backend.entity.Course;
 import com.studygenie.backend.entity.Flashcard;
+import com.studygenie.backend.entity.Student;
 import com.studygenie.backend.entity.Syllabus;
 import com.studygenie.backend.entity.Topic;
 import com.studygenie.backend.entity.enums.CourseStatus;
 import com.studygenie.backend.repository.CollegeRepository;
 import com.studygenie.backend.repository.CourseRepository;
 import com.studygenie.backend.repository.FlashcardRepository;
+import com.studygenie.backend.repository.StudentRepository;
 import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
+import com.studygenie.backend.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,18 +43,21 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
     private final SyllabusRepository syllabusRepository;
     private final TopicRepository topicRepository;
     private final FlashcardRepository flashcardRepository;
+    private final StudentRepository studentRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public JpaSyllabusResultStore(CourseRepository courseRepository,
                                   CollegeRepository collegeRepository,
                                   SyllabusRepository syllabusRepository,
                                   TopicRepository topicRepository,
-                                  FlashcardRepository flashcardRepository) {
+                                  FlashcardRepository flashcardRepository,
+                                  StudentRepository studentRepository) {
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
         this.syllabusRepository = syllabusRepository;
         this.topicRepository = topicRepository;
         this.flashcardRepository = flashcardRepository;
+        this.studentRepository = studentRepository;
     }
 
     @Override
@@ -94,11 +102,16 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
 
         // Find or create Syllabus
         Syllabus syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        Student uploader = resolveCurrentStudent();
         if (syllabus == null) {
             syllabus = Syllabus.builder()
                     .course(course)
+                    .uploadedBy(uploader)
                     .createdAt(LocalDateTime.now())
                     .build();
+            syllabus = syllabusRepository.save(syllabus);
+        } else if (syllabus.getUploadedBy() == null && uploader != null) {
+            syllabus.setUploadedBy(uploader);
             syllabus = syllabusRepository.save(syllabus);
         }
 
@@ -215,6 +228,14 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
             }
         }
         return topics.get(0);
+    }
+
+    private Student resolveCurrentStudent() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user && user.id() != null) {
+            return studentRepository.findById(user.id()).orElse(null);
+        }
+        return null;
     }
 
     private String normalizeChapterTitle(String title) {

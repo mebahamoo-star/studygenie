@@ -69,6 +69,7 @@ public class ExamChallengesIntegrationTest {
     @BeforeEach
     void setup() {
         examRepository.deleteAll();
+        syllabusRepository.deleteAll();
         studentRepository.deleteAll();
         courseRepository.deleteAll();
         collegeRepository.deleteAll();
@@ -247,5 +248,72 @@ public class ExamChallengesIntegrationTest {
                 0,
                 20
         ));
+    }
+
+    @Test
+    void uploaderIdComesFromSyllabusUploadedByAndRespectsUniversityBoundary() throws Exception {
+        LocalDate future = LocalDate.now().plusDays(15);
+
+        // 1. Course with Syllabus.uploadedBy = peerA (same uni) and spoofed Exam.uploaderName
+        syllabusRepository.save(Syllabus.builder()
+                .course(courseA1)
+                .uploadedBy(peerA)
+                .build());
+        examRepository.save(Exam.builder()
+                .student(peerA)
+                .course("Data Structures")
+                .courseId(courseA1.getId())
+                .type("Midterm")
+                .date(future)
+                .uploaderName("Spoofed Name")
+                .build());
+
+        // 2. Course in uniA whose Syllabus.uploadedBy = peerB (different university!) -> uploader_id must be null & generic name
+        Course crossUniUploaderCourse = courseRepository.save(Course.builder()
+                .name("Linear Algebra")
+                .college(colA1)
+                .status(CourseStatus.READY)
+                .build());
+        syllabusRepository.save(Syllabus.builder()
+                .course(crossUniUploaderCourse)
+                .uploadedBy(peerB)
+                .build());
+        examRepository.save(Exam.builder()
+                .student(peerA)
+                .course("Linear Algebra")
+                .courseId(crossUniUploaderCourse.getId())
+                .type("Final")
+                .date(future.plusDays(5))
+                .uploaderName("Spoofed Cross Uni")
+                .build());
+
+        // 3. Course with NO syllabus uploader -> uploader_id null, fallback uploader_name kept
+        Course noUploaderCourse = courseRepository.save(Course.builder()
+                .name("Discrete Math")
+                .college(colA1)
+                .status(CourseStatus.NO_SYLLABUS)
+                .build());
+        examRepository.save(Exam.builder()
+                .student(peerA)
+                .course("Discrete Math")
+                .courseId(noUploaderCourse.getId())
+                .type("First")
+                .date(future.plusDays(10))
+                .uploaderName("Fallback Name")
+                .build());
+
+        mockMvc.perform(get("/api/v1/exams/challenges")
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(3)))
+                // Data Structures: uploader_id = peerA.id, uploader_name = Peer A (not Spoofed Name)
+                .andExpect(jsonPath("$.data[?(@.course_name=='Data Structures')].uploader_id", contains(peerA.getId().intValue())))
+                .andExpect(jsonPath("$.data[?(@.course_name=='Data Structures')].uploader_name", contains("Peer A")))
+                // Linear Algebra: uploader_id = null (different university), uploader_name = Peer Student
+                .andExpect(jsonPath("$.data[?(@.course_name=='Linear Algebra')].uploader_id", contains(nullValue())))
+                .andExpect(jsonPath("$.data[?(@.course_name=='Linear Algebra')].uploader_name", contains("Peer Student")))
+                // Discrete Math: uploader_id = null (no syllabus uploader), fallback uploader_name preserved
+                .andExpect(jsonPath("$.data[?(@.course_name=='Discrete Math')].uploader_id", contains(nullValue())))
+                .andExpect(jsonPath("$.data[?(@.course_name=='Discrete Math')].uploader_name", contains("Fallback Name")));
     }
 }

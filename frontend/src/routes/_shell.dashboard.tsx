@@ -87,6 +87,7 @@ import type { Course, Topic } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
 import { ReportCourseDialog } from "@/components/ReportCourseDialog";
+import { UserHoverLink } from "@/components/UserHoverLink";
 
 
 
@@ -2528,9 +2529,16 @@ function Dashboard() {
 
                       <div className="flex items-center gap-1.5">
 
-                        <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                        <Users className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
 
-                        Uploaded by {ch.uploaderName || "Classmate"} · {ch.peerCount === 1 ? "1 student studying" : `${ch.peerCount || 1} studying`}
+                        <span>
+                          Uploaded by{" "}
+                          <UserHoverLink
+                            userId={ch.uploaderId}
+                            name={ch.uploaderName || "Classmate"}
+                          />{" "}
+                          · {ch.peerCount === 1 ? "1 student studying" : `${ch.peerCount || 1} studying`}
+                        </span>
 
                       </div>
 

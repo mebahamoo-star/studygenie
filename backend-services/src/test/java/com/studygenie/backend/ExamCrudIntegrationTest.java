@@ -228,4 +228,32 @@ public class ExamCrudIntegrationTest {
 
         assertTrue(courseRepository.findFirstByNameIgnoreCase("Brand New Unlinked Course").isEmpty());
     }
+
+    @Test
+    void ensureCourseEnrolledFailsWhenStudentCollegeDoesNotMatchAnyCollegeInUniversity() throws Exception {
+        Student mismatchedCollegeStudent = studentRepository.save(Student.builder()
+                .fullName("Mismatched College Student")
+                .email("mismatch@examuni.edu")
+                .password("hashed")
+                .university(uni)
+                .college("Nonexistent Faculty")
+                .build());
+        String token = jwtService.generateAccessToken(
+                mismatchedCollegeStudent.getId(), mismatchedCollegeStudent.getEmail(), mismatchedCollegeStudent.getRole());
+
+        mockMvc.perform(post("/api/v1/exams")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "course": "Graduation Project",
+                                  "type": "Mid",
+                                  "date": "%s"
+                                }
+                                """.formatted(LocalDate.now().plusDays(5))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("No valid college matching")));
+
+        assertTrue(courseRepository.findFirstByNameIgnoreCase("Graduation Project").isEmpty());
+    }
 }

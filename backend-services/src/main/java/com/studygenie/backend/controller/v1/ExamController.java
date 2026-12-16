@@ -370,8 +370,9 @@ public class ExamController {
                     : (rep.getCourse() != null && !rep.getCourse().isBlank() ? rep.getCourse().trim() : "Untitled Course");
 
             int chaptersCount = 0;
+            Syllabus syl = null;
             if (matchedCourseId != null) {
-                Syllabus syl = syllabusRepository.findByCourseId(matchedCourseId).orElse(null);
+                syl = syllabusRepository.findByCourseIdWithUploader(matchedCourseId).orElse(null);
                 if (syl != null) {
                     chaptersCount = topicRepository.findBySyllabusId(syl.getId()).size();
                 }
@@ -404,13 +405,29 @@ public class ExamController {
             }
             int realStudyingCount = Math.max(1, studyingStudentIds.size());
 
-            String uploader = (rep.getUploaderName() != null && !rep.getUploaderName().isBlank()
-                    && !rep.getUploaderName().equalsIgnoreCase("You") && !rep.getUploaderName().equalsIgnoreCase("me"))
-                    ? rep.getUploaderName()
-                    : (rep.getStudent() != null && rep.getStudent().getFullName() != null
-                    && !rep.getStudent().getFullName().equalsIgnoreCase("You"))
-                    ? rep.getStudent().getFullName()
-                    : "Peer Student";
+            Long uploaderId = null;
+            String uploader;
+            if (syl != null && syl.getUploadedBy() != null) {
+                Student sylUploader = syl.getUploadedBy();
+                Long sylUniId = sylUploader.getUniversity() != null ? sylUploader.getUniversity().getId() : null;
+                if (currentUniId.equals(sylUniId)) {
+                    uploaderId = sylUploader.getId();
+                    uploader = (sylUploader.getFullName() != null && !sylUploader.getFullName().isBlank()
+                            && !sylUploader.getFullName().equalsIgnoreCase("You"))
+                            ? sylUploader.getFullName().trim()
+                            : "Peer Student";
+                } else {
+                    uploader = "Peer Student";
+                }
+            } else {
+                uploader = (rep.getUploaderName() != null && !rep.getUploaderName().isBlank()
+                        && !rep.getUploaderName().equalsIgnoreCase("You") && !rep.getUploaderName().equalsIgnoreCase("me"))
+                        ? rep.getUploaderName()
+                        : (rep.getStudent() != null && rep.getStudent().getFullName() != null
+                        && !rep.getStudent().getFullName().equalsIgnoreCase("You"))
+                        ? rep.getStudent().getFullName()
+                        : "Peer Student";
+            }
 
             String uniName = (rep.getStudent() != null && rep.getStudent().getUniversity() != null)
                     ? rep.getStudent().getUniversity().getName()
@@ -427,6 +444,7 @@ public class ExamController {
                     group.examType(),
                     rep.getDate(),
                     rep.getProfessor(),
+                    uploaderId,
                     uploader,
                     uniName,
                     colName,
@@ -661,7 +679,9 @@ public class ExamController {
                     .filter(col -> student.getCollege() != null && col.getName() != null
                             && col.getName().trim().equalsIgnoreCase(student.getCollege().trim()))
                     .findFirst()
-                    .orElse(uniColleges.get(0));
+                    .orElseThrow(() -> new BadRequestException(
+                            "No valid college matching '" + (student.getCollege() != null ? student.getCollege() : "")
+                                    + "' found for your university. Please select your college or choose an existing course."));
 
             course = courseRepository.save(Course.builder()
                     .name(cleanName)

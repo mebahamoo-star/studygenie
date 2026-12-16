@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -59,6 +59,7 @@ function getBadgeIcon(badgeId: string): LucideIcon {
 function PublicUserProfilePage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
+  const router = useRouter();
   const { user } = useApp();
   const [profile, setProfile] = useState<PublicUserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -98,6 +99,10 @@ function PublicUserProfilePage() {
   }, [id, user?.id, navigate]);
 
   const handleBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.history.back();
+      return;
+    }
     navigate({ to: "/leaderboard" });
   };
 
@@ -112,7 +117,7 @@ function PublicUserProfilePage() {
           className="gap-2 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Leaderboard
+          Back
         </Button>
         <Card className="h-48 animate-pulse bg-muted/40" />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -135,7 +140,7 @@ function PublicUserProfilePage() {
           className="gap-2 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Leaderboard
+          Back
         </Button>
         <Card className="py-12 text-center space-y-3">
           <Trophy className="mx-auto h-10 w-10 text-muted-foreground/50" />
@@ -147,7 +152,7 @@ function PublicUserProfilePage() {
           </p>
           <div className="pt-2">
             <Button type="button" variant="outline" onClick={handleBack}>
-              Return to Leaderboard
+              Back
             </Button>
           </div>
         </Card>
@@ -181,7 +186,7 @@ function PublicUserProfilePage() {
           className="gap-2 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Leaderboard
+          Back
         </Button>
       </div>
 

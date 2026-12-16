@@ -101,6 +101,8 @@ public class ActivityService {
         currentActionType.set(actionType);
         currentUserZone.set(userZone);
         try {
+            // Persist study day in its own REQUIRES_NEW transaction before XP/ledger/event-log updates
+            store.recordStudyDate(userId, today);
             GamificationProfile updated = store.update(userId, currentProfile -> {
                 if (currentProfile.processedEventIds().contains(effectiveEventId)) {
                     log.debug("Event {} already processed for user {}", effectiveEventId, userId);
@@ -111,7 +113,6 @@ public class ActivityService {
                         || !currentProfile.lastActiveDate().isEqual(today);
                 Map<ActionType, Integer> baseDailyXp = isNewDay ? Map.of() : currentProfile.dailyXp();
 
-                store.recordStudyDate(userId, today);
                 List<LocalDate> studyDates = new ArrayList<>(store.getStudyDates(userId));
                 if (studyDates.isEmpty() && currentProfile.lastActiveDate() != null) {
                     studyDates.add(currentProfile.lastActiveDate());
@@ -208,6 +209,8 @@ public class ActivityService {
         currentActionType.set(ActionType.FLASHCARDS_REVIEWED);
         currentUserZone.set(userZone);
         try {
+            // Persist study day in its own REQUIRES_NEW transaction before XP/ledger/event-log updates
+            store.recordStudyDate(userId, today);
             GamificationProfile before = store.getProfile(userId);
             for (Badge b : before.unlockedBadges()) {
                 beforeBadgeIds.add(b.id());
@@ -223,7 +226,6 @@ public class ActivityService {
                         || !currentProfile.lastActiveDate().isEqual(today);
                 Map<ActionType, Integer> baseDailyXp = isNewDay ? Map.of() : currentProfile.dailyXp();
 
-                store.recordStudyDate(userId, today);
                 List<LocalDate> studyDates = new ArrayList<>(store.getStudyDates(userId));
                 if (studyDates.isEmpty() && currentProfile.lastActiveDate() != null) {
                     studyDates.add(currentProfile.lastActiveDate());
