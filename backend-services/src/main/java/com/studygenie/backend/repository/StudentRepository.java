@@ -53,6 +53,39 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     @Query(value = "SELECT COUNT(*) FROM student_courses WHERE course_id = :courseId", nativeQuery = true)
     long countEnrolledStudentsByCourseId(@Param("courseId") Long courseId);
 
+    @Query(value = "SELECT course_id, COUNT(DISTINCT student_id) FROM student_courses WHERE course_id IN (:courseIds) GROUP BY course_id", nativeQuery = true)
+    List<Object[]> countEnrolledByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
     @Query(value = "SELECT COUNT(*) FROM student_courses WHERE course_id = :courseId AND student_id = :studentId", nativeQuery = true)
     long countEnrollmentByCourseIdAndStudentId(@Param("courseId") Long courseId, @Param("studentId") Long studentId);
+
+    @Query("SELECT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef WHERE s.id = :id")
+    Optional<Student> findByIdWithAffiliation(@Param("id") Long id);
+
+    @Query("SELECT DISTINCT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef LEFT JOIN FETCH s.enrolledCourses ec LEFT JOIN FETCH ec.college WHERE s.id = :id")
+    Optional<Student> findByIdWithAffiliationAndCourses(@Param("id") Long id);
+
+    @Query(value = "SELECT course_id, student_id FROM student_courses WHERE course_id IN (:courseIds)", nativeQuery = true)
+    List<Object[]> findEnrollmentPairsByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
+    interface CohortStudentProjection {
+        Long getId();
+        String getFullName();
+        String getAvatarUrl();
+        java.time.LocalDateTime getLastActiveAt();
+        java.time.LocalDate getLastStudyDate();
+        boolean getShowInCommunityLists();
+    }
+
+    @Query("""
+            SELECT s.id AS id,
+                   s.fullName AS fullName,
+                   s.avatarUrl AS avatarUrl,
+                   s.lastActiveAt AS lastActiveAt,
+                   s.lastStudyDate AS lastStudyDate,
+                   s.showInCommunityLists AS showInCommunityLists
+            FROM Student s
+            WHERE s.id IN :ids
+            """)
+    List<CohortStudentProjection> findCohortProfilesByIdIn(@Param("ids") java.util.Collection<Long> ids);
 }

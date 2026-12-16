@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 import { ReportCourseDialog } from "@/components/ReportCourseDialog";
+import { AddCourseWizard } from "@/components/AddCourseWizard";
 
 import { toast } from "sonner";
 
@@ -801,97 +802,33 @@ function CoursesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <PageTitle title="My Courses" sub="Manage your courses and study materials" />
 
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button size="sm" variant="outline" className="h-9 gap-1.5 rounded-xl text-xs font-semibold">
-              <Plus className="h-4 w-4" /> Add Course
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Add Course</DialogTitle>
-            </DialogHeader>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleAddCourse(name, code);
-              }}
-              className="mt-2 flex flex-col gap-4"
-            >
-              <div className="grid gap-2">
-                <Label htmlFor="c-name">Course name</Label>
-                <Input
-                  id="c-name"
-                  placeholder="e.g. Software Engineering"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-10 rounded-xl"
-                  required
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="c-code">Course code (optional)</Label>
-                <Input
-                  id="c-code"
-                  placeholder="e.g. CS 380"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  className="h-10 rounded-xl"
-                />
-              </div>
-
-              <div className="grid gap-2">
-                <Label>Course Type</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {COURSE_TYPE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setNewCourseType(opt.value)}
-                      className={cn(
-                        "flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition",
-                        newCourseType === opt.value
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-background hover:bg-muted text-foreground"
-                      )}
-                    >
-                      <span className="text-xs font-bold">{opt.label}</span>
-                      <span className="text-[10px] text-muted-foreground leading-tight">{opt.splitLabel}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {collegeCatalog.filter((cc) => !courseList.some((my) => my.name.toLowerCase() === cc.name.toLowerCase())).length > 0 && (
-                <div className="grid gap-1.5 rounded-xl border border-primary/20 bg-primary/5 p-3">
-                  <Label className="text-xs font-bold text-primary flex items-center gap-1.5">
-                    <Shield className="h-3.5 w-3.5" />
-                    Available in your College (1-Click Enroll):
-                  </Label>
-                  <div className="flex max-h-36 flex-wrap gap-1.5 overflow-auto pt-1">
-                    {collegeCatalog
-                      .filter((cc) => !courseList.some((my) => my.name.toLowerCase() === cc.name.toLowerCase()))
-                      .map((cc) => (
-                        <button
-                          key={cc.id || cc.name}
-                          type="button"
-                          onClick={() => handleEnrollFromCatalog(cc)}
-                          className="rounded-lg border border-primary/30 bg-background px-2.5 py-1 text-xs font-semibold text-foreground transition hover:border-primary hover:bg-primary/10 flex items-center gap-1"
-                        >
-                          <Plus className="h-3 w-3 text-primary" />
-                          {cc.code && cc.code.toUpperCase() !== "CUSTOM" ? `${cc.code} · ` : ""}{cc.name}
-                        </button>
-                      ))}
-                  </div>
-                </div>
-              )}
-
-              <Button type="submit" variant="magic" className="mt-2" disabled={!name.trim()}>
-                Add to My Courses
-              </Button>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setOpen(true)}
+          className="h-9 gap-1.5 rounded-xl text-xs font-semibold"
+        >
+          <Plus className="h-4 w-4" /> Add Course
+        </Button>
+        <AddCourseWizard
+          open={open}
+          onOpenChange={setOpen}
+          collegeCatalog={collegeCatalog}
+          enrolledCourses={courseList}
+          onEnrollExisting={handleEnrollFromCatalog}
+          onCourseConfirmed={(created, openMakePlan) => {
+            setCourseList((prev) => {
+              const next = [...prev.filter((c) => String(c.id) !== String(created.id)), created];
+              saveUserCourses(next);
+              return next;
+            });
+            setSel(String(created.id));
+            saveActiveCourse(created);
+            if (openMakePlan) {
+              setPlanModalOpen(true);
+            }
+          }}
+        />
       </div>
 
       {/* Horizontal Course Tabs Bar */}

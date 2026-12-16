@@ -49,6 +49,51 @@ public class CourseLifecycleService {
         return Math.max(1, emptyCourseRetentionDays);
     }
 
+    public List<CourseDto> toCourseDtos(List<Course> courses) {
+        if (courses == null || courses.isEmpty()) {
+            return List.of();
+        }
+        List<Long> courseIds = courses.stream()
+                .map(Course::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        java.util.Map<Long, Long> memberCounts = new java.util.HashMap<>();
+        java.util.Map<Long, Long> enrolledCounts = new java.util.HashMap<>();
+        if (!courseIds.isEmpty()) {
+            for (Object[] row : courseMemberRepository.countActiveByCourseIds(courseIds)) {
+                if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                    memberCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                }
+            }
+            for (Object[] row : studentRepository.countEnrolledByCourseIds(courseIds)) {
+                if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                    enrolledCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+                }
+            }
+        }
+        return courses.stream()
+                .map(course -> {
+                    long activeCount = Math.max(
+                            memberCounts.getOrDefault(course.getId(), 0L),
+                            enrolledCounts.getOrDefault(course.getId(), 0L)
+                    );
+                    return new CourseDto(
+                            course.getId(),
+                            course.getName(),
+                            course.getCollege() != null ? course.getCollege().getId() : null,
+                            course.getStatus(),
+                            course.getEffectiveCourseType(),
+                            course.getOwnerId(),
+                            course.getArchivedAt(),
+                            course.getDeletedAt(),
+                            activeCount,
+                            course.isReadOnly()
+                    );
+                })
+                .toList();
+    }
+
     public CourseDto toCourseDto(Course course) {
         long activeCount = Math.max(
                 courseMemberRepository.countByCourseIdAndLeftAtIsNull(course.getId()),

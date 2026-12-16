@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "plan_tasks", indexes = {
+    @Index(name = "idx_plan_tasks_study_plan_id", columnList = "study_plan_id"),
     @Index(name = "idx_plan_tasks_study_plan_date", columnList = "study_plan_id, scheduled_date")
 })
 @Getter

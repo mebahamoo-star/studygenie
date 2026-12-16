@@ -51,6 +51,9 @@ public class CourseController {
     private final CourseService courseService;
     private final com.studygenie.backend.service.browse.CourseLifecycleService courseLifecycleService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.studygenie.backend.service.browse.CourseDraftService courseDraftService;
+
     @org.springframework.beans.factory.annotation.Autowired
     public CourseController(
             CourseService courseService,
@@ -784,6 +787,157 @@ public class CourseController {
         Long userId = requireUserId(userDetails);
         int count = courseLifecycleService.anonymizeUserMessages(userId);
         return ResponseEntity.ok(ApiResponse.ok("User messages anonymized", java.util.Map.of("anonymizedCount", count)));
+    }
+
+    // =========================================================================
+    // Add Course 3-Step Draft Wizard Endpoints
+    // =========================================================================
+
+    public record CreateDraftRequest(
+            String name,
+            String code,
+            com.studygenie.backend.entity.enums.CourseType courseType
+    ) {}
+
+    public record RenameDraftTopicRequest(String title) {}
+
+    @Operation(summary = "Find similar active courses in the authenticated student's college")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/similar")
+    public ResponseEntity<ApiResponse<List<CourseDto>>> findSimilarCourses(
+            @RequestParam(value = "name", defaultValue = "") String name,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Similar courses fetched",
+                courseDraftService.findSimilarCourses(userId, name)));
+    }
+
+    @Operation(summary = "Get the current user's active draft course, if any")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/drafts/current")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseDraftService.DraftCourseDto>> getCurrentDraft(
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Current draft fetched",
+                courseDraftService.getCurrentDraft(userId)));
+    }
+
+    @Operation(summary = "Create or update a draft course (Step 1)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/drafts")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseDraftService.DraftCourseDto>> createOrUpdateDraft(
+            @RequestBody CreateDraftRequest request,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        var draft = courseDraftService.createOrUpdateDraft(
+                userId,
+                request != null ? request.name() : null,
+                request != null ? request.code() : null,
+                request != null ? request.courseType() : null
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Draft course saved", draft));
+    }
+
+    @Operation(summary = "Upload and asynchronously parse a chapter/syllabus file into a draft course (Step 2)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping(value = "/courses/drafts/{courseId}/files", consumes = "multipart/form-data")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseDraftService.ParseJobDto>> uploadDraftFile(
+            @PathVariable Long courseId,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Draft file queued for analysis",
+                courseDraftService.uploadDraftFile(courseId, userId, file)));
+    }
+
+    @Operation(summary = "Poll async parse job status for a draft file")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/drafts/{courseId}/files/{jobId}/status")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseDraftService.ParseJobDto>> getDraftJobStatus(
+            @PathVariable Long courseId,
+            @PathVariable Long jobId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Parse job status fetched",
+                courseDraftService.getJobStatus(courseId, jobId, userId)));
+    }
+
+    @Operation(summary = "Retry a failed draft file parse job using stored bytes")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/drafts/{courseId}/files/{jobId}/retry")
+    public ResponseEntity<ApiResponse<com.studygenie.backend.service.browse.CourseDraftService.ParseJobDto>> retryDraftJob(
+            @PathVariable Long courseId,
+            @PathVariable Long jobId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Draft file re-queued",
+                courseDraftService.retryJob(courseId, jobId, userId)));
+    }
+
+    @Operation(summary = "Remove a file and parse job from a draft course")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/drafts/{courseId}/files/{jobId}")
+    public ResponseEntity<ApiResponse<Void>> deleteDraftFileJob(
+            @PathVariable Long courseId,
+            @PathVariable Long jobId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        courseDraftService.deleteDraftFileAndJob(courseId, jobId, userId);
+        return ResponseEntity.ok(ApiResponse.ok("Draft file removed", null));
+    }
+
+    @Operation(summary = "Rename a topic in a draft course (Step 3)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PatchMapping("/courses/drafts/{courseId}/topics/{topicId}")
+    public ResponseEntity<ApiResponse<TopicDto>> renameDraftTopic(
+            @PathVariable Long courseId,
+            @PathVariable Long topicId,
+            @RequestBody RenameDraftTopicRequest request,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok("Draft topic renamed",
+                courseDraftService.renameDraftTopic(courseId, topicId, userId, request != null ? request.title() : null)));
+    }
+
+    @Operation(summary = "Delete a topic in a draft course (Step 3)")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/drafts/{courseId}/topics/{topicId}")
+    public ResponseEntity<ApiResponse<Void>> deleteDraftTopic(
+            @PathVariable Long courseId,
+            @PathVariable Long topicId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        courseDraftService.deleteDraftTopic(courseId, topicId, userId);
+        return ResponseEntity.ok(ApiResponse.ok("Draft topic deleted", null));
+    }
+
+    @Operation(summary = "Confirm and publish a draft course into My Courses (Step 3)")
+    @SecurityRequirement(name = "bearerAuth")
+    @PostMapping("/courses/drafts/{courseId}/confirm")
+    public ResponseEntity<ApiResponse<CourseDto>> confirmDraft(
+            @PathVariable Long courseId,
+            @RequestBody(required = false) CreateDraftRequest request,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        var confirmed = courseDraftService.confirmDraft(
+                courseId,
+                userId,
+                request != null ? request.name() : null,
+                request != null ? request.code() : null,
+                request != null ? request.courseType() : null
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Course confirmed and added", confirmed));
+    }
+
+    @Operation(summary = "Cancel and delete a draft course and its uploaded files")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/drafts/{courseId}")
+    public ResponseEntity<ApiResponse<Void>> cancelDraft(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        courseDraftService.cancelDraft(courseId, userId);
+        return ResponseEntity.ok(ApiResponse.ok("Draft course deleted", null));
     }
 
 }

@@ -35,4 +35,18 @@ public interface ExamRepository extends JpaRepository<Exam, Long> {
             @Param("today") LocalDate today,
             Pageable pageable
     );
+
+    @Query("""
+            SELECT e FROM Exam e
+            JOIN FETCH e.student s
+            LEFT JOIN FETCH s.university u
+            WHERE (u.id = :universityId AND s.id <> :studentId AND e.date >= :today)
+               OR s.id = :studentId
+            ORDER BY e.date ASC, e.id ASC
+            """)
+    List<Exam> findChallengesAndOwnExams(
+            @Param("universityId") Long universityId,
+            @Param("studentId") Long studentId,
+            @Param("today") LocalDate today
+    );
 }

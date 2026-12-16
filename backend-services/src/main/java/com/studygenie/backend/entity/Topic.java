@@ -9,6 +9,8 @@ import lombok.*;
 @Entity
 @Table(name = "topics", uniqueConstraints = {
     @UniqueConstraint(columnNames = {"syllabus_id", "order_index"})
+}, indexes = {
+    @Index(name = "idx_topics_syllabus_id", columnList = "syllabus_id")
 })
 @Getter
 @Setter

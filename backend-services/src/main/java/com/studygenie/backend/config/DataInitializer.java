@@ -124,7 +124,7 @@ public class DataInitializer implements CommandLineRunner {
                 .build();
         syllabus = syllabusRepository.save(syllabus);
 
-        course.setSyllabus(syllabus);
+
         courseRepository.save(course);
 
         int order = 1;

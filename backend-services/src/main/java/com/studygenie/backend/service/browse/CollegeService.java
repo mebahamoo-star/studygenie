@@ -15,6 +15,10 @@ import java.util.stream.Collectors;
 @Service
 public class CollegeService {
 
+    private static final long CACHE_TTL_MS = 10 * 60_000L;
+    private record CachedColleges(long timestamp, List<CollegeDto> data) {}
+    private final java.util.Map<Long, CachedColleges> collegesCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     private final CollegeRepository collegeRepository;
     private final UniversityRepository universityRepository;
 
@@ -25,12 +29,18 @@ public class CollegeService {
 
     @Transactional(readOnly = true)
     public List<CollegeDto> getCollegesByUniversity(Long universityId) {
+        CachedColleges cached = collegesCache.get(universityId);
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp() < CACHE_TTL_MS)) {
+            return cached.data();
+        }
         if (!universityRepository.existsById(universityId)) {
             throw new ResourceNotFoundException("University not found");
         }
-        return collegeRepository.findByUniversityId(universityId).stream()
+        List<CollegeDto> list = collegeRepository.findByUniversityId(universityId).stream()
                 .map(c -> new CollegeDto(c.getId(), c.getName(), c.getNameAr(), c.getUniversity().getId()))
                 .collect(Collectors.toList());
+        collegesCache.put(universityId, new CachedColleges(System.currentTimeMillis(), list));
+        return list;
     }
 
     @Transactional
@@ -52,6 +62,7 @@ public class CollegeService {
         }
 
         College college = collegeRepository.save(College.builder().name(trimmed).university(uni).build());
+        collegesCache.remove(universityId);
         return new CollegeDto(college.getId(), college.getName(), college.getNameAr(), uni.getId());
     }
 }

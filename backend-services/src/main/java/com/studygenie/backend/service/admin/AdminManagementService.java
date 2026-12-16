@@ -1045,8 +1045,8 @@ public class AdminManagementService {
         }
 
         // 2. Move topics from source syllabus -> target syllabus (deduplicated by title)
-        Syllabus sourceSyllabus = syllabusRepository.findByCourseId(sourceCourseId).orElse(source.getSyllabus());
-        Syllabus targetSyllabus = syllabusRepository.findByCourseId(targetCourseId).orElse(target.getSyllabus());
+        Syllabus sourceSyllabus = syllabusRepository.findByCourseId(sourceCourseId).orElse(null);
+        Syllabus targetSyllabus = syllabusRepository.findByCourseId(targetCourseId).orElse(null);
         int movedTopics = 0;
 
         if (sourceSyllabus != null) {
@@ -1060,7 +1060,7 @@ public class AdminManagementService {
                             .createdAt(LocalDateTime.now())
                             .build();
                     targetSyllabus = syllabusRepository.saveAndFlush(targetSyllabus);
-                    target.setSyllabus(targetSyllabus);
+    
                 }
 
                 List<Topic> targetTopics = topicRepository.findBySyllabusId(targetSyllabus.getId());
@@ -1174,7 +1174,7 @@ public class AdminManagementService {
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found with id: " + courseId));
 
         AdminCourseDto before = toCourseDto(course, false);
-        Syllabus syllabus = syllabusRepository.findByCourseId(courseId).orElse(course.getSyllabus());
+        Syllabus syllabus = syllabusRepository.findByCourseId(courseId).orElse(null);
         if (syllabus != null && !topicRepository.findBySyllabusId(syllabus.getId()).isEmpty()) {
             course.setStatus(CourseStatus.READY);
         } else {
@@ -1243,7 +1243,7 @@ public class AdminManagementService {
 
         List<TopicDto> topics = List.of();
         int topicCount = 0;
-        Syllabus syl = syllabusRepository.findByCourseId(c.getId()).orElse(c.getSyllabus());
+        Syllabus syl = syllabusRepository.findByCourseId(c.getId()).orElse(null);
         if (syl != null) {
             List<Topic> rawTopics = topicRepository.findBySyllabusId(syl.getId());
             topicCount = rawTopics.size();

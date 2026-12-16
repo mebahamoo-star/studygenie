@@ -175,7 +175,11 @@ public class Student {
     @JoinTable(
         name = "student_courses",
         joinColumns = @JoinColumn(name = "student_id"),
-        inverseJoinColumns = @JoinColumn(name = "course_id")
+        inverseJoinColumns = @JoinColumn(name = "course_id"),
+        indexes = {
+            @Index(name = "idx_student_courses_course_id", columnList = "course_id"),
+            @Index(name = "idx_student_courses_student_id", columnList = "student_id")
+        }
     )
     @Builder.Default
     private java.util.Set<Course> enrolledCourses = new java.util.HashSet<>();
