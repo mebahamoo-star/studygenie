@@ -139,13 +139,13 @@ describe("NotificationCenter", () => {
       });
     });
 
-    // Reopen panel and click exam notification -> navigates to dashboard exam highlight
+    // Reopen panel and click exam notification -> navigates to classmate challenges highlight
     fireEvent.click(screen.getByTestId("notification-bell-button"));
     fireEvent.click(await screen.findByTestId("notification-item-102"));
     await waitFor(() => {
       expect(notificationService.markAsRead).toHaveBeenCalledWith(102);
       expect(mockNavigate).toHaveBeenCalledWith({
-        to: "/dashboard?highlightExamId=88&courseId=20",
+        to: "/challenges?highlightExamId=88&courseId=20",
       });
     });
   });

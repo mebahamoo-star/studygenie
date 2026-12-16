@@ -648,7 +648,7 @@ export const browseService = {
     );
     return (res.data || []).map((c: any) => ({
       ...c,
-      status: normalizeCourseStatus(c.status),
+      status: mapBackendCourseStatus(c.status),
     }));
   },
 
@@ -733,7 +733,7 @@ export const browseService = {
     if (!res.data) throw new Error("Failed to confirm draft course");
     return {
       ...res.data,
-      status: normalizeCourseStatus(res.data.status),
+      status: mapBackendCourseStatus(res.data.status),
     };
   },
 
