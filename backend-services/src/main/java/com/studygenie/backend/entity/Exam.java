@@ -17,7 +17,8 @@ import java.time.LocalDateTime;
         @UniqueConstraint(name = "uk_exams_student_course_type", columnNames = {"student_id", "course_name", "exam_type"})
     },
     indexes = {
-        @Index(name = "idx_exams_course_id", columnList = "course_id")
+        @Index(name = "idx_exams_course_id", columnList = "course_id"),
+        @Index(name = "idx_exams_date_student_id", columnList = "exam_date, student_id")
     }
 )
 @Getter

@@ -12,6 +12,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "syllabi", uniqueConstraints = {
     @UniqueConstraint(columnNames = "course_id")
+}, indexes = {
+    @Index(name = "idx_syllabi_course_id", columnList = "course_id")
 })
 @Getter
 @Setter
