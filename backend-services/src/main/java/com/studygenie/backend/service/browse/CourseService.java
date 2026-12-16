@@ -384,6 +384,7 @@ public class CourseService {
         return new CourseAccess(false, isOwner, isMember, sameUniversity, sameCollege);
     }
 
+    @Transactional(readOnly = true)
     public void requireMemberOrAdmin(Long courseId, Long userId, boolean isAdmin) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
@@ -1104,27 +1105,13 @@ public class CourseService {
         if (userId == null || fromDate == null || toDate == null || toDate.isBefore(fromDate)) {
             return load;
         }
-        List<StudyPlan> allPlans = studyPlanRepository.findByStudentId(userId);
-        // Nearest exams get priority on the 8h/day combined cap
-        allPlans.sort((a, b) -> {
-            LocalDate da = a.getExamDate() != null ? a.getExamDate() : LocalDate.MAX;
-            LocalDate db = b.getExamDate() != null ? b.getExamDate() : LocalDate.MAX;
-            return da.compareTo(db);
-        });
-        for (StudyPlan sp : allPlans) {
-            if (Boolean.TRUE.equals(sp.getArchived())) continue;
-            if (excludePlanId != null && excludePlanId.equals(sp.getId())) continue;
-            // Only reserve capacity for other plans whose exam is on or before the target exam
-            if (currentExamDate != null && sp.getExamDate() != null && sp.getExamDate().isAfter(currentExamDate)) {
-                continue;
-            }
-            for (PlanTask pt : planTaskRepository.findByStudyPlanId(sp.getId())) {
-                if (Boolean.TRUE.equals(pt.getIsCompleted())) continue;
-                LocalDate d = pt.getScheduledDate();
-                if (d != null && !d.isBefore(fromDate) && !d.isAfter(toDate)) {
-                    int mins = pt.getMinutes() != null && pt.getMinutes() > 0 ? pt.getMinutes() : 15;
-                    load.merge(d.toString(), mins, Integer::sum);
-                }
+        List<PlanTaskRepository.ScheduledLoadRow> rows = planTaskRepository.findIncompleteTaskLoadByStudent(
+                userId, excludePlanId, currentExamDate, fromDate, toDate);
+        for (PlanTaskRepository.ScheduledLoadRow row : rows) {
+            LocalDate d = row.getScheduledDate();
+            if (d != null) {
+                int mins = row.getMinutes() != null && row.getMinutes() > 0 ? row.getMinutes() : 15;
+                load.merge(d.toString(), mins, Integer::sum);
             }
         }
         return load;
@@ -1920,21 +1907,10 @@ public class CourseService {
 
     private PlanResponseData toPlanResponseData(StudyPlan studyPlan) {
 
-        List<PlanTask> planTasks = planTaskRepository.findByStudyPlanId(studyPlan.getId());
-        planTasks.sort((a, b) -> {
-            int dateCmp = a.getScheduledDate().compareTo(b.getScheduledDate());
-            if (dateCmp != 0) return dateCmp;
-            String tA = a.getTaskType() != null ? a.getTaskType() : "STUDY";
-            String tB = b.getTaskType() != null ? b.getTaskType() : "STUDY";
-            int typeCmp = ("STUDY".equalsIgnoreCase(tA) ? 0 : 1) - ("STUDY".equalsIgnoreCase(tB) ? 0 : 1);
-            if (typeCmp != 0) return typeCmp;
-            long idA = a.getId() != null ? a.getId() : 0L;
-            long idB = b.getId() != null ? b.getId() : 0L;
-            return Long.compare(idA, idB);
-        });
+        List<PlanTaskRepository.PlanTaskSummary> planTasks = planTaskRepository.findPlanTaskSummariesByStudyPlanId(studyPlan.getId());
 
         List<Task> tasks = planTasks.stream()
-                .map(pt -> toTaskDto(pt, Boolean.TRUE.equals(pt.getXpAwarded())))
+                .map(this::toTaskDto)
                 .collect(Collectors.toList());
 
         List<SkippedTopic> skippedTopics = readSkippedTopics(studyPlan.getSkippedTopicsJson());
@@ -1999,6 +1975,49 @@ public class CourseService {
                 studyPlan.getId(),
                 normExamType,
                 selectedTopicIds
+        );
+    }
+
+    private Task toTaskDto(PlanTaskRepository.PlanTaskSummary pt) {
+        Long topicId = pt.getTopicId();
+        String taskType = (pt.getTaskType() != null && !pt.getTaskType().isBlank())
+                ? pt.getTaskType()
+                : "STUDY";
+        String title = "CHEAT_SHEET_REVIEW".equalsIgnoreCase(taskType)
+                ? "Review cheat sheets"
+                : (pt.getTopicChapterTitle() != null)
+                        ? pt.getTopicChapterTitle()
+                        : "Topic " + (topicId != null ? topicId : "1");
+        int minutes = (pt.getMinutes() != null && pt.getMinutes() > 0)
+                ? pt.getMinutes()
+                : (int) Math.round(((pt.getTopicEstimatedHours() != null && pt.getTopicEstimatedHours() > 0)
+                        ? pt.getTopicEstimatedHours()
+                        : 2.0) * 60);
+        String description = (pt.getDescription() != null && !pt.getDescription().isBlank())
+                ? pt.getDescription()
+                : ("CHEAT_SHEET_REVIEW".equalsIgnoreCase(taskType)
+                        ? "Review cheat sheets"
+                        : "REVIEW".equalsIgnoreCase(taskType)
+                                ? "Active Recall & Practice Quiz: " + title
+                                : "Study " + title);
+        List<String> subtopics = readStringList(pt.getSubtopicsJson());
+        return new Task(
+                pt.getId(),
+                pt.getScheduledDate(),
+                String.valueOf(topicId != null ? topicId : 1),
+                title,
+                taskType,
+                minutes,
+                description,
+                subtopics,
+                Boolean.TRUE.equals(pt.getIsCompleted()),
+                pt.getCompletedAt(),
+                Boolean.TRUE.equals(pt.getXpAwarded()),
+                pt.getPracticeScorePct(),
+                pt.getPracticeFileId(),
+                pt.getPracticeFileName(),
+                pt.getQuestionStart(),
+                pt.getQuestionEnd()
         );
     }
 
