@@ -339,7 +339,7 @@ public class CourseDraftService {
             ensureNoDuplicateActiveCourse(collegeId, finalName, draft.getId());
         }
 
-        Syllabus syl = syllabusRepository.findByCourseId(draft.getId()).orElse(draft.getSyllabus());
+        Syllabus syl = syllabusRepository.findByCourseId(draft.getId()).orElse(null);
         List<Topic> topics = syl != null ? topicRepository.findBySyllabusId(syl.getId()) : List.of();
         if (topics.isEmpty()) {
             throw new BadRequestException("Upload and analyze at least one file before adding this course");
@@ -475,7 +475,7 @@ public class CourseDraftService {
                 .stream()
                 .map(this::toJobDto)
                 .toList();
-        Syllabus syl = syllabusRepository.findByCourseId(draft.getId()).orElse(draft.getSyllabus());
+        Syllabus syl = syllabusRepository.findByCourseId(draft.getId()).orElse(null);
         List<TopicDto> topics = syl != null
                 ? topicRepository.findBySyllabusId(syl.getId()).stream().map(this::toTopicDto).toList()
                 : List.of();

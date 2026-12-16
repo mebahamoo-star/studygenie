@@ -243,8 +243,13 @@ public class CourseService {
             }
         }
 
-        return courses.stream()
+        List<Course> filtered = courses.stream()
                 .filter(c -> c.getDeletedAt() == null && c.getStatus() != CourseStatus.DRAFT)
+                .toList();
+        if (courseLifecycleService != null) {
+            return courseLifecycleService.toCourseDtos(filtered);
+        }
+        return filtered.stream()
                 .map(this::toDto)
                 .collect(Collectors.toList());
     }
@@ -432,9 +437,7 @@ public class CourseService {
         if (!access.isMember() && !(access.sameUniversity() && access.sameCollege()) && !access.isAdmin()) {
             throw new ForbiddenException("You do not have access to preview this course");
         }
-        Syllabus syllabus = c.getSyllabus() != null
-                ? c.getSyllabus()
-                : syllabusRepository.findByCourseIdWithUploader(courseId).orElse(null);
+        Syllabus syllabus = syllabusRepository.findByCourseIdWithUploader(courseId).orElse(null);
         List<Topic> topics = syllabus != null
                 ? topicRepository.findBySyllabusId(syllabus.getId())
                 : List.of();
@@ -550,13 +553,14 @@ public class CourseService {
         if (!access.isMember() && !access.isAdmin()) {
             throw new ForbiddenException("Join this course to view full topic content");
         }
-        if (c.getStatus() == CourseStatus.NO_SYLLABUS || c.getSyllabus() == null) {
+        Syllabus cSyllabus = syllabusRepository.findByCourseId(c.getId()).orElse(null);
+        if (c.getStatus() == CourseStatus.NO_SYLLABUS || cSyllabus == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
         if (c.getStatus() != CourseStatus.READY) {
             throw new ResourceNotReadyException("Course syllabus is not ready yet.", "SYLLABUS_NOT_READY");
         }
-        List<Topic> allTopics = topicRepository.findBySyllabusId(c.getSyllabus().getId());
+        List<Topic> allTopics = topicRepository.findBySyllabusId(cSyllabus.getId());
         java.util.Map<String, Topic> uniqueMap = new java.util.LinkedHashMap<>();
         for (Topic t : allTopics) {
             String norm = t.getChapterTitle() == null ? "" : t.getChapterTitle()
@@ -661,7 +665,7 @@ public class CourseService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
 
-        Syllabus syllabus = course.getSyllabus();
+        Syllabus syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
         if (syllabus == null) {
             syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
             if (syllabus == null) {
@@ -679,7 +683,7 @@ public class CourseService {
                     syllabus = syllabusRepository.save(syllabus);
                 }
             }
-            course.setSyllabus(syllabus);
+
         } else if (syllabus.getUploadedBy() == null) {
             Student uploader = resolveCurrentStudent();
             if (uploader != null) {
@@ -825,7 +829,7 @@ public class CourseService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
 
-        Syllabus syllabus = course.getSyllabus();
+        Syllabus syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
         if (syllabus == null) {
             syllabus = syllabusRepository.findByCourseId(courseId).orElse(null);
         }
@@ -835,7 +839,7 @@ public class CourseService {
             for (Topic t : topics) {
                 deleteTopicCascade(t);
             }
-            course.setSyllabus(null);
+
             syllabusRepository.delete(syllabus);
         }
 
@@ -866,7 +870,7 @@ public class CourseService {
         }
 
         // Delete associated syllabus and its topics
-        Syllabus syllabus = course.getSyllabus();
+        Syllabus syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
         if (syllabus == null) {
             syllabus = syllabusRepository.findByCourseId(courseId).orElse(null);
         }
@@ -875,7 +879,7 @@ public class CourseService {
             for (Topic t : topics) {
                 deleteTopicCascade(t);
             }
-            course.setSyllabus(null);
+
             syllabusRepository.delete(syllabus);
         }
 
@@ -1013,7 +1017,8 @@ public class CourseService {
         }
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+        Syllabus courseSyllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || courseSyllabus == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
 
@@ -1021,7 +1026,7 @@ public class CourseService {
         List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, null);
         Set<Integer> restSet = new HashSet<>(restWeekdays);
 
-        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(courseSyllabus.getId());
         Set<Long> completedTopicIds = new HashSet<>(
                 studentTopicCompletionRepository.findCompletedTopicIdsByStudentIdAndCourseId(userId, courseId)
         );
@@ -1159,7 +1164,8 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
         requireWritable(course);
 
-        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+        Syllabus courseSyllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || courseSyllabus == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
         if (course.getStatus() != CourseStatus.READY) {
@@ -1242,7 +1248,8 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
         requireWritable(course);
 
-        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+        Syllabus courseSyllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || courseSyllabus == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
         if (course.getStatus() != CourseStatus.READY) {
@@ -1256,7 +1263,7 @@ public class CourseService {
         Student student = studentRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
-        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(courseSyllabus.getId());
         Set<Long> courseTopicIds = syllabusTopics.stream().map(Topic::getId).collect(Collectors.toSet());
         Map<Long, Double> quizScores = computeTopicQuizScores(userId, courseTopicIds);
 
@@ -1394,7 +1401,8 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
         requireWritable(course);
 
-        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+        Syllabus courseSyllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || courseSyllabus == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
         if (course.getStatus() != CourseStatus.READY) {
@@ -1454,7 +1462,7 @@ public class CourseService {
             }
         }
 
-        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        List<Topic> syllabusTopics = topicRepository.findBySyllabusId(courseSyllabus.getId());
         Set<Long> courseTopicIds = syllabusTopics.stream().map(Topic::getId).collect(Collectors.toSet());
         Map<Long, Double> quizScores = computeTopicQuizScores(userId, courseTopicIds);
 

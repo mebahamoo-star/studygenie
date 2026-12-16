@@ -31,6 +31,7 @@ class CourseServicePracticePlanTest {
         PlanTaskRepository planTaskRepo = mock(PlanTaskRepository.class);
         StudyPlanService studyPlanService = mock(StudyPlanService.class);
         PracticeFileRepository practiceFileRepo = mock(PracticeFileRepository.class);
+        SyllabusRepository syllabusRepo = mock(SyllabusRepository.class);
 
         CourseService service = new CourseService(
                 courseRepo,
@@ -41,7 +42,7 @@ class CourseServicePracticePlanTest {
                 planTaskRepo,
                 studyPlanService,
                 topicRepo,
-                mock(SyllabusRepository.class),
+                syllabusRepo,
                 mock(FlashcardRepository.class),
                 mock(FlashcardReviewRepository.class),
                 mock(QuizQuestionRepository.class),
@@ -59,11 +60,11 @@ class CourseServicePracticePlanTest {
                 .name("Algorithms")
                 .status(CourseStatus.READY)
                 .courseType(CourseType.THEORY)
-                .syllabus(syllabus)
+
                 .build();
         Topic topic = Topic.builder()
                 .id(101L)
-                .syllabus(syllabus)
+
                 .chapterTitle("Graph Traversal")
                 .orderIndex(1)
                 .estimatedHours(1.5)
@@ -76,6 +77,7 @@ class CourseServicePracticePlanTest {
                 .build();
 
         when(courseRepo.findById(10L)).thenReturn(Optional.of(course));
+        when(syllabusRepo.findByCourseId(10L)).thenReturn(Optional.of(syllabus));
         when(practiceFileRepo.save(any(PracticeFile.class))).thenAnswer(inv -> {
             PracticeFile pf = inv.getArgument(0);
             pf.setId(55L);
@@ -185,6 +187,7 @@ class CourseServicePracticePlanTest {
         PlanTaskRepository planTaskRepo = mock(PlanTaskRepository.class);
         StudyPlanService studyPlanService = mock(StudyPlanService.class);
         PracticeFileRepository practiceFileRepo = mock(PracticeFileRepository.class);
+        SyllabusRepository syllabusRepo = mock(SyllabusRepository.class);
 
         CourseService service = new CourseService(
                 courseRepo,
@@ -195,7 +198,7 @@ class CourseServicePracticePlanTest {
                 planTaskRepo,
                 studyPlanService,
                 topicRepo,
-                mock(SyllabusRepository.class),
+                syllabusRepo,
                 mock(FlashcardRepository.class),
                 mock(FlashcardReviewRepository.class),
                 mock(QuizQuestionRepository.class),
@@ -213,11 +216,11 @@ class CourseServicePracticePlanTest {
                 .name("Calculus")
                 .status(CourseStatus.READY)
                 .courseType(CourseType.PROBLEM_SOLVING)
-                .syllabus(syllabus)
+
                 .build();
         Topic heavyTopic = Topic.builder()
                 .id(102L)
-                .syllabus(syllabus)
+
                 .chapterTitle("Integration")
                 .orderIndex(1)
                 .estimatedHours(20.0)
@@ -226,6 +229,7 @@ class CourseServicePracticePlanTest {
         Student student = Student.builder().id(8L).fullName("Amman Student").email("a@test.edu").build();
 
         when(courseRepo.findById(11L)).thenReturn(Optional.of(course));
+        when(syllabusRepo.findByCourseId(11L)).thenReturn(Optional.of(syllabus));
         when(studentRepo.findById(8L)).thenReturn(Optional.of(student));
         when(topicRepo.findBySyllabusId(201L)).thenReturn(List.of(heavyTopic));
         when(topicRepo.findById(102L)).thenReturn(Optional.of(heavyTopic));

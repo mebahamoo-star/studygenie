@@ -53,6 +53,9 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     @Query(value = "SELECT COUNT(*) FROM student_courses WHERE course_id = :courseId", nativeQuery = true)
     long countEnrolledStudentsByCourseId(@Param("courseId") Long courseId);
 
+    @Query(value = "SELECT course_id, COUNT(DISTINCT student_id) FROM student_courses WHERE course_id IN (:courseIds) GROUP BY course_id", nativeQuery = true)
+    List<Object[]> countEnrolledByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
     @Query(value = "SELECT COUNT(*) FROM student_courses WHERE course_id = :courseId AND student_id = :studentId", nativeQuery = true)
     long countEnrollmentByCourseIdAndStudentId(@Param("courseId") Long courseId, @Param("studentId") Long studentId);
 }

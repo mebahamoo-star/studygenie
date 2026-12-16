@@ -94,7 +94,6 @@ class Stage1ChallengeAccessIntegrationTest {
                 .uploadedBy(uploader)
                 .createdAt(LocalDateTime.now())
                 .build());
-        readyCourse.setSyllabus(syl);
         courseRepository.save(readyCourse);
 
         sampleTopic = topicRepository.save(Topic.builder()

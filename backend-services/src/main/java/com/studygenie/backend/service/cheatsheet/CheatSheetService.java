@@ -16,6 +16,7 @@ import com.studygenie.backend.exception.TooManyRequestsException;
 import com.studygenie.backend.repository.CheatSheetGenerationLogRepository;
 import com.studygenie.backend.repository.CheatSheetRepository;
 import com.studygenie.backend.repository.CourseRepository;
+import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -42,6 +43,21 @@ public class CheatSheetService {
     private final AiEngineClient aiEngineClient;
     private final ObjectMapper objectMapper;
     private final int dailyGenerationLimit;
+    private SyllabusRepository syllabusRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CheatSheetService(
+            CourseRepository courseRepository,
+            TopicRepository topicRepository,
+            CheatSheetRepository cheatSheetRepository,
+            CheatSheetGenerationLogRepository logRepository,
+            AiEngineClient aiEngineClient,
+            ObjectMapper objectMapper,
+            @Value("${cheat-sheets.daily-generation-limit:15}") int dailyGenerationLimit,
+            SyllabusRepository syllabusRepository) {
+        this(courseRepository, topicRepository, cheatSheetRepository, logRepository, aiEngineClient, objectMapper, dailyGenerationLimit);
+        this.syllabusRepository = syllabusRepository;
+    }
 
     public CheatSheetService(
             CourseRepository courseRepository,
@@ -125,8 +141,9 @@ public class CheatSheetService {
     public CheatSheetListDto listForCourse(Long courseId, Long userId) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        List<Topic> allTopics = (course.getSyllabus() != null)
-                ? topicRepository.findBySyllabusId(course.getSyllabus().getId())
+        com.studygenie.backend.entity.Syllabus syl = syllabusRepository != null ? syllabusRepository.findByCourseId(course.getId()).orElse(null) : null;
+        List<Topic> allTopics = (syl != null)
+                ? topicRepository.findBySyllabusId(syl.getId())
                 : List.of();
         Map<Long, String> topicTitleMap = toTopicTitleMap(allTopics);
 
@@ -150,11 +167,12 @@ public class CheatSheetService {
     public CheatSheetListDto generate(Long courseId, Long userId, GenerateRequest req) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        if (course.getSyllabus() == null) {
+        com.studygenie.backend.entity.Syllabus syl = syllabusRepository != null ? syllabusRepository.findByCourseId(course.getId()).orElse(null) : null;
+        if (syl == null) {
             throw new BadRequestException("This course has no stored syllabus topics yet. Upload chapters first.");
         }
 
-        List<Topic> storedTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        List<Topic> storedTopics = topicRepository.findBySyllabusId(syl.getId());
         if (storedTopics.isEmpty()) {
             throw new BadRequestException("No stored topics found for this course.");
         }
@@ -286,8 +304,9 @@ public class CheatSheetService {
                 .orElseThrow(() -> new ResourceNotFoundException("Cheat sheet not found"));
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        List<Topic> storedTopics = (course.getSyllabus() != null)
-                ? topicRepository.findBySyllabusId(course.getSyllabus().getId())
+        com.studygenie.backend.entity.Syllabus syl = syllabusRepository != null ? syllabusRepository.findByCourseId(course.getId()).orElse(null) : null;
+        List<Topic> storedTopics = (syl != null)
+                ? topicRepository.findBySyllabusId(syl.getId())
                 : List.of();
         Map<Long, String> topicTitleMap = toTopicTitleMap(storedTopics);
 
@@ -318,10 +337,11 @@ public class CheatSheetService {
                 .orElseThrow(() -> new ResourceNotFoundException("Cheat sheet not found"));
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        if (course.getSyllabus() == null) {
+        com.studygenie.backend.entity.Syllabus syl = syllabusRepository != null ? syllabusRepository.findByCourseId(course.getId()).orElse(null) : null;
+        if (syl == null) {
             throw new BadRequestException("Course syllabus not found.");
         }
-        List<Topic> allTopics = topicRepository.findBySyllabusId(course.getSyllabus().getId());
+        List<Topic> allTopics = topicRepository.findBySyllabusId(syl.getId());
         List<Long> storedIds = readLongList(sheet.getSourceTopicIdsJson());
         List<Topic> chapterTopics = filterStoredTopics(allTopics, storedIds);
         if (chapterTopics.isEmpty()) {

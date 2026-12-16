@@ -14,6 +14,7 @@ import com.studygenie.backend.exception.TooManyRequestsException;
 import com.studygenie.backend.repository.CheatSheetGenerationLogRepository;
 import com.studygenie.backend.repository.CheatSheetRepository;
 import com.studygenie.backend.repository.CourseRepository;
+import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -34,6 +35,7 @@ class CheatSheetServiceTest {
     @Test
     void generateUsesStoredTopicsCachesByContentHashEnforcesDailyLimitAndSupportsEditPinRegenerateDelete() {
         CourseRepository courseRepo = mock(CourseRepository.class);
+        SyllabusRepository syllabusRepo = mock(SyllabusRepository.class);
         TopicRepository topicRepo = mock(TopicRepository.class);
         CheatSheetRepository sheetRepo = mock(CheatSheetRepository.class);
         CheatSheetGenerationLogRepository logRepo = mock(CheatSheetGenerationLogRepository.class);
@@ -46,7 +48,8 @@ class CheatSheetServiceTest {
                 logRepo,
                 aiClient,
                 new ObjectMapper(),
-                2
+                2,
+                syllabusRepo
         );
 
         Syllabus syllabus = Syllabus.builder().id(50L).build();
@@ -54,11 +57,11 @@ class CheatSheetServiceTest {
                 .id(10L)
                 .name("Physics")
                 .courseType(CourseType.PROBLEM_SOLVING)
-                .syllabus(syllabus)
+
                 .build();
         Topic topic1 = Topic.builder()
                 .id(101L)
-                .syllabus(syllabus)
+
                 .chapterTitle("Newton Laws")
                 .orderIndex(1)
                 .estimatedHours(1.0)
@@ -67,6 +70,7 @@ class CheatSheetServiceTest {
                 .build();
 
         when(courseRepo.findById(10L)).thenReturn(Optional.of(course));
+        when(syllabusRepo.findByCourseId(10L)).thenReturn(Optional.of(syllabus));
         when(topicRepo.findBySyllabusId(50L)).thenReturn(List.of(topic1));
 
         List<CheatSheet> savedStore = new ArrayList<>();

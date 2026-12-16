@@ -85,9 +85,6 @@ public class Course {
     @Column(name = "empty_since")
     private LocalDateTime emptySince;
 
-    @OneToOne(mappedBy = "course", fetch = FetchType.LAZY)
-    private Syllabus syllabus;
-
     public boolean isVerified() {
         return Boolean.TRUE.equals(verified);
     }
