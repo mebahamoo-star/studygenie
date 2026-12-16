@@ -475,6 +475,13 @@ public class CourseLifecycleService {
         return Objects.equals(course.getOwnerId(), actorId) ? "OWNER" : "MEMBER";
     }
 
+    public void recordFileDeletionLog(Long courseId, Long actorId, boolean isAdmin, String fileName) {
+        Course course = courseRepository.findById(courseId).orElse(null);
+        String role = course != null ? resolveActorRole(course, actorId, isAdmin) : (isAdmin ? "ADMIN" : "OWNER");
+        recordLog(courseId, actorId, role, CourseLifecycleAction.DELETE_SYLLABUS_FILE,
+                "Deleted syllabus file '" + fileName + "'");
+    }
+
     private void recordLog(Long courseId, Long actorId, String actorRole, CourseLifecycleAction action, String details) {
         lifecycleLogRepository.save(CourseLifecycleLog.builder()
                 .courseId(courseId)

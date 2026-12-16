@@ -55,6 +55,7 @@ public class JpaUserAccountStore implements UserAccountStore {
 
     private UserAccount mapToRecord(Student student) {
         University uni = student.getUniversity();
+        com.studygenie.backend.entity.College col = student.getCollegeRef();
         return new UserAccount(
                 student.getId(),
                 student.getFullName(),
@@ -71,7 +72,10 @@ public class JpaUserAccountStore implements UserAccountStore {
                 uni != null ? uni.getName() : null,
                 student.getFullNameUpdatedAt() != null ? student.getFullNameUpdatedAt().toInstant(ZoneOffset.UTC) : null,
                 student.getTimezone(),
-                student.getCollege()
+                student.getEffectiveCollegeName(),
+                col != null ? col.getId() : null,
+                student.getDepartment(),
+                student.isShowInCommunityLists()
         );
     }
 

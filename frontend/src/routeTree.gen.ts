@@ -17,6 +17,7 @@ import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as ShellChallengesRouteImport } from './routes/_shell.challenges'
 import { Route as ShellCoursesRouteImport } from './routes/_shell.courses'
 import { Route as ShellDashboardRouteImport } from './routes/_shell.dashboard'
 import { Route as ShellFlashcardsRouteImport } from './routes/_shell.flashcards'
@@ -74,6 +75,11 @@ const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ShellChallengesRoute = ShellChallengesRouteImport.update({
+  id: '/challenges',
+  path: '/challenges',
+  getParentRoute: () => ShellRoute,
 } as any)
 const ShellCoursesRoute = ShellCoursesRouteImport.update({
   id: '/courses',
@@ -179,6 +185,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/signup': typeof SignupRoute
+  '/challenges': typeof ShellChallengesRoute
   '/courses': typeof ShellCoursesRoute
   '/dashboard': typeof ShellDashboardRoute
   '/flashcards': typeof ShellFlashcardsRoute
@@ -206,6 +213,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/signup': typeof SignupRoute
+  '/challenges': typeof ShellChallengesRoute
   '/courses': typeof ShellCoursesRoute
   '/dashboard': typeof ShellDashboardRoute
   '/flashcards': typeof ShellFlashcardsRoute
@@ -236,6 +244,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/signup': typeof SignupRoute
+  '/_shell/challenges': typeof ShellChallengesRoute
   '/_shell/courses': typeof ShellCoursesRoute
   '/_shell/dashboard': typeof ShellDashboardRoute
   '/_shell/flashcards': typeof ShellFlashcardsRoute
@@ -265,6 +274,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/signup'
+    | '/challenges'
     | '/courses'
     | '/dashboard'
     | '/flashcards'
@@ -292,6 +302,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/signup'
+    | '/challenges'
     | '/courses'
     | '/dashboard'
     | '/flashcards'
@@ -321,6 +332,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/signup'
+    | '/_shell/challenges'
     | '/_shell/courses'
     | '/_shell/dashboard'
     | '/_shell/flashcards'
@@ -410,6 +422,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/signup'
       preLoaderRoute: typeof SignupRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_shell/challenges': {
+      id: '/_shell/challenges'
+      path: '/challenges'
+      fullPath: '/challenges'
+      preLoaderRoute: typeof ShellChallengesRouteImport
+      parentRoute: typeof ShellRoute
     }
     '/_shell/courses': {
       id: '/_shell/courses'
@@ -580,6 +599,7 @@ const ShellSettingsRouteWithChildren = ShellSettingsRoute._addFileChildren(
 )
 
 interface ShellRouteChildren {
+  ShellChallengesRoute: typeof ShellChallengesRoute
   ShellCoursesRoute: typeof ShellCoursesRoute
   ShellDashboardRoute: typeof ShellDashboardRoute
   ShellFlashcardsRoute: typeof ShellFlashcardsRoute
@@ -595,6 +615,7 @@ interface ShellRouteChildren {
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
+  ShellChallengesRoute: ShellChallengesRoute,
   ShellCoursesRoute: ShellCoursesRoute,
   ShellDashboardRoute: ShellDashboardRoute,
   ShellFlashcardsRoute: ShellFlashcardsRoute,

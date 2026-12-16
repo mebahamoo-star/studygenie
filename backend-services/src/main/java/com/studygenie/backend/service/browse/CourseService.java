@@ -39,6 +39,7 @@ import com.studygenie.backend.exception.DuplicateResourceException;
 import com.studygenie.backend.exception.ForbiddenException;
 import com.studygenie.backend.exception.ResourceNotFoundException;
 import com.studygenie.backend.exception.ResourceNotReadyException;
+import com.studygenie.backend.exception.UnauthorizedException;
 import com.studygenie.backend.repository.CollegeRepository;
 import com.studygenie.backend.repository.CourseRepository;
 import com.studygenie.backend.repository.FlashcardRepository;
@@ -345,10 +346,206 @@ public class CourseService {
         return new CourseDto(c.getId(), c.getName(), c.getCollege() != null ? c.getCollege().getId() : null, c.getStatus(), c.getEffectiveCourseType());
     }
 
+    private record CourseAccess(boolean isAdmin, boolean isOwner, boolean isMember, boolean sameUniversity, boolean sameCollege) {}
+
+    private CourseAccess resolveCourseAccess(Course course, Long userId, boolean isAdmin) {
+        if (isAdmin) {
+            return new CourseAccess(true, true, true, true, true);
+        }
+        if (userId == null) {
+            throw new UnauthorizedException("Unauthorized");
+        }
+        Student viewer = studentRepository.findById(userId)
+                .orElseThrow(() -> new UnauthorizedException("Unauthorized"));
+
+        boolean isOwner = course.getOwnerId() != null && course.getOwnerId().equals(userId);
+        boolean isEnrolled = viewer.getEnrolledCourses() != null
+                && viewer.getEnrolledCourses().stream().anyMatch(c -> c != null && course.getId().equals(c.getId()));
+        boolean hasPlan = studyPlanRepository.findByCourseId(course.getId()).stream()
+                .anyMatch(sp -> sp.getStudent() != null && userId.equals(sp.getStudent().getId()));
+        boolean isSyllabusUploader = syllabusRepository.findByCourseId(course.getId())
+                .map(s -> s.getUploadedBy() != null && userId.equals(s.getUploadedBy().getId()))
+                .orElse(false);
+
+        Long viewerUniId = viewer.getUniversity() != null ? viewer.getUniversity().getId() : null;
+        Long courseUniId = (course.getCollege() != null && course.getCollege().getUniversity() != null)
+                ? course.getCollege().getUniversity().getId()
+                : null;
+        boolean sameUniversity = viewerUniId != null && viewerUniId.equals(courseUniId);
+
+        Long viewerCollegeId = viewer.getEffectiveCollegeId();
+        Long courseCollegeId = course.getCollege() != null ? course.getCollege().getId() : null;
+        boolean sameCollege = viewerCollegeId != null && viewerCollegeId.equals(courseCollegeId);
+
+        boolean isMember = isOwner || isEnrolled || hasPlan || isSyllabusUploader;
+        return new CourseAccess(false, isOwner, isMember, sameUniversity, sameCollege);
+    }
+
+    public void requireMemberOrAdmin(Long courseId, Long userId, boolean isAdmin) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        CourseAccess access = resolveCourseAccess(course, userId, isAdmin);
+        if (!access.isMember() && !access.isAdmin()) {
+            throw new ForbiddenException("Only course members can upload or modify materials for this course");
+        }
+    }
+
+    public boolean isCourseOwnerOrAdmin(Long courseId, Long userId, boolean isAdmin) {
+        if (isAdmin) return true;
+        if (courseId == null || userId == null) return false;
+        return courseRepository.findById(courseId)
+                .map(c -> c.getOwnerId() != null && c.getOwnerId().equals(userId))
+                .orElse(false);
+    }
+
+    public record SampleTopicPreview(Long id, String title, List<String> keyPoints) {}
+
+    public record PreviewExamDto(Long examId, String examType, LocalDate examDate, String professor) {}
+
+    public record CoursePreviewDto(
+            Long id,
+            String name,
+            Long collegeId,
+            String collegeName,
+            CourseStatus status,
+            int chapterCount,
+            int topicCount,
+            double estimatedReviewHours,
+            int joinedCount,
+            Long uploaderId,
+            String uploaderName,
+            List<String> topicTitles,
+            SampleTopicPreview sampleTopic,
+            List<PreviewExamDto> exams,
+            boolean isMember
+    ) {}
+
     @Transactional(readOnly = true)
-    public List<TopicDto> getCourseTopics(Long courseId) {
+    public CoursePreviewDto getCoursePreview(Long courseId, Long userId, boolean isAdmin) {
         Course c = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        CourseAccess access = resolveCourseAccess(c, userId, isAdmin);
+        if (!access.isMember() && !(access.sameUniversity() && access.sameCollege()) && !access.isAdmin()) {
+            throw new ForbiddenException("You do not have access to preview this course");
+        }
+        Syllabus syllabus = c.getSyllabus() != null
+                ? c.getSyllabus()
+                : syllabusRepository.findByCourseIdWithUploader(courseId).orElse(null);
+        List<Topic> topics = syllabus != null
+                ? topicRepository.findBySyllabusId(syllabus.getId())
+                : List.of();
+        List<String> titles = topics.stream()
+                .map(t -> t.getChapterTitle() != null
+                        ? t.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim()
+                        : "")
+                .filter(s -> !s.isBlank())
+                .distinct()
+                .toList();
+
+        double totalHours = topics.stream()
+                .mapToDouble(t -> t.getEstimatedHours() != null && t.getEstimatedHours() > 0 ? t.getEstimatedHours() : 0.5)
+                .sum();
+        double roundedHours = Math.round(totalHours * 10.0) / 10.0;
+
+        SampleTopicPreview sampleTopic = extractSampleTopicPreview(topics);
+
+        int joinedCount = (int) Math.max(
+                studentRepository.countEnrolledStudentsByCourseId(courseId),
+                1L
+        );
+
+        Long uploaderId = null;
+        String uploaderName = "Classmate";
+        if (syllabus != null && syllabus.getUploadedBy() != null) {
+            Student up = syllabus.getUploadedBy();
+            if (up.isShowInCommunityLists()) {
+                uploaderId = up.getId();
+                uploaderName = (up.getFullName() != null && !up.getFullName().isBlank()) ? up.getFullName().trim() : "Classmate";
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        Map<String, PreviewExamDto> examsByType = new java.util.LinkedHashMap<>();
+        for (Exam ex : examRepository.findAll()) {
+            if (ex == null || ex.getDate() == null || ex.getDate().isBefore(today)) continue;
+            boolean matches = java.util.Objects.equals(ex.getCourseId(), courseId)
+                    || (ex.getCourse() != null && c.getName() != null && ex.getCourse().trim().equalsIgnoreCase(c.getName().trim()));
+            if (!matches) continue;
+            String type = (ex.getType() != null && !ex.getType().isBlank()) ? ex.getType().trim() : "Exam";
+            String key = type.toUpperCase(java.util.Locale.ROOT);
+            examsByType.putIfAbsent(key, new PreviewExamDto(ex.getId(), type, ex.getDate(), ex.getProfessor()));
+        }
+
+        return new CoursePreviewDto(
+                c.getId(),
+                c.getName(),
+                c.getCollege() != null ? c.getCollege().getId() : null,
+                c.getCollege() != null ? c.getCollege().getName() : null,
+                c.getStatus(),
+                titles.size(),
+                topics.size(),
+                roundedHours,
+                joinedCount,
+                uploaderId,
+                uploaderName,
+                titles,
+                sampleTopic,
+                new ArrayList<>(examsByType.values()),
+                access.isMember()
+        );
+    }
+
+    private SampleTopicPreview extractSampleTopicPreview(List<Topic> topics) {
+        for (Topic t : topics) {
+            if (t == null) continue;
+            String cleanTitle = t.getChapterTitle() != null
+                    ? t.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim()
+                    : "Sample Topic";
+            List<String> keyPoints = new ArrayList<>();
+            if (t.getReviewDataJson() != null && !t.getReviewDataJson().isBlank()) {
+                try {
+                    com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(t.getReviewDataJson());
+                    com.fasterxml.jackson.databind.JsonNode kp = root.get("keyPoints");
+                    if (kp != null && kp.isArray()) {
+                        for (com.fasterxml.jackson.databind.JsonNode item : kp) {
+                            String text = item.asText("").trim();
+                            if (!text.isBlank()) {
+                                keyPoints.add(text);
+                                if (keyPoints.size() >= 4) break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (keyPoints.isEmpty() && t.getContentExcerpt() != null && !t.getContentExcerpt().isBlank()) {
+                for (String line : t.getContentExcerpt().split("\\r?\\n")) {
+                    String cleaned = line.replaceAll("^[•\\-*\\d.)\\s]+", "").trim();
+                    if (cleaned.length() >= 8) {
+                        keyPoints.add(cleaned.length() > 140 ? cleaned.substring(0, 140) + "..." : cleaned);
+                        if (keyPoints.size() >= 3) break;
+                    }
+                }
+            }
+            if (!keyPoints.isEmpty()) {
+                return new SampleTopicPreview(t.getId(), cleanTitle, keyPoints);
+            }
+        }
+        return null;
+    }
+
+    @Transactional(readOnly = true)
+    public List<TopicDto> getCourseTopics(Long courseId) {
+        return getCourseTopics(courseId, null, true, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TopicDto> getCourseTopics(Long courseId, Long userId, boolean isAdmin, boolean preview) {
+        Course c = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        CourseAccess access = resolveCourseAccess(c, userId, isAdmin);
+        if (!access.isMember() && !access.isAdmin()) {
+            throw new ForbiddenException("Join this course to view full topic content");
+        }
         if (c.getStatus() == CourseStatus.NO_SYLLABUS || c.getSyllabus() == null) {
             throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
         }
@@ -367,17 +564,18 @@ public class CourseService {
                 uniqueMap.put(norm, t);
             }
         }
+        boolean stripContent = preview || !access.isMember();
         return uniqueMap.values().stream()
                 .map(t -> new TopicDto(
                         t.getId(),
                         t.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim(),
                         t.getOrderIndex(),
                         t.getEstimatedHours(),
-                        t.getContentExcerpt(),
+                        stripContent ? null : t.getContentExcerpt(),
                         t.getComplexity() != null ? t.getComplexity() : "medium",
                         t.getIsCore() != null ? t.getIsCore() : (t.getImportance() == null || t.getImportance() >= 3),
                         t.getCustomMinutes(),
-                        t.getReviewDataJson(),
+                        stripContent ? null : t.getReviewDataJson(),
                         t.getSlideCount()))
                 .collect(Collectors.toList());
     }
@@ -409,13 +607,41 @@ public class CourseService {
     }
 
     @Transactional(readOnly = true)
-    public SyllabusFile getSyllabusFile(Long courseId, String fileName) {
+    public SyllabusFile getSyllabusFile(Long courseId, String fileName, Long userId, boolean isAdmin) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+
+        CourseAccess access = resolveCourseAccess(course, userId, isAdmin);
+        if (!access.isMember() && !access.isAdmin()) {
+            throw new ForbiddenException("Only course members can access uploaded course files");
+        }
+
         if (fileName != null && !fileName.isBlank()) {
-            var exact = syllabusFileRepository.findByCourseIdAndFileNameIgnoreCase(courseId, fileName.trim());
-            if (exact.isPresent()) return exact.get();
+            return syllabusFileRepository.findByCourseIdAndFileNameIgnoreCase(courseId, fileName.trim())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "File '" + fileName.trim() + "' not found for this course"));
         }
         return syllabusFileRepository.findFirstByCourseIdOrderByUploadedAtDesc(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("PDF file not found for this course"));
+    }
+
+    @Transactional
+    public void deleteSyllabusFile(Long courseId, String fileName, Long userId, boolean isAdmin) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        CourseAccess access = resolveCourseAccess(course, userId, isAdmin);
+        if (!access.isOwner() && !access.isAdmin()) {
+            throw new ForbiddenException("Only the course owner or an admin can delete uploaded files");
+        }
+        if (fileName == null || fileName.isBlank()) {
+            throw new BadRequestException("File name is required");
+        }
+        SyllabusFile sf = syllabusFileRepository.findByCourseIdAndFileNameIgnoreCase(courseId, fileName.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("File '" + fileName.trim() + "' not found for this course"));
+        syllabusFileRepository.delete(sf);
+        if (courseLifecycleService != null) {
+            courseLifecycleService.recordFileDeletionLog(courseId, userId, isAdmin, sf.getFileName());
+        }
     }
 
     private Student resolveCurrentStudent() {
@@ -929,6 +1155,56 @@ public class CourseService {
             throw new BadRequestException("Daily study time must be between 15 minutes (0.25h) and 8 hours (8.0h).");
         }
         return eff;
+    }
+
+    @Transactional
+    public PlanResponseData joinCourseOnly(Long courseId, Long userId, LocalDate examDate, String examType, LocalDate clientToday) {
+        String normExamType = normalizeExamType(examType);
+        LocalDate effectiveToday = resolveEffectiveToday(clientToday);
+        if (examDate == null || examDate.isBefore(effectiveToday)) {
+            throw new BadRequestException("Exam date cannot be in the past.");
+        }
+
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
+        requireWritable(course);
+
+        if (course.getStatus() == CourseStatus.NO_SYLLABUS || course.getSyllabus() == null) {
+            throw new ResourceNotFoundException("This course has no syllabus yet.", "NO_SYLLABUS");
+        }
+        if (course.getStatus() != CourseStatus.READY) {
+            throw new ResourceNotReadyException("Course syllabus is not ready yet.", "SYLLABUS_NOT_READY");
+        }
+
+        Student student = studentRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        if (student.getEnrolledCourses() == null) {
+            student.setEnrolledCourses(new HashSet<>());
+        }
+        student.getEnrolledCourses().add(course);
+        studentRepository.save(student);
+
+        if (courseLifecycleService != null) {
+            courseLifecycleService.ensureActiveMember(course, userId);
+            courseLifecycleService.ensureActiveChat(courseId);
+        }
+
+        if (examRepository.findFirstByStudentIdAndCourseIdAndTypeIgnoreCase(userId, courseId, normExamType).isEmpty()) {
+            examRepository.save(Exam.builder()
+                    .student(student)
+                    .courseId(courseId)
+                    .course(course.getName())
+                    .type(normExamType)
+                    .date(examDate)
+                    .build());
+        }
+        clearCoursesCache();
+
+        return new PlanResponseData(
+                List.of(),
+                List.of(),
+                new com.studygenie.backend.dto.ai.PlanSummary("NORMAL", 0, 0, 0, 0, 0, true, List.of())
+        );
     }
 
     @Transactional

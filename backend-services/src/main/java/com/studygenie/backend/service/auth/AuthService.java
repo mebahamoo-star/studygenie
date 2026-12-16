@@ -325,7 +325,10 @@ public class AuthService {
                 user.universityName(),
                 nextNameUpdatedAt,
                 user.timezone(),
-                nextCollege
+                nextCollege,
+                user.collegeId(),
+                user.department(),
+                user.showInCommunityLists()
         );
     }
 
@@ -352,7 +355,11 @@ public class AuthService {
                 user.universityId(),
                 user.universityName(),
                 user.fullNameUpdatedAt(),
-                zone.getId()
+                zone.getId(),
+                user.college(),
+                user.collegeId(),
+                user.department(),
+                user.showInCommunityLists()
         );
     }
 
@@ -375,7 +382,10 @@ public class AuthService {
                 user.universityName(),
                 user.fullNameUpdatedAt(),
                 user.timezone(),
-                user.college()
+                user.college(),
+                user.collegeId(),
+                user.department(),
+                user.showInCommunityLists()
         );
     }
 
@@ -397,7 +407,10 @@ public class AuthService {
                 user.universityName(),
                 user.fullNameUpdatedAt(),
                 user.timezone(),
-                user.college()
+                user.college(),
+                user.collegeId(),
+                user.department(),
+                user.showInCommunityLists()
         );
     }
 

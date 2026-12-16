@@ -312,7 +312,6 @@ export interface QuizSubmissionResponse {
   results: QuizQuestionResult[];
 }
 
-<<<<<<< HEAD
 export interface BadgeItem {
   id: string;
   name: string;

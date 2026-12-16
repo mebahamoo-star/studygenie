@@ -12,6 +12,7 @@ const REPORT_REASONS = [
   "Wrong syllabus or chapters",
   "Incorrect course name or code",
   "Outdated or irrelevant materials",
+  "Report copyrighted content",
   "Duplicate course entry",
   "Poor quality extraction",
   "Other issue",
@@ -22,6 +23,7 @@ interface ReportCourseDialogProps {
   onOpenChange: (open: boolean) => void;
   courseName: string;
   courseId?: number | string | null;
+  defaultReason?: string;
   onReportSubmitted?: () => void;
 }
 
@@ -30,9 +32,10 @@ export function ReportCourseDialog({
   onOpenChange,
   courseName,
   courseId,
+  defaultReason,
   onReportSubmitted,
 }: ReportCourseDialogProps) {
-  const [selectedReason, setSelectedReason] = useState<string>(REPORT_REASONS[0]);
+  const [selectedReason, setSelectedReason] = useState<string>(defaultReason || REPORT_REASONS[0]);
   const [details, setDetails] = useState("");
   const [reporterName, setReporterName] = useState(() => {
     try {

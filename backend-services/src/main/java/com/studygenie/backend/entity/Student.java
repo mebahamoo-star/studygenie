@@ -51,9 +51,36 @@ public class Student {
     @JoinColumn(name = "university_id")
     private University university;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "college_id")
+    private College collegeRef;
+
     @Size(max = 150)
     @Column(name = "college", length = 150)
     private String college;
+
+    @Size(max = 150)
+    @Column(name = "department", length = 150)
+    private String department;
+
+    @Builder.Default
+    @Column(name = "show_in_community_lists")
+    private Boolean showInCommunityLists = true;
+
+    public Long getEffectiveCollegeId() {
+        return collegeRef != null ? collegeRef.getId() : null;
+    }
+
+    public String getEffectiveCollegeName() {
+        if (collegeRef != null && collegeRef.getName() != null && !collegeRef.getName().isBlank()) {
+            return collegeRef.getName();
+        }
+        return college;
+    }
+
+    public boolean isShowInCommunityLists() {
+        return !Boolean.FALSE.equals(showInCommunityLists);
+    }
 
     @NotNull
     @Column(name = "genie_points", nullable = false)

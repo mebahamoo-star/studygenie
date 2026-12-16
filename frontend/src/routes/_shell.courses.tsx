@@ -166,28 +166,6 @@ export const Route = createFileRoute("/_shell/courses")({
 
 
 
-const catalogSuggestions = [
-
-  { name: "Artificial Intelligence", code: "CS 461" },
-
-  { name: "Database Systems", code: "CS 330" },
-
-  { name: "Linear Algebra", code: "MATH 211" },
-
-  { name: "Computer Networks", code: "CS 370" },
-
-  { name: "Physics I", code: "PHYS 101" },
-
-  { name: "Academic Writing", code: "ENG 102" },
-
-  { name: "Discrete Mathematics", code: "MATH 140" },
-
-  { name: "Software Engineering", code: "CS 380" },
-
-];
-
-
-
 function CoursesPage() {
 
   const [courseList, setCourseList] = useState<Course[]>([]);
@@ -908,28 +886,6 @@ function CoursesPage() {
                 </div>
               )}
 
-              <div className="grid gap-1.5">
-                <Label className="text-xs text-muted-foreground">Suggestions:</Label>
-                <div className="flex max-h-36 flex-wrap gap-1.5 overflow-auto pt-1">
-                  {catalogSuggestions.map((s) => (
-                    <button
-                      key={s.name}
-                      type="button"
-                      onClick={() => {
-                        setName(s.name);
-                        setCode(s.code);
-                      }}
-                      className={cn(
-                        "rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:bg-accent",
-                        name === s.name && "border-primary bg-primary text-primary-foreground hover:bg-primary"
-                      )}
-                    >
-                      {s.code} · {s.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <Button type="submit" variant="magic" className="mt-2" disabled={!name.trim()}>
                 Add to My Courses
               </Button>
@@ -1226,6 +1182,10 @@ function EmptyUpload({
         try {
           parsed = await syllabusService.parseSyllabus(file, course?.name, targetCourseId);
           await cacheLocalSyllabusFile(targetCourseId || course?.name || "course", file.name, file);
+          const fileStored = parsed?.file_stored ?? parsed?.fileStored ?? parsed?.data?.file_stored ?? parsed?.data?.fileStored;
+          if (fileStored === false) {
+            toast.warning("Analysis done, but the original file could not be saved.");
+          }
         } finally {
           clearTimeout(extractTimer);
         }
@@ -2444,6 +2404,10 @@ function JoinChallenge({
         try {
           parsed = await syllabusService.parseSyllabus(currentFile, course.name, course.id);
           await cacheLocalSyllabusFile(course.id || course.name, currentFile.name, currentFile);
+          const fileStored = parsed?.file_stored ?? parsed?.fileStored ?? parsed?.data?.file_stored ?? parsed?.data?.fileStored;
+          if (fileStored === false) {
+            toast.warning("Analysis done, but the original file could not be saved.");
+          }
         } finally {
           clearTimeout(extractTimer);
         }

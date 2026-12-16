@@ -21,15 +21,22 @@ public record UserAccount(
         String universityName,
         Instant fullNameUpdatedAt,
         String timezone,
-        String college
+        String college,
+        Long collegeId,
+        String department,
+        boolean showInCommunityLists
 ) {
     public UserAccount {
         role = role != null ? role : Role.STUDENT;
         status = status != null ? status : AccountStatus.ACTIVE;
     }
 
+    public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone, String college) {
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, fullNameUpdatedAt, timezone, college, null, null, true);
+    }
+
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt, Role role, AccountStatus status, String avatarUrl, String avatarPath, Instant avatarUpdatedAt, boolean emailVerified, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone) {
-        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, fullNameUpdatedAt, timezone, null);
+        this(id, fullName, email, passwordHash, createdAt, role, status, avatarUrl, avatarPath, avatarUpdatedAt, emailVerified, universityId, universityName, fullNameUpdatedAt, timezone, null, null, null, true);
     }
 
     public UserAccount(Long id, String fullName, String email, String passwordHash, Instant createdAt) {

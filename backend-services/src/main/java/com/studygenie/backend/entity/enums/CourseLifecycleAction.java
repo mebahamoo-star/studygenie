@@ -9,5 +9,6 @@ public enum CourseLifecycleAction {
     SOFT_DELETE,
     RESTORE,
     HARD_DELETE,
-    ANONYMIZE_USER_MESSAGES
+    ANONYMIZE_USER_MESSAGES,
+    DELETE_SYLLABUS_FILE
 }

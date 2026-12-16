@@ -141,11 +141,10 @@ public class SecurityConfig {
 
                         // Protected course endpoints (matched before /api/v1/courses/*)
                         .requestMatchers("/api/v1/courses/enrolled", "/api/v1/courses/*/enroll", "/api/v1/courses/sync-enrolled").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*/files/*").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/courses/reports").hasAnyRole("ADMIN", "MODERATOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/courses/*/plan").authenticated()
-
-                        // Public read-only single course & topics view for catalog discovery
-                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*", "/api/v1/courses/*/topics").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*", "/api/v1/courses/*/topics", "/api/v1/courses/*/preview").authenticated()
 
                         // Course & topic deletion rules (Option 2 enforced in CourseService for topics/syllabus; ADMIN/MODERATOR for full course deletion)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*/topics/*", "/api/v1/courses/*/syllabus").authenticated()

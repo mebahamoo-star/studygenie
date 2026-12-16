@@ -41,6 +41,11 @@ public class UserProfileController {
     private final GamificationStore gamificationStore;
     private final ActivityService activityService;
 
+    @Autowired(required = false)
+    private com.studygenie.backend.repository.StudentRepository studentRepository;
+    @Autowired(required = false)
+    private com.studygenie.backend.repository.CollegeRepository collegeRepository;
+
     public UserProfileController(AuthService authService, AvatarStorageService avatarStorageService) {
         this(authService, avatarStorageService, null, null, null);
     }
@@ -96,14 +101,60 @@ public class UserProfileController {
     }
 
     @PatchMapping("/me/profile")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<ApiResponse<UserSummary>> updateProfile(
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody UpdateProfileRequest request) {
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserSummary updated = authService.updateProfile(user.id(), request);
-        return ResponseEntity.ok(ApiResponse.ok(updated));
+        authService.updateProfile(user.id(), request);
+        if (studentRepository != null) {
+            studentRepository.findById(user.id()).ifPresent(student -> {
+                boolean changed = false;
+                if (request.collegeId() != null && collegeRepository != null) {
+                    var col = collegeRepository.findById(request.collegeId())
+                            .orElseThrow(() -> new ResourceNotFoundException("College not found"));
+                    if (student.getUniversity() != null && col.getUniversity() != null
+                            && !col.getUniversity().getId().equals(student.getUniversity().getId())) {
+                        throw new com.studygenie.backend.exception.BadRequestException("Selected college does not belong to your university");
+                    }
+                    student.setCollegeRef(col);
+                    student.setCollege(col.getName());
+                    changed = true;
+                }
+                if (request.department() != null) {
+                    String trimmed = request.department().trim();
+                    student.setDepartment(trimmed.isEmpty() ? null : trimmed);
+                    changed = true;
+                }
+                if (request.showInCommunityLists() != null) {
+                    student.setShowInCommunityLists(request.showInCommunityLists());
+                    changed = true;
+                }
+                if (changed) {
+                    studentRepository.save(student);
+                }
+            });
+        }
+        return ResponseEntity.ok(ApiResponse.ok(authService.getMe(user.id())));
+    }
+
+    @PatchMapping("/me/privacy")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<ApiResponse<UserSummary>> updatePrivacy(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody Map<String, Boolean> body) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (studentRepository != null && body != null && body.containsKey("showInCommunityLists")) {
+            studentRepository.findById(user.id()).ifPresent(student -> {
+                student.setShowInCommunityLists(Boolean.TRUE.equals(body.get("showInCommunityLists")));
+                studentRepository.save(student);
+            });
+        }
+        return ResponseEntity.ok(ApiResponse.ok(authService.getMe(user.id())));
     }
 
     @PostMapping(value = "/me/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

@@ -22,7 +22,9 @@ public record ParseResponseData(
         String inputSha256,
         ResponseMeta meta,
         @JsonAlias({"suggested_course_type", "suggestedCourseType"})
-        String suggestedCourseType
+        String suggestedCourseType,
+        @JsonAlias({"file_stored", "fileStored"})
+        Boolean fileStored
 ) {
     public ParseResponseData(
             String courseTitle,
@@ -36,7 +38,7 @@ public record ParseResponseData(
             String inputSha256,
             ResponseMeta meta
     ) {
-        this(courseTitle, language, topics, List.of(), totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY");
+        this(courseTitle, language, topics, List.of(), totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY", null);
     }
 
     public ParseResponseData(
@@ -52,7 +54,42 @@ public record ParseResponseData(
             String inputSha256,
             ResponseMeta meta
     ) {
-        this(courseTitle, language, topics, flashcards, totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY");
+        this(courseTitle, language, topics, flashcards, totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, "THEORY", null);
+    }
+
+    public ParseResponseData(
+            String courseTitle,
+            String language,
+            List<TopicItem> topics,
+            List<FlashcardDto> flashcards,
+            double totalEstimatedHours,
+            List<String> warnings,
+            String extractionMethod,
+            int pages,
+            int charsExtracted,
+            String inputSha256,
+            ResponseMeta meta,
+            String suggestedCourseType
+    ) {
+        this(courseTitle, language, topics, flashcards, totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, suggestedCourseType, null);
+    }
+
+    public ParseResponseData withFileStored(boolean stored) {
+        return new ParseResponseData(
+                courseTitle,
+                language,
+                topics,
+                flashcards,
+                totalEstimatedHours,
+                warnings,
+                extractionMethod,
+                pages,
+                charsExtracted,
+                inputSha256,
+                meta,
+                suggestedCourseType,
+                stored
+        );
     }
 
     public String getEffectiveCourseTitle() {

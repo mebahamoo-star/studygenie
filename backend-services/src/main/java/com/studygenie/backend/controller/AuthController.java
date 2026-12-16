@@ -30,6 +30,9 @@ public class AuthController {
     private final StudentRepository studentRepository;
     private final UniversityRepository universityRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.studygenie.backend.repository.CollegeRepository collegeRepository;
+
     public AuthController(AuthService authService,
                           OAuthService oAuthService,
                           StudentRepository studentRepository,
@@ -133,8 +136,53 @@ public class AuthController {
         University university = universityRepository.findById(universityId)
                 .orElseThrow(() -> new ResourceNotFoundException("University not found"));
         student.setUniversity(university);
+        Long collegeId = body.get("collegeId");
+        if (collegeId != null && collegeRepository != null) {
+            com.studygenie.backend.entity.College col = collegeRepository.findById(collegeId)
+                    .orElseThrow(() -> new ResourceNotFoundException("College not found"));
+            if (col.getUniversity() == null || !col.getUniversity().getId().equals(university.getId())) {
+                throw new com.studygenie.backend.exception.BadRequestException("Selected college does not belong to the selected university");
+            }
+            student.setCollegeRef(col);
+            student.setCollege(col.getName());
+        }
         studentRepository.save(student);
         UserSummary summary = authService.getMe(user.id());
         return ResponseEntity.ok(ApiResponse.ok("University updated successfully", summary));
+    }
+
+    public record UpdateAcademicProfileRequest(Long universityId, Long collegeId, String department) {}
+
+    @PutMapping("/me/academic")
+    @Transactional
+    public ResponseEntity<ApiResponse<UserSummary>> updateMyAcademicProfile(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody UpdateAcademicProfileRequest body) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        Student student = studentRepository.findById(user.id())
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
+        if (body != null && body.universityId() != null) {
+            University university = universityRepository.findById(body.universityId())
+                    .orElseThrow(() -> new ResourceNotFoundException("University not found"));
+            student.setUniversity(university);
+        }
+        if (body != null && body.collegeId() != null && collegeRepository != null) {
+            com.studygenie.backend.entity.College col = collegeRepository.findById(body.collegeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("College not found"));
+            if (student.getUniversity() != null && col.getUniversity() != null
+                    && !col.getUniversity().getId().equals(student.getUniversity().getId())) {
+                throw new com.studygenie.backend.exception.BadRequestException("Selected college does not belong to your university");
+            }
+            student.setCollegeRef(col);
+            student.setCollege(col.getName());
+        }
+        if (body != null && body.department() != null) {
+            String trimmedDept = body.department().trim();
+            student.setDepartment(trimmedDept.isEmpty() ? null : trimmedDept);
+        }
+        studentRepository.save(student);
+        return ResponseEntity.ok(ApiResponse.ok("Academic profile updated", authService.getMe(user.id())));
     }
 }

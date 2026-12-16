@@ -35,6 +35,9 @@ public class SyllabusFile {
     @Column(name = "content", nullable = false)
     private byte[] content;
 
+    @Column(name = "uploaded_by_id")
+    private Long uploadedById;
+
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
 }

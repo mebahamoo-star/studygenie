@@ -11,6 +11,7 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  Flag,
   HelpCircle,
   List,
   Loader2,
@@ -19,6 +20,8 @@ import {
   Table2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getFileOpenErrorFeedback } from "@/lib/chapter-file-error";
+import { ReportCourseDialog } from "@/components/ReportCourseDialog";
 import { Card } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
 import { Button } from "@/components/ui/button";
@@ -78,6 +81,7 @@ function ChapterReviewMode() {
   const [justCompletedTopicId, setJustCompletedTopicId] = useState<string | null>(null);
   const [selectedRating, setSelectedRating] = useState<SelfRating>("GOT_IT");
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [reportCopyrightOpen, setReportCopyrightOpen] = useState(false);
 
   const prefix = getUserStoragePrefix();
   const storageDoneKey = `sg-${prefix}-reading-done-${courseId}`;
@@ -135,7 +139,20 @@ function ChapterReviewMode() {
 
         let loadedTopics: Topic[] = matched.topics || [];
         if (isNumericId) {
-          const remoteTopics = await browseService.getCourseTopics(courseId).catch(() => []);
+          let remoteTopics: Topic[] = [];
+          try {
+            remoteTopics = await browseService.getCourseTopics(courseId);
+          } catch (topicErr: any) {
+            const status = topicErr?.status;
+            if (status === 401 || status === 403) {
+              const fb = getFileOpenErrorFeedback(status);
+              if (active) {
+                setError(fb.message);
+                setLoading(false);
+              }
+              return;
+            }
+          }
           if (remoteTopics && remoteTopics.length > 0) {
             const localById = new Map<string, Topic>();
             const localByName = new Map<string, Topic>();
@@ -276,7 +293,40 @@ function ChapterReviewMode() {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (!resp.ok) {
-          toast.info("File is not stored on the server for this upload yet. Re-upload to enable opening/downloading.");
+          const feedback = getFileOpenErrorFeedback(resp.status);
+          if (feedback.actionType === "reupload") {
+            toast.error(feedback.message, {
+              action: {
+                label: "Re-upload",
+                onClick: () => nav({ to: "/courses" }),
+              },
+            });
+          } else if (feedback.actionType === "join") {
+            toast.error(feedback.message, {
+              action: {
+                label: "Join to view",
+                onClick: () => nav({ to: "/courses" }),
+              },
+            });
+          } else if (feedback.actionType === "signin") {
+            toast.error(feedback.message, {
+              action: {
+                label: "Sign in",
+                onClick: () => nav({ to: "/login" }),
+              },
+            });
+          } else if (feedback.actionType === "retry") {
+            toast.error(feedback.message, {
+              action: {
+                label: "Retry",
+                onClick: () => {
+                  void handleOpenInPdf();
+                },
+              },
+            });
+          } else {
+            toast.error(feedback.message);
+          }
           return;
         }
         blob = await resp.blob();
@@ -501,6 +551,18 @@ function ChapterReviewMode() {
               {openingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5 text-primary" />}
               <span className="hidden sm:inline">{isPdfFile ? "Open in PDF" : "Download Slides"}</span>
               <ExternalLink className="h-3 w-3 opacity-70" />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title="Report copyrighted content"
+              onClick={() => setReportCopyrightOpen(true)}
+              className="h-8 gap-1 rounded-xl text-xs font-medium text-muted-foreground hover:text-destructive"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Report copyrighted content</span>
             </Button>
 
             <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary border border-primary/20 tabular-nums">
@@ -751,6 +813,14 @@ function ChapterReviewMode() {
           </div>
         </Card>
       </div>
+
+      <ReportCourseDialog
+        open={reportCopyrightOpen}
+        onOpenChange={setReportCopyrightOpen}
+        courseName={course.name}
+        courseId={course.id}
+        defaultReason="Report copyrighted content"
+      />
     </div>
   );
 }

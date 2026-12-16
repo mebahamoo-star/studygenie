@@ -2,11 +2,14 @@ package com.studygenie.backend.controller.v1;
 
 import com.studygenie.backend.dto.ApiResponse;
 import com.studygenie.backend.dto.ai.ParseResponseData;
+import com.studygenie.backend.entity.enums.Role;
+import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.ai.SyllabusService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -24,13 +27,22 @@ public class SyllabusController {
 
     private static final long MAX_SYLLABUS_FILE_BYTES = 20L * 1024L * 1024L; // 20 MB
 
+    public ResponseEntity<ApiResponse<ParseResponseData>> parseSyllabus(
+            MultipartFile file,
+            Long courseId,
+            String courseName,
+            String languageHint) {
+        return parseSyllabus(file, courseId, courseName, languageHint, null);
+    }
+
     @Operation(summary = "Parse Syllabus Document", description = "Extracts structured topics from a syllabus or slides file (PDF, PPT, PPTX, DOC, DOCX, TXT) using the AI Engine")
     @PostMapping(value = "/parse", consumes = "multipart/form-data")
     public ResponseEntity<ApiResponse<ParseResponseData>> parseSyllabus(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "course_id", required = false) Long courseId,
             @RequestParam(value = "course_name", required = false) String courseName,
-            @RequestParam(value = "language_hint", defaultValue = "auto") String languageHint) {
+            @RequestParam(value = "language_hint", defaultValue = "auto") String languageHint,
+            @AuthenticationPrincipal AuthenticatedUser userDetails) {
 
         if (file == null || file.isEmpty()) {
             throw new com.studygenie.backend.exception.BadRequestException("Syllabus file is required and must not be empty");
@@ -63,7 +75,13 @@ public class SyllabusController {
                     "Unsupported file type. Only PDF, PowerPoint (.ppt/.pptx), Word (.doc/.docx), or plain text files are accepted.");
         }
 
-        ParseResponseData data = syllabusService.parseAndSave(file, courseId, courseName, languageHint);
+        ParseResponseData data;
+        if (userDetails != null) {
+            boolean isAdmin = userDetails.role() == Role.ADMIN || userDetails.role() == Role.MODERATOR;
+            data = syllabusService.parseAndSave(file, courseId, courseName, languageHint, userDetails.id(), isAdmin);
+        } else {
+            data = syllabusService.parseAndSave(file, courseId, courseName, languageHint);
+        }
         return ResponseEntity.ok(ApiResponse.ok("Syllabus parsed successfully", data));
     }
 }

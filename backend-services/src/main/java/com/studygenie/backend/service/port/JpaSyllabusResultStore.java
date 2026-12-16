@@ -63,9 +63,15 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
     @Override
     @Transactional
     public void save(Long courseId, String courseName, ParseResponseData data) {
+        saveAndResolveCourseId(courseId, courseName, data);
+    }
+
+    @Override
+    @Transactional
+    public Long saveAndResolveCourseId(Long courseId, String courseName, ParseResponseData data) {
         if (data == null || data.topics() == null || data.topics().isEmpty()) {
             log.warn("No topics in ParseResponseData to save.");
-            return;
+            return courseId;
         }
 
         Course course = null;
@@ -96,7 +102,7 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
                 log.info("Created new course '{}' (ID: {}) for parsed syllabus", course.getName(), course.getId());
             } else {
                 log.error("Cannot save syllabus: No college found in database.");
-                return;
+                return courseId;
             }
         }
 
@@ -214,6 +220,7 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
         courseRepository.save(course);
         log.info("Successfully persisted {} new topics (total: {}) for course '{}' (ID: {}). Status set to READY.",
                 addedCount, existingTopics.size() + addedCount, course.getName(), course.getId());
+        return course.getId();
     }
 
     private Topic findMatchingTopic(List<Topic> topics, String topicTag) {

@@ -3,10 +3,13 @@ package com.studygenie.backend.service.ai;
 import com.studygenie.backend.client.AiEngineClient;
 import com.studygenie.backend.dto.ai.ParseResponseData;
 import com.studygenie.backend.entity.SyllabusFile;
+import com.studygenie.backend.exception.ForbiddenException;
 import com.studygenie.backend.repository.SyllabusFileRepository;
+import com.studygenie.backend.service.browse.CourseService;
 import com.studygenie.backend.service.port.SyllabusResultStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -19,40 +22,100 @@ public class SyllabusService {
     private final AiEngineClient aiEngineClient;
     private final SyllabusResultStore resultStore;
     private final SyllabusFileRepository syllabusFileRepository;
+    private final CourseService courseService;
 
     public SyllabusService(
             AiEngineClient aiEngineClient,
             SyllabusResultStore resultStore,
             SyllabusFileRepository syllabusFileRepository
     ) {
+        this(aiEngineClient, resultStore, syllabusFileRepository, null);
+    }
+
+    @Autowired
+    public SyllabusService(
+            AiEngineClient aiEngineClient,
+            SyllabusResultStore resultStore,
+            SyllabusFileRepository syllabusFileRepository,
+            CourseService courseService
+    ) {
         this.aiEngineClient = aiEngineClient;
         this.resultStore = resultStore;
         this.syllabusFileRepository = syllabusFileRepository;
+        this.courseService = courseService;
     }
 
+    private static final long MAX_STORED_FILE_BYTES = 20L * 1024L * 1024L;
+
     public ParseResponseData parseAndSave(MultipartFile file, Long courseId, String courseName, String languageHint) {
-        ParseResponseData data = aiEngineClient.parseSyllabus(file, courseName, languageHint);
-        if (resultStore != null) {
-            resultStore.save(courseId, courseName, data);
+        return parseAndSave(file, courseId, courseName, languageHint, null, true);
+    }
+
+    public ParseResponseData parseAndSave(
+            MultipartFile file,
+            Long courseId,
+            String courseName,
+            String languageHint,
+            Long uploaderId,
+            boolean isAdmin
+    ) {
+        if (courseId != null && courseService != null) {
+            courseService.requireMemberOrAdmin(courseId, uploaderId, isAdmin);
         }
+
+        String originalName = (file != null && file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())
+                ? file.getOriginalFilename().trim()
+                : "syllabus.pdf";
+
         if (courseId != null && file != null && !file.isEmpty()) {
-            try {
-                String originalName = file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank()
-                        ? file.getOriginalFilename().trim()
-                        : "syllabus.pdf";
-                SyllabusFile sf = syllabusFileRepository
-                        .findByCourseIdAndFileNameIgnoreCase(courseId, originalName)
-                        .orElseGet(SyllabusFile::new);
-                sf.setCourseId(courseId);
-                sf.setFileName(originalName);
-                sf.setContentType(file.getContentType() != null ? file.getContentType() : "application/pdf");
-                sf.setContent(file.getBytes());
-                sf.setUploadedAt(LocalDateTime.now());
-                syllabusFileRepository.save(sf);
-            } catch (Exception ex) {
-                log.warn("Failed to persist syllabus file bytes for course {}: {}", courseId, ex.getMessage());
+            SyllabusFile existing = syllabusFileRepository
+                    .findByCourseIdAndFileNameIgnoreCase(courseId, originalName)
+                    .orElse(null);
+            if (existing != null && existing.getUploadedById() != null
+                    && !existing.getUploadedById().equals(uploaderId)) {
+                boolean ownerOrAdmin = isAdmin || (courseService != null
+                        && courseService.isCourseOwnerOrAdmin(courseId, uploaderId, false));
+                if (!ownerOrAdmin) {
+                    throw new ForbiddenException(
+                            "A file named '" + originalName + "' was uploaded by another member. "
+                                    + "Only the original uploader, course owner, or an admin can replace it.");
+                }
             }
         }
-        return data;
+
+        ParseResponseData data = aiEngineClient.parseSyllabus(file, courseName, languageHint);
+        Long resolvedCourseId = courseId;
+        if (resultStore != null) {
+            resolvedCourseId = resultStore.saveAndResolveCourseId(courseId, courseName, data);
+        }
+        boolean fileStored = false;
+        if (file != null && !file.isEmpty()) {
+            if (resolvedCourseId == null) {
+                log.error("Failed to persist syllabus file bytes for file '{}': no courseId resolved after parsing", originalName);
+            } else if (file.getSize() > MAX_STORED_FILE_BYTES) {
+                log.error("Failed to persist syllabus file bytes for course {} file '{}': file size {} exceeds max {} bytes",
+                        resolvedCourseId, originalName, file.getSize(), MAX_STORED_FILE_BYTES);
+            } else {
+                try {
+                    SyllabusFile sf = syllabusFileRepository
+                            .findByCourseIdAndFileNameIgnoreCase(resolvedCourseId, originalName)
+                            .orElseGet(SyllabusFile::new);
+                    sf.setCourseId(resolvedCourseId);
+                    sf.setFileName(originalName);
+                    sf.setContentType(file.getContentType() != null ? file.getContentType() : "application/pdf");
+                    sf.setContent(file.getBytes());
+                    if (uploaderId != null) {
+                        sf.setUploadedById(uploaderId);
+                    }
+                    sf.setUploadedAt(LocalDateTime.now());
+                    syllabusFileRepository.save(sf);
+                    fileStored = true;
+                } catch (Exception ex) {
+                    log.error("Failed to persist syllabus file bytes for course {} file '{}': {}",
+                            resolvedCourseId, originalName, ex.getMessage(), ex);
+                }
+            }
+        }
+        return data != null ? data.withFileStored(fileStored) : null;
     }
 }

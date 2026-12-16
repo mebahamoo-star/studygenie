@@ -271,15 +271,21 @@ function Onboarding() {
         } catch {}
       }
 
-      if (finalUni?.id && !String(finalUni.id).startsWith("uni-")) {
-        await browseService.setMyUniversity(finalUni.id).catch(() => {});
-      }
-
       let finalCol = selectedCol;
       if (selectedCol && String(selectedCol.id).startsWith("col-") && finalUni?.id && !String(finalUni.id).startsWith("uni-")) {
         try {
           finalCol = await browseService.createCollege(finalUni.id, selectedCol.name);
         } catch {}
+      }
+
+      if (finalUni?.id && !String(finalUni.id).startsWith("uni-")) {
+        await browseService
+          .setMyAcademic(
+            finalUni.id,
+            finalCol?.id && !String(finalCol.id).startsWith("col-") ? finalCol.id : undefined,
+            selectedMajor || undefined,
+          )
+          .catch(() => browseService.setMyUniversity(finalUni!.id!).catch(() => {}));
       }
 
       const selectedCoursesData = courseList.filter((c) => picked.includes(String(c.id)));

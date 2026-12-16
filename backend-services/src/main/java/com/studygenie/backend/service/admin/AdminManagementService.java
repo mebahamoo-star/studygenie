@@ -22,6 +22,7 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,7 @@ public class AdminManagementService {
     private final CollegeRepository collegeRepository;
     private final UniversityRepository universityRepository;
     private final SyllabusRepository syllabusRepository;
+    private final SyllabusFileRepository syllabusFileRepository;
     private final TopicRepository topicRepository;
     private final StudyPlanRepository studyPlanRepository;
     private final PlanTaskRepository planTaskRepository;
@@ -80,11 +82,42 @@ public class AdminManagementService {
             AdminAuditService auditService,
             AuthService authService,
             RefreshTokenStore refreshTokenStore) {
+        this(studentRepository, courseRepository, collegeRepository, universityRepository,
+                syllabusRepository, null, topicRepository, studyPlanRepository, planTaskRepository,
+                examRepository, courseReportRepository, chatReportRepository, genieWrongAnswerReportRepository,
+                chatMessageRepository, chatMuteRepository, courseService, courseChatService,
+                accountGuardService, auditService, authService, refreshTokenStore);
+    }
+
+    @Autowired
+    public AdminManagementService(
+            StudentRepository studentRepository,
+            CourseRepository courseRepository,
+            CollegeRepository collegeRepository,
+            UniversityRepository universityRepository,
+            SyllabusRepository syllabusRepository,
+            SyllabusFileRepository syllabusFileRepository,
+            TopicRepository topicRepository,
+            StudyPlanRepository studyPlanRepository,
+            PlanTaskRepository planTaskRepository,
+            ExamRepository examRepository,
+            CourseReportRepository courseReportRepository,
+            ChatReportRepository chatReportRepository,
+            GenieWrongAnswerReportRepository genieWrongAnswerReportRepository,
+            ChatMessageRepository chatMessageRepository,
+            ChatMuteRepository chatMuteRepository,
+            CourseService courseService,
+            CourseChatService courseChatService,
+            AdminAccountGuardService accountGuardService,
+            AdminAuditService auditService,
+            AuthService authService,
+            RefreshTokenStore refreshTokenStore) {
         this.studentRepository = studentRepository;
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
         this.universityRepository = universityRepository;
         this.syllabusRepository = syllabusRepository;
+        this.syllabusFileRepository = syllabusFileRepository;
         this.topicRepository = topicRepository;
         this.studyPlanRepository = studyPlanRepository;
         this.planTaskRepository = planTaskRepository;
@@ -1047,6 +1080,25 @@ public class AdminManagementService {
                     }
                 }
                 target.setStatus(CourseStatus.READY);
+            }
+        }
+
+        // 2b. Move SyllabusFile blobs from source -> target (skipping duplicate filenames)
+        if (syllabusFileRepository != null) {
+            List<SyllabusFile> sourceFiles = syllabusFileRepository.findByCourseId(sourceCourseId);
+            if (sourceFiles != null && !sourceFiles.isEmpty()) {
+                for (SyllabusFile sf : sourceFiles) {
+                    if (sf.getFileName() == null || sf.getFileName().isBlank()) continue;
+                    boolean existsInTarget = syllabusFileRepository
+                            .findByCourseIdAndFileNameIgnoreCase(targetCourseId, sf.getFileName().trim())
+                            .isPresent();
+                    if (!existsInTarget) {
+                        sf.setCourseId(targetCourseId);
+                        syllabusFileRepository.save(sf);
+                    } else {
+                        syllabusFileRepository.delete(sf);
+                    }
+                }
             }
         }
 

@@ -43,11 +43,15 @@ import {
 import { daysUntil, deleteExam, type Exam } from "@/lib/exam";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 
-function getUrgency(rawDays: number): "past" | "red" | "orange" | "purple" {
+export function getExamUrgency(rawDays: number): "past" | "red" | "orange" | "purple" {
   if (rawDays < 0) return "past";
-  if (rawDays < 7) return "red";
-  if (rawDays <= 13) return "orange";
+  if (rawDays < 3) return "red";
+  if (rawDays < 7) return "orange";
   return "purple";
+}
+
+function getUrgency(rawDays: number): "past" | "red" | "orange" | "purple" {
+  return getExamUrgency(rawDays);
 }
 
 function getReminderMessage(rawDays: number): string {
@@ -579,5 +583,142 @@ export function ExamHub({
         </div>
       </div>
     </Card>
+  );
+}
+
+export function UpcomingExamsCard({
+  exams,
+  onRemove,
+  resolveCourseName,
+}: {
+  exams: Exam[];
+  onRemove?: () => void;
+  resolveCourseName?: (nameOrCode: string) => string;
+}) {
+  const [allOpen, setAllOpen] = useState(false);
+
+  const displayName = (course: string) =>
+    resolveCourseName ? resolveCourseName(course) : course;
+
+  const { groupedTop3, totalCount } = useMemo(() => {
+    const upcoming = exams
+      .filter((ex) => ex.date && daysUntil(ex.date) >= 0)
+      .sort((a, b) => daysUntil(a.date) - daysUntil(b.date));
+
+    const map = new Map<string, { courseName: string; nearest: Exam; items: Exam[] }>();
+    for (const ex of upcoming) {
+      const name = displayName(ex.course);
+      const key = name.trim().toLowerCase();
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { courseName: name, nearest: ex, items: [ex] });
+      } else {
+        existing.items.push(ex);
+      }
+    }
+
+    const groups = Array.from(map.values()).sort(
+      (a, b) => daysUntil(a.nearest.date) - daysUntil(b.nearest.date),
+    );
+    return {
+      groupedTop3: groups.slice(0, 3),
+      totalCount: exams.length,
+    };
+  }, [exams, resolveCourseName]);
+
+  return (
+    <>
+      <Card className="min-w-0 max-w-full p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calendar className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="font-display text-base font-bold truncate">Upcoming exams</h2>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button variant="ghost" size="sm" asChild className="h-7 px-2 text-xs font-semibold text-primary">
+              <Link to="/exam-checkin">
+                <Plus className="mr-1 h-3 w-3" /> Add
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 text-xs font-semibold rounded-lg"
+              onClick={() => setAllOpen(true)}
+            >
+              View all ({totalCount})
+            </Button>
+          </div>
+        </div>
+
+        {groupedTop3.length === 0 ? (
+          <div className="rounded-xl border border-dashed py-5 px-3 text-center text-xs text-muted-foreground">
+            No upcoming exams scheduled.{" "}
+            <Link to="/exam-checkin" className="font-semibold text-primary hover:underline">
+              Add Exam
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-2" data-testid="upcoming-exams-grouped">
+            {groupedTop3.map((g) => {
+              const rawDays = daysUntil(g.nearest.date);
+              const urgency = getExamUrgency(rawDays);
+              const badgeClasses =
+                urgency === "red"
+                  ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  : urgency === "orange"
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    : "border-primary/30 bg-primary/10 text-primary";
+              const dayText =
+                rawDays === 0 ? "Today" : rawDays === 1 ? "Tomorrow" : `${rawDays}d left`;
+
+              return (
+                <div
+                  key={g.courseName}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-card px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-foreground">
+                      {g.courseName}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                      {g.items.map((item, idx) => (
+                        <span key={item.id ?? `${item.type}-${idx}`} className="rounded bg-muted px-1.5 py-0.5 font-medium">
+                          {item.type || "Exam"}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <span
+                    data-urgency={urgency}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums",
+                      badgeClasses,
+                    )}
+                  >
+                    {dayText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Dialog open={allOpen} onOpenChange={setAllOpen}>
+        <DialogContent className="w-[min(860px,95vw)] max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>All Exams</DialogTitle>
+            <DialogDescription>Upcoming and passed exams across your courses.</DialogDescription>
+          </DialogHeader>
+          <ExamsSection
+            exams={exams}
+            {...(resolveCourseName ? { resolveCourseName } : {})}
+            {...(onRemove ? { onRemove } : {})}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

@@ -25,4 +25,17 @@ public interface CourseRepository extends JpaRepository<Course, Long>, JpaSpecif
               AND c.deletedAt IS NULL
             """)
     List<Course> findActiveByUniversityId(@Param("universityId") Long universityId);
+
+    @Query("""
+            SELECT c FROM Course c
+            JOIN FETCH c.college col
+            WHERE col.university.id = :universityId
+              AND col.id = :collegeId
+              AND c.deletedAt IS NULL
+              AND c.archivedAt IS NULL
+            """)
+    List<Course> findActiveByUniversityAndCollegeId(
+            @Param("universityId") Long universityId,
+            @Param("collegeId") Long collegeId
+    );
 }

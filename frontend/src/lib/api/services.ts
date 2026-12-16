@@ -243,10 +243,28 @@ export const browseService = {
     return res.data!;
   },
 
-  async setMyUniversity(universityId: number | string): Promise<void> {
+  async setMyUniversity(universityId: number | string, collegeId?: number | string): Promise<void> {
     await fetchApi("/api/auth/me/university", {
       method: "PUT",
-      body: JSON.stringify({ universityId: Number(universityId) }),
+      body: JSON.stringify({
+        universityId: Number(universityId),
+        collegeId: collegeId ? Number(collegeId) : undefined,
+      }),
+    });
+  },
+
+  async setMyAcademic(
+    universityId?: number | string | null,
+    collegeId?: number | string | null,
+    department?: string | null,
+  ): Promise<void> {
+    await fetchApi("/api/auth/me/academic", {
+      method: "PUT",
+      body: JSON.stringify({
+        universityId: universityId ? Number(universityId) : undefined,
+        collegeId: collegeId ? Number(collegeId) : undefined,
+        department: department || undefined,
+      }),
     });
   },
 
@@ -602,6 +620,13 @@ export const browseService = {
     return `${getApiBaseUrl()}/api/v1/courses/${courseId}/files/${encodeURIComponent(fileName || "syllabus.pdf")}`;
   },
 
+  async deleteSyllabusFile(courseId: number | string, fileName: string): Promise<void> {
+    await fetchApi<void>(
+      `/api/v1/courses/${courseId}/files/${encodeURIComponent(fileName || "syllabus.pdf")}`,
+      { method: "DELETE" },
+    );
+  },
+
   async createCourse(
     collegeId: number | string,
     name: string,
@@ -818,6 +843,7 @@ export const browseService = {
       examType?: string | undefined;
       clientToday?: string | undefined;
       autoDailyTime?: boolean | undefined;
+      joinOnly?: boolean | undefined;
     },
   ): Promise<PlanResponseData> {
     const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/join`, {
@@ -833,9 +859,15 @@ export const browseService = {
         exam_type: params.examType,
         client_today: params.clientToday,
         auto_daily_time: params.autoDailyTime,
+        join_only: params.joinOnly,
       }),
     });
 
+    return res.data!;
+  },
+
+  async getCoursePreview(courseId: number | string): Promise<CoursePreview> {
+    const res = await fetchApi<CoursePreview>(`/api/v1/courses/${courseId}/preview`);
     return res.data!;
   },
 
@@ -1140,6 +1172,48 @@ export interface RemoteExam {
   course_id?: number;
 }
 
+export interface ChallengeExamItem {
+  id: number;
+  examType: string;
+  examDate: string;
+  professor?: string | null;
+}
+
+export interface ChallengeRecentJoiner {
+  id: number;
+  displayName: string;
+  avatarUrl?: string | null;
+}
+
+export interface ChallengeActivity {
+  joinedCount: number;
+  recentJoiners: ChallengeRecentJoiner[];
+  activeLast24hCount: number;
+  averageProgressPercent?: number | null;
+}
+
+export interface CoursePreview {
+  id: number;
+  name: string;
+  collegeId?: number | null;
+  collegeName?: string | null;
+  status: string;
+  chapterCount: number;
+  topicCount: number;
+  estimatedReviewHours: number;
+  joinedCount: number;
+  uploaderId?: number | null;
+  uploaderName?: string | null;
+  topicTitles: string[];
+  sampleTopic?: {
+    id: number;
+    title: string;
+    keyPoints: string[];
+  } | null;
+  exams: ChallengeExamItem[];
+  isMember: boolean;
+}
+
 export interface CommunityChallenge {
   id?: number | null;
   courseId?: number | null;
@@ -1150,11 +1224,16 @@ export interface CommunityChallenge {
   uploaderId?: number | null;
   uploaderName?: string;
   universityName?: string;
+  collegeId?: number | null;
   collegeName?: string;
   hasSyllabus?: boolean;
   chaptersCount?: number;
+  topicsCount?: number;
+  estimatedReviewHours?: number;
   peerCount?: number;
   isJoined?: boolean;
+  exams?: ChallengeExamItem[];
+  activity?: ChallengeActivity | null;
 }
 
 export const examService = {
@@ -1180,15 +1259,41 @@ export const examService = {
         courseName: item.course_name || item.courseName || item.course,
         examType: item.exam_type || item.examType || item.type || "Midterm Exam",
         examDate: item.exam_date || item.examDate || item.date,
-        professor: item.professor || "Faculty",
+        professor: item.professor || undefined,
         uploaderId: item.uploader_id ?? item.uploaderId ?? null,
         uploaderName: item.uploader_name || item.uploaderName || "Classmate",
         universityName: item.university_name || item.universityName,
+        collegeId: item.college_id ?? item.collegeId ?? null,
         collegeName: item.college_name || item.collegeName,
         hasSyllabus: item.has_syllabus ?? item.hasSyllabus ?? false,
-        chaptersCount: item.chapters_count || item.chaptersCount || 0,
-        peerCount: item.peer_count || item.peerCount || 1,
+        chaptersCount: item.chapters_count ?? item.chaptersCount ?? 0,
+        topicsCount: item.topics_count ?? item.topicsCount ?? item.chapters_count ?? item.chaptersCount ?? 0,
+        estimatedReviewHours: item.estimated_review_hours ?? item.estimatedReviewHours ?? 0,
+        peerCount: item.peer_count ?? item.peerCount ?? 1,
         isJoined: item.is_joined ?? item.isJoined ?? false,
+        exams: Array.isArray(item.exams)
+          ? item.exams.map((ex: any) => ({
+              id: ex.id,
+              examType: ex.exam_type || ex.examType || "Exam",
+              examDate: ex.exam_date || ex.examDate,
+              professor: ex.professor ?? null,
+            }))
+          : [],
+        activity: item.activity
+          ? {
+              joinedCount: item.activity.joined_count ?? item.activity.joinedCount ?? 1,
+              recentJoiners: Array.isArray(item.activity.recent_joiners ?? item.activity.recentJoiners)
+                ? (item.activity.recent_joiners ?? item.activity.recentJoiners).map((rj: any) => ({
+                    id: rj.id,
+                    displayName: rj.display_name || rj.displayName || "Classmate",
+                    avatarUrl: rj.avatar_url ?? rj.avatarUrl ?? null,
+                  }))
+                : [],
+              activeLast24hCount: item.activity.active_last_24h_count ?? item.activity.activeLast24hCount ?? 0,
+              averageProgressPercent:
+                item.activity.average_progress_percent ?? item.activity.averageProgressPercent ?? null,
+            }
+          : null,
       }));
     } catch (err: any) {
       console.error("Failed to fetch community challenges", {

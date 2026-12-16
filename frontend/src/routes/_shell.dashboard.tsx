@@ -17,7 +17,7 @@ import {
   Calendar,
 
   Check,
-
+  ChevronDown,
   ChevronLeft,
 
   ChevronRight,
@@ -55,7 +55,7 @@ import { toast } from "sonner";
 import { daysUntil, fetchAndSyncExams, loadExamsForUser, saveExam, type Exam } from "@/lib/exam";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
 
-import { ExamsSection } from "@/components/ExamHub";
+import { ExamsSection, UpcomingExamsCard } from "@/components/ExamHub";
 
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 
@@ -88,6 +88,9 @@ import { cn } from "@/lib/utils";
 
 import { ReportCourseDialog } from "@/components/ReportCourseDialog";
 import { UserHoverLink } from "@/components/UserHoverLink";
+import { ClassmateChallengesSection } from "@/components/challenges/ClassmateChallengesSection";
+import { ChallengeTeaserCard } from "@/components/challenges/ChallengeTeaserCard";
+import type { ChallengeJoinSubmit } from "@/components/challenges/ChallengeJoinDialog";
 
 
 
@@ -482,6 +485,68 @@ function Dashboard() {
   };
 
 
+
+  const handleJoinChallengeWithOptions = async (ch: CommunityChallenge, params: ChallengeJoinSubmit) => {
+    const courseId = ch.courseId;
+    if (!courseId) return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    try {
+      const planRes = await browseService.joinCourse(courseId, {
+        examDate: params.examDate,
+        dailyHours: params.dailyHours,
+        mode: params.mode,
+        examType: params.examType,
+        autoDailyTime: params.autoDailyTime,
+        clientToday: todayStr,
+        joinOnly: params.joinOnly,
+      });
+
+      const nextCourse: Course = {
+        id: courseId,
+        name: ch.courseName,
+        code: `C-${courseId}`,
+        status: "ready",
+        topics: [],
+      };
+      const updatedCourses = [...enrolledCourses.filter((c) => String(c.id) !== String(courseId)), nextCourse];
+      setEnrolledCourses(updatedCourses);
+      saveUserCourses(updatedCourses);
+
+      const newExam: Exam = {
+        course: ch.courseName,
+        courseId: Number(courseId),
+        type: params.examType,
+        date: params.examDate,
+        professor: ch.professor,
+        uploaderName: ch.uploaderName,
+      };
+      saveExam(newExam);
+      const nextExams = loadExams();
+      setExams(nextExams);
+
+      if (!params.joinOnly && planRes?.tasks?.length) {
+        const prefix = getUserStoragePrefix();
+        localStorage.setItem(`sg-${prefix}-plan-${courseId}`, JSON.stringify(planRes));
+        saveActivePlan(planRes);
+      }
+
+      setChallenges((prev) => prev.filter((item) => String(item.courseId) !== String(courseId)));
+
+      toast.success(
+        params.joinOnly
+          ? `Joined ${ch.courseName}! You can generate a plan anytime.`
+          : `Joined ${ch.courseName} and generated your study plan!`,
+      );
+
+      if (!params.joinOnly) {
+        nav({ to: "/plan" });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not join challenge. Please try again.");
+      throw err;
+    }
+  };
 
   const handleJoinChallenge = async (ch: CommunityChallenge) => {
 
@@ -1847,6 +1912,7 @@ function Dashboard() {
     if (codeMatch) {
       const byNumericId = enrolledCourses.find((c) => String(c.id) === codeMatch[1]);
       if (byNumericId?.name) return byNumericId.name;
+      return "Course";
     }
     return trimmed;
   };
@@ -1907,11 +1973,39 @@ function Dashboard() {
     } as any);
   };
 
+  const [showAllTasks, setShowAllTasks] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
+
+  const todayTasks = getTasksForDate(todayStr);
+  const todayDoneList = doneMap[todayStr] ?? done;
+  const nextUpTask = todayTasks.find((t) => !todayDoneList.includes(t.id)) ?? null;
+
+  const nearestUpcomingExam = exams
+    .filter((e) => e.date && daysUntil(e.date) >= 0)
+    .sort((a, b) => daysUntil(a.date) - daysUntil(b.date))[0];
+  const nearestExamDays = nearestUpcomingExam ? daysUntil(nearestUpcomingExam.date) : null;
+
+  const contextualGenieLine =
+    nearestExamDays === 0 && nearestUpcomingExam
+      ? `${resolveCourseDisplayName(nearestUpcomingExam.course)} exam is today — stay focused!`
+      : nearestExamDays === 1 && nearestUpcomingExam
+        ? `${resolveCourseDisplayName(nearestUpcomingExam.course)} exam is tomorrow.`
+        : todayStats.total > 0 && todayStats.completed === todayStats.total
+          ? "All of today's tasks are complete!"
+          : todayStats.total > 0
+            ? `${todayStats.total - todayStats.completed} ${todayStats.total - todayStats.completed === 1 ? "task" : "tasks"} left today.`
+            : line;
+
+  const unfinishedTasks = activeChecklistTasks.filter((t) => !activeChecklistDone.includes(t.id));
+  const completedTasks = activeChecklistTasks.filter((t) => activeChecklistDone.includes(t.id));
+  const visibleUnfinishedTasks = showAllTasks ? unfinishedTasks : unfinishedTasks.slice(0, 3);
+
   return (
-    <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-3">
-      {/* 1. Compact Welcome Header */}
-      <Card className="lg:col-span-3 min-w-0 max-w-full p-4 sm:p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-12 pb-24 sm:pb-12">
+      {/* 1. Merged Welcome + Next Up Card */}
+      <Card className="lg:col-span-12 min-w-0 max-w-full p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
             <Genie pose={pose} className="h-14 w-14 sm:h-16 sm:w-16 shrink-0" />
             <div className="min-w-0 flex-1">
@@ -1922,38 +2016,60 @@ function Dashboard() {
                 Welcome back, {firstName}
               </h1>
               <p className="mt-0.5 text-xs sm:text-sm text-muted-foreground line-clamp-1">
-                {line}
+                {contextualGenieLine}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end">
-            <div className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground">
-              <Check className="h-3.5 w-3.5 text-primary" />
-              <span>
-                {todayStats.total} {todayStats.total === 1 ? "task" : "tasks"} today
-              </span>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-muted/35 px-3 py-2">
+              <ProgressRing value={todayStats.percent} size={38} stroke={4}>
+                <span className="text-[10px] font-bold tabular-nums">{todayStats.percent}%</span>
+              </ProgressRing>
+              <div className="text-xs">
+                <div className="font-bold text-foreground tabular-nums">
+                  {todayStats.completed}/{todayStats.total} tasks
+                </div>
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {formatMinutes(todayStats.completedMinutes)} / {formatMinutes(todayStats.totalMinutes)}
+                </div>
+              </div>
             </div>
-            <div className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-semibold text-foreground">
-              <Clock className="h-3.5 w-3.5 text-primary" />
-              <span>{formatMinutes(todayStats.totalMinutes)} study time</span>
-            </div>
+
+            {nextUpTask ? (
+              <div
+                data-testid="next-up-card"
+                className="flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-3.5 py-2"
+              >
+                <div className="min-w-0 max-w-[200px]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                    Next up
+                  </div>
+                  <div className="truncate text-xs font-bold text-foreground">
+                    {nextUpTask.label}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                    {nextUpTask.min}m
+                  </div>
+                </div>
+                <Button variant="magic" size="sm" asChild className="shrink-0 gap-1.5 rounded-xl font-bold">
+                  <Link to="/pomodoro">
+                    <Play className="h-3.5 w-3.5" /> Start
+                  </Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-border/70 bg-muted/35 px-3 py-2 text-xs font-semibold text-muted-foreground">
+                <Check className="h-4 w-4 text-emerald-500" />
+                <span>{todayStats.total > 0 ? "All caught up for today" : "No tasks scheduled today"}</span>
+              </div>
+            )}
           </div>
         </div>
       </Card>
 
-      {/* 2. Exams Section (Upcoming / Passed tabs + horizontal cards) */}
-      <ExamsSection
-        exams={exams}
-        resolveCourseName={(c) => resolveCourseDisplayName(c)}
-        onRemove={async () => {
-          const fresh = await fetchAndSyncExams();
-          setExams(fresh);
-        }}
-      />
-
       {!hasMaterials && (
-        <Card className="lg:col-span-3 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent p-5 shadow-soft">
+        <Card className="lg:col-span-12 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent p-5 shadow-soft">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
@@ -1982,21 +2098,16 @@ function Dashboard() {
         </Card>
       )}
 
-      {/* 3. Full-width "My Study Plan" Card (merges Today's Checklist + This Week) */}
-      <Card className="lg:col-span-3 min-w-0 max-w-full">
+      {/* 2. Left Column (~65%): My Study Plan */}
+      <Card className="lg:col-span-8 min-w-0 max-w-full">
         {/* Card Header */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-xl font-semibold">My Study Plan</h2>
               <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-bold border border-primary/20">
                 {selectedDayInfo.today ? "Today" : selectedDayInfo.formattedLabel}
               </span>
-              {selectedDayInfo.today && checklistDateLabel !== "Today" && (
-                <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                  Scheduled for {checklistDateLabel}
-                </span>
-              )}
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground truncate">
               {!hasMaterials
@@ -2033,20 +2144,20 @@ function Dashboard() {
           </div>
         </div>
 
-        {/* Top: Week Strip (Mon-Sun) with small completion ring per day */}
-        <div className="grid grid-cols-7 gap-1.5 sm:gap-2 min-w-0 max-w-full mb-4">
+        {/* Compact Week Strip */}
+        <div className="grid grid-cols-7 gap-1 sm:gap-1.5 min-w-0 max-w-full mb-4">
           {week.map((w) => {
             const isSelected = w.dateStr === selectedDateStr;
             const stats = getDayStats(w.dateStr, w.isPast);
             const ringValue = stats.total > 0 ? stats.percent : 0;
 
-  return (
+            return (
               <button
                 key={w.dateStr}
                 type="button"
                 onClick={() => setSelectedDateStr(w.dateStr)}
                 className={cn(
-                  "group relative flex flex-col items-center gap-1 rounded-xl py-2 px-1 transition-all cursor-pointer border text-center select-none",
+                  "group relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 px-1 transition-all cursor-pointer border text-center select-none",
                   isSelected
                     ? "border-primary bg-primary/15 text-primary shadow-soft ring-2 ring-primary/30 font-bold"
                     : w.today
@@ -2055,48 +2166,20 @@ function Dashboard() {
                 )}
                 title={`${w.formattedLabel}: ${stats.completed}/${stats.total} tasks completed`}
               >
-                <span className={cn("text-[10px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : "opacity-75")}>
+                <span className={cn("text-[9px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : "opacity-75")}>
                   {w.d}
                 </span>
-                <ProgressRing value={ringValue} size={30} stroke={3}>
-                  <span className="font-display text-[11px] font-bold leading-none tabular-nums">
+                <ProgressRing value={ringValue} size={26} stroke={2.5}>
+                  <span className="font-display text-[10px] font-bold leading-none tabular-nums">
                     {w.n}
                   </span>
                 </ProgressRing>
-                <span className="text-[10px] font-medium text-muted-foreground hidden sm:inline tabular-nums">
-                  {stats.total > 0 ? `${stats.completed}/${stats.total}` : "—"}
-                </span>
               </button>
             );
           })}
         </div>
 
-        {/* Single Progress Bar for selected day */}
-        {hasMaterials && activeChecklistTasks.length > 0 && (
-          <div className="mb-4 rounded-xl border border-border/60 bg-muted/30 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
-              <span className="font-semibold text-foreground">
-                {selectedDayStats.completed} of {selectedDayStats.total} tasks done
-              </span>
-              <span className="text-muted-foreground font-medium tabular-nums">
-                {formatMinutes(selectedDayStats.completedMinutes)} / {formatMinutes(selectedDayStats.totalMinutes)} ({selectedDayStats.percent}%)
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all duration-500",
-                  selectedDayStats.percent === 100 && selectedDayStats.total > 0
-                    ? "bg-emerald-500"
-                    : "bg-gradient-magic"
-                )}
-                style={{ width: `${selectedDayStats.percent}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Bottom: Selected Day Tasks */}
+        {/* Task List */}
         {!hasMaterials ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 py-10 px-6 text-center">
             <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
@@ -2118,82 +2201,128 @@ function Dashboard() {
             </Button>
           </div>
         ) : activeChecklistTasks.length > 0 ? (
-          <div className="space-y-2">
-            {activeChecklistTasks.map((task) => {
-              const isDone = activeChecklistDone.includes(task.id);
+          <div className="space-y-2.5">
+            {visibleUnfinishedTasks.map((task) => {
               const taskCourseName = resolveCourseDisplayName(task.course, task.courseId);
-
-  return (
+              const isExpanded = Boolean(expandedTaskIds[task.id]);
+              return (
                 <div
                   key={task.id}
-                  onClick={() => openTaskInReviewMode(task)}
-                  className={cn(
-                    "group flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 transition",
-                    isDone
-                      ? "border-transparent bg-muted/40 text-muted-foreground opacity-65"
-                      : "border-border/60 bg-card hover:border-primary/50 hover:shadow-soft"
-                  )}
+                  data-testid="unfinished-task-row"
+                  className="rounded-xl border border-border/60 bg-card transition hover:border-primary/50 hover:shadow-2xs"
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <button
-                      type="button"
-                      aria-label="Toggle task"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleTask(task.id, selectedDateStr);
-                      }}
-                      className={cn(
-                        "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
-                        isDone
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-                          : "border-muted-foreground/30 hover:border-primary"
-                      )}
-                    >
-                      {isDone && <Check className="h-3.5 w-3.5" />}
-                    </button>
-
-                    <div className="min-w-0">
-                      <div className={cn("text-sm font-semibold", isDone && "line-through")}>
+                  <div
+                    onClick={() => openTaskInReviewMode(task)}
+                    className="flex cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        aria-label={`Toggle task ${task.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleTask(task.id, selectedDateStr);
+                        }}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-muted-foreground/30 hover:border-primary transition"
+                      />
+                      <span className="truncate text-sm font-semibold text-foreground">
                         {task.label}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground/80">{taskCourseName}</span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1 tabular-nums">
-                          <Clock className="h-3 w-3" />
-                          {task.min}m
-                        </span>
-                        {task.description && (
-                          <>
-                            <span className="hidden sm:inline">•</span>
-                            <span className="hidden sm:inline line-clamp-1 max-w-[260px]">{task.description}</span>
-                          </>
-                        )}
-                      </div>
+                      </span>
+                      <span className="hidden sm:inline shrink-0 text-xs text-muted-foreground">
+                        · {taskCourseName}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs text-muted-foreground tabular-nums">{task.min}m</span>
+                      <span className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">
+                        {task.tag}
+                      </span>
+                      {task.description && (
+                        <button
+                          type="button"
+                          aria-label={`Details for ${task.label}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedTaskIds((prev) => ({ ...prev, [task.id]: !prev[task.id] }));
+                          }}
+                          className="rounded-md p-1 text-muted-foreground hover:bg-muted"
+                        >
+                          {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                      {selectedDayInfo.today && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          asChild
+                          className="h-7 w-7 p-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Link to="/pomodoro" title="Start focus session">
+                            <Play className="h-3.5 w-3.5 text-primary" />
+                          </Link>
+                        </Button>
+                      )}
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">
-                      {task.tag}
-                    </span>
-                    {selectedDayInfo.today && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        asChild
-                        className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <Link to="/pomodoro" title="Start focus session">
-                          <Play className="h-4 w-4 text-primary" />
-                        </Link>
-                      </Button>
-                    )}
-                  </div>
+                  {isExpanded && task.description && (
+                    <div className="border-t border-border/50 px-10 py-2 text-xs text-muted-foreground">
+                      {task.description}
+                    </div>
+                  )}
                 </div>
               );
             })}
+
+            {unfinishedTasks.length > 3 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full text-xs font-semibold text-primary"
+                onClick={() => setShowAllTasks((prev) => !prev)}
+              >
+                {showAllTasks ? "Show less" : `Show all ${unfinishedTasks.length}`}
+              </Button>
+            )}
+
+            {completedTasks.length > 0 && (
+              <div className="pt-2 border-t border-border/50">
+                <button
+                  type="button"
+                  onClick={() => setCompletedExpanded((prev) => !prev)}
+                  className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted/50"
+                >
+                  <span>Completed ({completedTasks.length})</span>
+                  {completedExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                </button>
+                {completedExpanded && (
+                  <div className="mt-2 space-y-1.5" data-testid="completed-tasks-group">
+                    {completedTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground opacity-75"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            aria-label={`Toggle task ${task.label}`}
+                            onClick={() => toggleTask(task.id, selectedDateStr)}
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-emerald-500 bg-emerald-500 text-white"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                          <span className="truncate line-through">{task.label}</span>
+                          <span className="hidden sm:inline shrink-0">· {resolveCourseDisplayName(task.course, task.courseId)}</span>
+                        </div>
+                        <span className="shrink-0 tabular-nums">{task.min}m</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed py-10 px-4 text-center text-muted-foreground">
@@ -2241,408 +2370,37 @@ function Dashboard() {
         )}
       </Card>
 
-
-
-      {/* SPACE DOWN THE DASHBOARD: CAMPUS EXAM CHALLENGES */}
-
-      <div className="lg:col-span-3 flex flex-col gap-4 mt-2 min-w-0 max-w-full">
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-
-          <div>
-
-            <div className="flex items-center gap-2">
-
-              <span className="flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary border border-primary/20">
-
-                <Flame className="h-3.5 w-3.5 text-primary" />
-
-                CAMPUS STUDY CHALLENGES
-
-              </span>
-
-              <span className="text-xs font-semibold text-muted-foreground">
-
-                Same College & Major
-
-              </span>
-
-            </div>
-
-            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-foreground">
-
-              Classmate Exam Challenges
-
-            </h2>
-
-            <p className="mt-0.5 text-xs text-muted-foreground max-w-2xl">
-
-              Exams and course syllabi uploaded by peers in {campusInfo.col || "your college"}. Join a challenge to instantly adopt their syllabus, day-by-day plan, active-recall flashcards, and quizzes.
-
-            </p>
-
-          </div>
-
-
-
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-
-            {campusInfo.uni && (
-
-              <span className="rounded-lg bg-muted px-2.5 py-1 font-medium text-foreground">
-
-                🏛️ {campusInfo.uni}
-
-              </span>
-
-            )}
-
-            {campusInfo.major && (
-
-              <span className="rounded-lg bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 font-bold">
-
-                🎓 {campusInfo.major}
-
-              </span>
-
-            )}
-
-          </div>
-
-        </div>
-
-
-
-        {loadingChallenges ? (
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-
-            {[1, 2, 3].map((i) => (
-
-              <div key={i} className="h-48 rounded-2xl border border-dashed bg-muted/20 animate-pulse" />
-
-            ))}
-
-          </div>
-
-        ) : challengesError ? (
-
-          <Card className="border-destructive/30 bg-destructive/5 p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="rounded-xl bg-destructive/10 p-2.5 text-destructive shrink-0">
-                  <AlertCircle className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-foreground">Could not load classmate challenges</p>
-                  <p className="text-xs text-muted-foreground">{challengesError}</p>
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-xl text-xs font-semibold shrink-0"
-                onClick={() => void loadChallenges(courses, exams)}
-              >
-                Retry
-              </Button>
-            </div>
-          </Card>
-
-        ) : challenges.length === 0 ? (
-
-          <Card className="border-dashed bg-card/60 p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="rounded-xl bg-primary/10 p-2.5 text-primary shrink-0">
-                  <GraduationCap className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-foreground">No classmate challenges yet in your catalog</p>
-                  <p className="text-xs text-muted-foreground">Upload a syllabus or add an exam to spark the first challenge for your peers.</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Button variant="outline" size="sm" asChild className="rounded-xl text-xs font-semibold">
-                  <Link to="/exam-checkin">
-                    <Plus className="mr-1 h-3.5 w-3.5" /> Add Exam
-                  </Link>
-                </Button>
-                <Button variant="magic" size="sm" asChild className="rounded-xl text-xs font-semibold">
-                  <Link to="/courses">
-                    <Upload className="mr-1 h-3.5 w-3.5" /> Upload Syllabus
-                  </Link>
-                </Button>
-              </div>
-            </div>
-          </Card>
-
-        ) : (
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0 max-w-full">
-
-            {challenges.map((ch) => {
-
-              const rawDays = daysUntil(ch.examDate);
-
-              const isPast = rawDays < 0;
-
-              const isToday = rawDays === 0;
-
-              const days = Math.abs(rawDays);
-
-              const urgencyStatus = isPast ? "past" : rawDays < 15 ? "red" : rawDays <= 30 ? "orange" : "green";
-
-              const badgeColor =
-
-                urgencyStatus === "past"
-
-                  ? "bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30"
-
-                  : urgencyStatus === "red"
-
-                    ? "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30"
-
-                    : urgencyStatus === "orange"
-
-                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
-
-                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
-
-
-
-  return (
-
-                <Card
-
-                  key={`${ch.courseId ?? ch.courseName}-${ch.examType}-${ch.id}`}
-
-                  className={cn(
-
-                    "group relative flex flex-col justify-between overflow-hidden p-5 transition hover:shadow-soft",
-
-                    ch.isJoined ? "border-emerald-500/30 bg-emerald-500/5" : "hover:border-primary/50"
-
-                  )}
-
-                >
-
-                  <div className="flex flex-col gap-2.5">
-
-                    <div className="flex items-center justify-between gap-2">
-
-                      <div className="flex items-center gap-1.5">
-
-                        <span className="rounded-lg bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary uppercase tracking-wide border border-primary/20">
-
-                          {ch.examType || "EXAM"}
-
-                        </span>
-
-                        <Button
-
-                          size="sm"
-
-                          variant="ghost"
-
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 rounded-md"
-
-                          onClick={(e) => {
-
-                            e.stopPropagation();
-
-                            setReportingCourse({ name: ch.courseName, id: ch.courseId });
-
-                            setReportDialogOpen(true);
-
-                          }}
-
-                          title="Report this course if syllabus or details are incorrect"
-
-                        >
-
-                          <Flag className="h-3 w-3" />
-
-                        </Button>
-
-                      </div>
-
-                      <span
-
-                        className={cn(
-
-                          "rounded-md border px-2 py-0.5 text-[11px] font-bold flex items-center gap-1",
-
-                          badgeColor
-
-                        )}
-
-                      >
-
-                        <Clock className="h-3 w-3" />
-
-                        {days > 0 && !isPast ? (
-                          <><CountingNumber number={days} fromNumber={0} className="tabular-nums" />d left</>
-                        ) : isToday ? (
-                          "Today"
-                        ) : (
-                          `${days}d ago (Ended)`
-                        )}
-
-                      </span>
-
-                    </div>
-
-
-
-                    <div>
-
-                      <h3 className="font-display text-lg font-bold text-foreground group-hover:text-primary transition line-clamp-1">
-
-                        {ch.courseName}
-
-                      </h3>
-
-                      <p className="text-xs text-muted-foreground font-medium mt-0.5">
-
-                        {ch.professor || "Faculty Member"}
-
-                      </p>
-
-                    </div>
-
-
-
-                    <div className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground mt-1">
-
-                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
-
-                        <BookOpen className="h-3.5 w-3.5 text-primary" />
-
-                        {!ch.hasSyllabus
-                          ? "Syllabus pending"
-                          : ch.chaptersCount > 0
-                            ? `${ch.chaptersCount} chapters uploaded from syllabus`
-                            : "Full peer syllabus ready"}
-
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-
-                        <Users className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-
-                        <span>
-                          Uploaded by{" "}
-                          <UserHoverLink
-                            userId={ch.uploaderId}
-                            name={ch.uploaderName || "Classmate"}
-                          />{" "}
-                          · {ch.peerCount === 1 ? "1 student studying" : `${ch.peerCount || 1} studying`}
-                        </span>
-
-                      </div>
-
-                    </div>
-
-                  </div>
-
-
-
-                  <div className="mt-4 pt-3 border-t border-border/50">
-
-                    {ch.isJoined ? (
-
-                      <div className="flex flex-col gap-2">
-
-                        <div className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-
-                          <Check className="h-3.5 w-3.5" />
-
-                          Joined the Challenge
-
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1">
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/plan">📅 Plan</Link>
-
-                          </Button>
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/flashcards">⚡ Cards</Link>
-
-                          </Button>
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/quiz">🎯 Quiz</Link>
-
-                          </Button>
-
-                        </div>
-
-                      </div>
-
-                    ) : (
-
-                      <Button
-
-                        variant="magic"
-
-                        className="w-full gap-2 font-bold shadow-soft"
-
-                        onClick={() => handleJoinChallenge(ch)}
-
-                        disabled={!ch.hasSyllabus || joiningCourse === ch.courseName}
-
-                      >
-
-                        {!ch.hasSyllabus ? (
-
-                          <>Syllabus pending</>
-
-                        ) : joiningCourse === ch.courseName ? (
-
-                          <>
-
-                            <LoaderCircle className="h-4 w-4 animate-spin" />
-
-                            Adopting Syllabus & Plan...
-
-                          </>
-
-                        ) : (
-
-                          <>
-
-                            <Flame className="h-4 w-4" />
-
-                            Joined the Challenge
-
-                          </>
-
-                        )}
-
-                      </Button>
-
-                    )}
-
-                  </div>
-
-                </Card>
-
-              );
-
-            })}
-
-          </div>
-
-        )}
-
+      {/* 3. Right Column (~35%): Upcoming Exams & Classmate Challenges Teaser */}
+      <div className="lg:col-span-4 space-y-4 min-w-0 max-w-full">
+        <UpcomingExamsCard
+          exams={exams}
+          resolveCourseName={(c) => resolveCourseDisplayName(c)}
+          onRemove={async () => {
+            const fresh = await fetchAndSyncExams();
+            setExams(fresh);
+          }}
+        />
+
+        <ChallengeTeaserCard
+          challenges={challenges}
+          loading={loadingChallenges}
+          error={challengesError}
+          onRetry={() => void loadChallenges(enrolledCourses, exams)}
+          onJoinSubmit={handleJoinChallengeWithOptions}
+        />
       </div>
+
+      {/* Mobile sticky bottom Start button */}
+      {nextUpTask && (
+        <div className="sm:hidden fixed bottom-4 left-4 right-20 z-30">
+          <Button variant="magic" asChild className="w-full gap-2 rounded-2xl shadow-lg font-bold">
+            <Link to="/pomodoro">
+              <Play className="h-4 w-4" />
+              Start: {nextUpTask.label}
+            </Link>
+          </Button>
+        </div>
+      )}
 
 
 

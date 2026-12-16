@@ -209,14 +209,29 @@ public class CourseController {
 
 
 
-    @Operation(summary = "Get topics for a course")
+    @Operation(summary = "Get preview metadata and topic titles for a course")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/courses/{courseId}/preview")
+    public ResponseEntity<ApiResponse<CourseService.CoursePreviewDto>> getCoursePreview(
+            @PathVariable Long courseId,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Course preview fetched successfully",
+                courseService.getCoursePreview(courseId, userId, isAdmin(userDetails))));
+    }
 
+    @Operation(summary = "Get topics for a course (full content for members; titles-only when preview=true for same university)")
+    @SecurityRequirement(name = "bearerAuth")
     @GetMapping("/courses/{courseId}/topics")
-
-    public ResponseEntity<ApiResponse<List<TopicDto>>> getCourseTopics(@PathVariable Long courseId) {
-
-        return ResponseEntity.ok(ApiResponse.ok("Course topics fetched successfully", courseService.getCourseTopics(courseId)));
-
+    public ResponseEntity<ApiResponse<List<TopicDto>>> getCourseTopics(
+            @PathVariable Long courseId,
+            @RequestParam(value = "preview", defaultValue = "false") boolean preview,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Course topics fetched successfully",
+                courseService.getCourseTopics(courseId, userId, isAdmin(userDetails), preview)));
     }
 
     @Operation(summary = "Get completed reading topic IDs for current user in a course")
@@ -258,11 +273,14 @@ public class CourseController {
     }
 
     @Operation(summary = "Serve stored syllabus/chapter PDF file for a course")
+    @SecurityRequirement(name = "bearerAuth")
     @GetMapping("/courses/{courseId}/files/{fileName}")
     public ResponseEntity<byte[]> getSyllabusFile(
             @PathVariable Long courseId,
-            @PathVariable String fileName) {
-        var file = courseService.getSyllabusFile(courseId, fileName);
+            @PathVariable String fileName,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        var file = courseService.getSyllabusFile(courseId, fileName, userId, isAdmin(userDetails));
         String contentType = file.getContentType() != null && !file.getContentType().isBlank()
                 ? file.getContentType()
                 : "application/pdf";
@@ -270,6 +288,18 @@ public class CourseController {
                 .header("Content-Type", contentType)
                 .header("Content-Disposition", "inline; filename=\"" + file.getFileName().replace("\"", "") + "\"")
                 .body(file.getContent());
+    }
+
+    @Operation(summary = "Delete a stored syllabus/chapter file for a course (owner or admin only)")
+    @SecurityRequirement(name = "bearerAuth")
+    @DeleteMapping("/courses/{courseId}/files/{fileName}")
+    public ResponseEntity<ApiResponse<Void>> deleteSyllabusFile(
+            @PathVariable Long courseId,
+            @PathVariable String fileName,
+            @AuthenticationPrincipal com.studygenie.backend.security.AuthenticatedUser userDetails) {
+        Long userId = requireUserId(userDetails);
+        courseService.deleteSyllabusFile(courseId, fileName, userId, isAdmin(userDetails));
+        return ResponseEntity.ok(ApiResponse.ok("Syllabus file deleted successfully", null));
     }
 
 
@@ -526,12 +556,12 @@ public class CourseController {
 
 
 
-        Long userId = requireUserId(userDetails); 
-
-        
-
+        Long userId = requireUserId(userDetails);
+        if (Boolean.TRUE.equals(body.joinOnly())) {
+            PlanResponseData data = courseService.joinCourseOnly(courseId, userId, examDate, body.examType(), body.clientToday());
+            return ResponseEntity.ok(ApiResponse.ok("Joined course successfully", data));
+        }
         PlanResponseData data = courseService.joinChallenge(courseId, userId, examDate, dailyHours, mode, body.selectedTopicIds(), body.restWeekdays(), body.weekdayHours(), body.examType(), body.autoDailyTime(), body.clientToday());
-
         return ResponseEntity.ok(ApiResponse.ok("Study plan generated successfully", data));
 
     }

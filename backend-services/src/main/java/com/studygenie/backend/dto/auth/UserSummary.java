@@ -14,15 +14,22 @@ public record UserSummary(
         String universityName,
         Instant fullNameUpdatedAt,
         String timezone,
-        String college
+        String college,
+        Long collegeId,
+        String department,
+        boolean showInCommunityLists
 ) {
     public UserSummary {
         role = (role != null && !role.isBlank()) ? role : "STUDENT";
         status = (status != null && !status.isBlank()) ? status : "ACTIVE";
     }
 
+    public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl, Instant avatarUpdatedAt, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone, String college) {
+        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, universityId, universityName, fullNameUpdatedAt, timezone, college, null, null, true);
+    }
+
     public UserSummary(Long id, String fullName, String email, String role, String status, String avatarUrl, Instant avatarUpdatedAt, Long universityId, String universityName, Instant fullNameUpdatedAt, String timezone) {
-        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, universityId, universityName, fullNameUpdatedAt, timezone, null);
+        this(id, fullName, email, role, status, avatarUrl, avatarUpdatedAt, universityId, universityName, fullNameUpdatedAt, timezone, null, null, null, true);
     }
 
     public UserSummary(Long id, String fullName, String email) {

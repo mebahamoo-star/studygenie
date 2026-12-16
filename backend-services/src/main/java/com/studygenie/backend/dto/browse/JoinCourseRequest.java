@@ -35,29 +35,36 @@ public record JoinCourseRequest(
     String examType,
     @JsonProperty("auto_daily_time")
     @JsonAlias({"autoDailyTime", "auto_daily_time"})
-    Boolean autoDailyTime
+    Boolean autoDailyTime,
+    @JsonProperty("join_only")
+    @JsonAlias({"joinOnly", "join_only"})
+    Boolean joinOnly
 ) {
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode) {
-        this(examDate, dailyHours, mode, null, null, null, null, null, null, null, null);
+        this(examDate, dailyHours, mode, null, null, null, null, null, null, null, null, null);
     }
 
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds) {
-        this(examDate, dailyHours, mode, selectedTopicIds, null, null, null, null, null, null, null);
+        this(examDate, dailyHours, mode, selectedTopicIds, null, null, null, null, null, null, null, null);
     }
 
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> restWeekdays) {
-        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, null, null, null, null, null, null);
+        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, null, null, null, null, null, null, null);
     }
 
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> restWeekdays, Map<Integer, Double> weekdayHours) {
-        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, null, null, null, null, null);
+        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, null, null, null, null, null, null);
     }
 
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> restWeekdays, Map<Integer, Double> weekdayHours, Boolean clearWeekdayHours) {
-        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, clearWeekdayHours, null, null, null, null);
+        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, clearWeekdayHours, null, null, null, null, null);
     }
 
     public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> restWeekdays, Map<Integer, Double> weekdayHours, Boolean clearWeekdayHours, Boolean prioritizeHardTopics, LocalDate clientToday, String examType) {
-        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, clearWeekdayHours, prioritizeHardTopics, clientToday, examType, null);
+        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, clearWeekdayHours, prioritizeHardTopics, clientToday, examType, null, null);
+    }
+
+    public JoinCourseRequest(LocalDate examDate, Double dailyHours, String mode, List<Long> selectedTopicIds, List<Integer> restWeekdays, Map<Integer, Double> weekdayHours, Boolean clearWeekdayHours, Boolean prioritizeHardTopics, LocalDate clientToday, String examType, Boolean autoDailyTime) {
+        this(examDate, dailyHours, mode, selectedTopicIds, restWeekdays, weekdayHours, clearWeekdayHours, prioritizeHardTopics, clientToday, examType, autoDailyTime, null);
     }
 }
