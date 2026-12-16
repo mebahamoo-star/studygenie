@@ -35,6 +35,20 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { QuizIntro } from "./-quiz/QuizIntro";
+import {
+  GenerateQuizDialog,
+  MAX_QUIZ_QUESTIONS,
+  clampQuizQuestionCount,
+  formatChapterLabel,
+  formatQuizDifficultyLabel,
+  type GenerateQuizSubmitParams,
+  type QuizDifficulty,
+} from "./-quiz/GenerateQuizDialog";
+import {
+  formatQuizTypeLabel,
+  type QuizQuestionType,
+} from "./-quiz/QuizTypeSelector";
+import { groupTopicsIntoChapters } from "@/lib/chapter-utils";
 import { QuizCountdown } from "./-quiz/QuizCountdown";
 import { QuizTimer } from "./-quiz/QuizTimer";
 import { QuizResults } from "./-quiz/QuizResults";
@@ -105,7 +119,9 @@ interface AnswerSubmission {
 interface CourseQuizOption {
   kitId: string;
   label: string;
+  chapters?: string[] | undefined;
   language?: string | undefined;
+  difficulty?: QuizDifficulty | undefined;
   questions: QuestionItem[];
 }
 
@@ -125,6 +141,17 @@ function isRtlContent(text?: string, langHint?: string): boolean {
   return Boolean(text && /[\u0600-\u06FF]/.test(text));
 }
 
+function inferQuizTypeFromQuestions(qs: QuestionItem[]): QuizQuestionType {
+  if (qs.length === 0) return "MIXED";
+  const types = new Set(qs.map((q) => (q.type || "MCQ").toUpperCase()));
+  if (types.size > 1) return "MIXED";
+  const only = Array.from(types)[0];
+  if (only === "MCQ" || only === "TRUE_FALSE" || only === "SHORT_ANSWER") {
+    return only;
+  }
+  return "MIXED";
+}
+
 function readCachedCourseQuiz(courseId: string, courseName?: string): CourseQuizOption | null {
   if (!courseId) return null;
   try {
@@ -136,8 +163,13 @@ function readCachedCourseQuiz(courseId: string, courseName?: string): CourseQuiz
     return {
       kitId: parsed.kitId || `local-${courseId}`,
       label: parsed.chapterTitle || courseName || "Course Quiz",
+      chapters: Array.isArray(parsed.chapters) ? parsed.chapters : undefined,
       language: parsed.language,
-      questions: parsed.questions,
+      difficulty:
+        parsed.difficulty === "EASY" || parsed.difficulty === "MEDIUM" || parsed.difficulty === "HARD"
+          ? parsed.difficulty
+          : undefined,
+      questions: parsed.questions.slice(0, MAX_QUIZ_QUESTIONS),
     };
   } catch {
     return null;
@@ -149,7 +181,11 @@ function Quiz() {
   const prefersReduced = useReducedMotion();
   const { muted, toggleMute, play } = useSound();
   const [quizPhase, setQuizPhase] = useState<QuizPhase>("intro");
-  const [quizMode, setQuizMode] = useState<QuizMode>(readSavedMode);
+  const [generateDialogOpen, setGenerateDialogOpen] = useState<boolean>(false);
+  const autoOpenedForCourseRef = useRef<string | null>(null);
+  const [selectedQuizType, setSelectedQuizType] = useState<QuizQuestionType>("MIXED");
+  const [selectedDifficulty, setSelectedDifficulty] = useState<QuizDifficulty>("MEDIUM");
+  const [quizMode, setQuizMode] = useState<QuizMode | null>(null);
   const [timedDuration, setTimedDuration] = useState<TimedDuration>(readSavedDuration);
   const timedDurationRef = useRef<TimedDuration>(timedDuration);
   timedDurationRef.current = timedDuration;
@@ -212,9 +248,9 @@ function Quiz() {
     (
       loadedQuestions: QuestionItem[],
       retryWrong: boolean,
-      nextPhase: QuizPhase = "intro"
+      nextPhase?: QuizPhase
     ) => {
-      setQuestions(loadedQuestions);
+      setQuestions(loadedQuestions.slice(0, MAX_QUIZ_QUESTIONS));
       setIsRetryWrongMode(retryWrong);
       setI(0);
       setPick(null);
@@ -232,7 +268,9 @@ function Quiz() {
       setTimeLeft(timedDurationRef.current * 60);
       questionDurationsRef.current = [];
       questionStartRef.current = Date.now();
-      setQuizPhase(nextPhase);
+      if (nextPhase) {
+        setQuizPhase(nextPhase);
+      }
       isFinishingRef.current = false;
     },
     []
@@ -278,11 +316,12 @@ function Quiz() {
                 });
               });
               if (qs.length > 0 && sk.kitId) {
+                const cappedQs = qs.slice(0, MAX_QUIZ_QUESTIONS);
                 options.push({
                   kitId: sk.kitId,
                   label: titles.length > 0 ? titles.join(", ") : `${courseObj?.name || "Course"} Quiz #${idx + 1}`,
                   language: sk.language,
-                  questions: qs,
+                  questions: cappedQs,
                 });
               }
             });
@@ -305,7 +344,11 @@ function Quiz() {
                   kitId: parsed.kitId,
                   label: parsed.chapterTitle || courseObj?.name || "Course Quiz",
                   language: parsed.language,
-                  questions: qs.map(mapClientQuestion),
+                  difficulty:
+                    parsed.difficulty === "EASY" || parsed.difficulty === "MEDIUM" || parsed.difficulty === "HARD"
+                      ? parsed.difficulty
+                      : undefined,
+                  questions: qs.slice(0, MAX_QUIZ_QUESTIONS).map(mapClientQuestion),
                 });
               }
             } else if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
@@ -313,7 +356,11 @@ function Quiz() {
                 kitId: parsed.kitId || `local-${targetCourseId}`,
                 label: parsed.chapterTitle || courseObj?.name || "Course Quiz",
                 language: parsed.language,
-                questions: parsed.questions,
+                difficulty:
+                  parsed.difficulty === "EASY" || parsed.difficulty === "MEDIUM" || parsed.difficulty === "HARD"
+                    ? parsed.difficulty
+                    : undefined,
+                questions: parsed.questions.slice(0, MAX_QUIZ_QUESTIONS),
               });
             }
           }
@@ -343,7 +390,7 @@ function Quiz() {
                   localStorage.getItem(`sg-${prefix}-active-kit-lang`) ||
                   localStorage.getItem("sg-active-kit-lang") ||
                   undefined,
-                questions: qs.map(mapClientQuestion),
+                questions: qs.slice(0, MAX_QUIZ_QUESTIONS).map(mapClientQuestion),
               });
             }
           } catch {}
@@ -369,6 +416,8 @@ function Quiz() {
           setKitLang(first.language);
         }
         setAllQuizQuestions(first.questions);
+        const inferred = inferQuizTypeFromQuestions(first.questions);
+        setSelectedQuizType(inferred);
         resetSessionState(first.questions, false);
       } else if (!seededKitId) {
         setKitId(null);
@@ -424,6 +473,8 @@ function Quiz() {
           setKitLang(cached.language);
         }
         setAllQuizQuestions(cached.questions);
+        const inferred = inferQuizTypeFromQuestions(cached.questions);
+        setSelectedQuizType(inferred);
         resetSessionState(cached.questions, false);
         setLoadingQuiz(false);
       }
@@ -495,8 +546,11 @@ function Quiz() {
     if (opt.language === "ar" || opt.language === "en") {
       setKitLang(opt.language);
     }
-    setAllQuizQuestions(opt.questions);
-    resetSessionState(opt.questions, false);
+    const capped = opt.questions.slice(0, MAX_QUIZ_QUESTIONS);
+    setAllQuizQuestions(capped);
+    const inferred = inferQuizTypeFromQuestions(capped);
+    setSelectedQuizType(inferred);
+    resetSessionState(capped, false);
   };
 
   const handleFinish = async () => {
@@ -852,13 +906,17 @@ function Quiz() {
     [selectedCourseObj, courseTopics.length]
   );
 
-  const activeChapterLabel = useMemo(() => {
+  const activeChapterNames = useMemo(() => {
     const activeKit = courseQuizzes.find((oq) => oq.kitId === kitId) || courseQuizzes[0];
-    if (activeKit?.label) return activeKit.label;
-    if (courseTopics[0]?.name) return courseTopics[0].name;
-    if (selectedCourseObj?.topics?.[0]?.name) return selectedCourseObj.topics[0].name;
-    return "Chapter review";
-  }, [courseQuizzes, kitId, courseTopics, selectedCourseObj]);
+    if (activeKit?.chapters && activeKit.chapters.length > 0) return activeKit.chapters;
+    if (courseTopics.length > 0) {
+      return groupTopicsIntoChapters(courseTopics, activeCourseName).map(formatChapterLabel);
+    }
+    if (selectedCourseObj?.topics && selectedCourseObj.topics.length > 0) {
+      return groupTopicsIntoChapters(selectedCourseObj.topics, activeCourseName).map(formatChapterLabel);
+    }
+    return activeKit?.label ? [activeKit.label] : ["Chapter review"];
+  }, [courseQuizzes, kitId, courseTopics, activeCourseName, selectedCourseObj]);
 
   const filteredPastScores = useMemo(() => {
     if (!selectedCourseObj?.name) return [];
@@ -886,6 +944,8 @@ function Quiz() {
           setKitLang(cached.language);
         }
         setAllQuizQuestions(cached.questions);
+        const inferred = inferQuizTypeFromQuestions(cached.questions);
+        setSelectedQuizType(inferred);
         resetSessionState(cached.questions, false);
         setLoadingQuiz(false);
         await loadQuizForCourse(nextCourse, cached.kitId);
@@ -905,132 +965,171 @@ function Quiz() {
     [courses, loadQuizForCourse, resetSessionState]
   );
 
-  const handleGenerateQuiz = useCallback(async () => {
-    if (!selectedCourseObj || isGeneratingQuiz) return;
-    setIsGeneratingQuiz(true);
-    try {
-      let topicsToUse: Topic[] =
-        courseTopics.length > 0
-          ? courseTopics
-          : Array.isArray(selectedCourseObj.topics)
-          ? selectedCourseObj.topics
-          : [];
+  const handleGenerateQuiz = useCallback(
+    async ({
+      selectedChapters,
+      selectedTopics,
+      questionCount,
+      quizType,
+      difficulty,
+    }: GenerateQuizSubmitParams) => {
+      if (!selectedCourseObj || isGeneratingQuiz) return;
+      setIsGeneratingQuiz(true);
+      try {
+        const topicsToUse =
+          selectedTopics.length > 0
+            ? selectedTopics
+            : courseTopics.length > 0
+            ? courseTopics
+            : Array.isArray(selectedCourseObj.topics)
+            ? selectedCourseObj.topics
+            : [];
 
-      const targetCourseId = String(selectedCourseObj.id);
-      const isRealCourseId =
-        targetCourseId &&
-        !targetCourseId.startsWith("c-") &&
-        !targetCourseId.startsWith("course-");
+        if (topicsToUse.length === 0) {
+          toast.error("Please add chapters or syllabus material in My Courses first.");
+          return;
+        }
 
-      if (topicsToUse.length === 0 && isRealCourseId) {
-        try {
-          const fetched = await browseService.getCourseTopics(targetCourseId);
-          if (Array.isArray(fetched) && fetched.length > 0) {
-            topicsToUse = fetched;
-            setCourseTopics(fetched);
-          }
-        } catch {}
-      }
+        const targetCourseId = String(selectedCourseObj.id);
+        const requestedCount = clampQuizQuestionCount(questionCount);
 
-      if (topicsToUse.length === 0) {
-        toast.error("Please add chapters or syllabus material in My Courses first.");
-        return;
-      }
+        const hasArabic =
+          /[\u0600-\u06FF]/.test(selectedCourseObj.name || "") ||
+          topicsToUse.some((t) => /[\u0600-\u06FF]/.test(t.name || ""));
+        const chapterLang = hasArabic ? "ar" : "en";
 
-      const hasArabic =
-        /[\u0600-\u06FF]/.test(selectedCourseObj.name || "") ||
-        topicsToUse.some((t) => /[\u0600-\u06FF]/.test(t.name || ""));
-      const chapterLang = hasArabic ? "ar" : "en";
+        const numericCourseId = Number(selectedCourseObj.id);
+        const payload = {
+          course_id: Number.isFinite(numericCourseId) && numericCourseId > 0 ? numericCourseId : undefined,
+          course_name: selectedCourseObj.name,
+          language: chapterLang,
+          quiz_type: quizType,
+          difficulty,
+          total_questions: requestedCount,
+          topics: topicsToUse.map((t, idx) => ({
+            ref: String(t.id || idx + 1),
+            chapter_title: t.name,
+            subtopics:
+              Array.isArray((t as any).subtopics) && (t as any).subtopics.length > 0
+                ? (t as any).subtopics.map((s: any) => (typeof s === "object" && s?.title ? s.title : String(s)))
+                : [t.name],
+            source_excerpt: (t as any).contentExcerpt || undefined,
+            is_heavily_tested: false,
+            is_hard: false,
+          })),
+          flashcards_per_topic: 2,
+          questions_per_topic: Math.min(30, Math.max(1, Math.ceil(requestedCount / topicsToUse.length))),
+        };
 
-      const payload = {
-        course_id: typeof selectedCourseObj.id === "number" ? selectedCourseObj.id : undefined,
-        course_name: selectedCourseObj.name,
-        language: chapterLang,
-        quiz_type: "MIXED",
-        topics: topicsToUse.map((t, idx) => ({
-          ref: String(t.id || idx + 1),
-          chapter_title: t.name,
-          subtopics:
-            Array.isArray((t as any).subtopics) && (t as any).subtopics.length > 0
-              ? (t as any).subtopics.map((s: any) => (typeof s === "object" && s?.title ? s.title : String(s)))
-              : [t.name],
-          source_excerpt: (t as any).contentExcerpt || undefined,
-          is_heavily_tested: false,
-          is_hard: false,
-        })),
-        flashcards_per_topic: 2,
-        questions_per_topic: Math.min(6, Math.max(3, Math.ceil(12 / topicsToUse.length))),
-      };
+        const res = await fetchApi<any>("/api/v1/study-kits/generate", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
 
-      const res = await fetchApi<any>("/api/v1/study-kits/generate", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-
-      const generatedKitId: string | null = res?.data?.id || res?.data?.kitId || null;
-      const generatedQuestions: QuestionItem[] = [];
-      if (Array.isArray(res?.data?.topics)) {
-        res.data.topics.forEach((tk: any) => {
-          (tk.quiz || []).forEach((q: any, qIdx: number) => {
-            const qType = (q.type || "MCQ").toUpperCase();
-            const options =
-              qType === "TRUE_FALSE"
-                ? ["True", "False"]
-                : qType === "SHORT_ANSWER"
-                ? []
-                : q.options || [];
-            generatedQuestions.push({
-              id: q.questionId || `q-${Date.now()}-${qIdx}`,
-              type: qType,
-              q: q.question || q.q,
-              options,
-              chapter: tk.chapterTitle || tk.ref || selectedCourseObj.name,
+        const generatedKitId: string | null = res?.data?.id || res?.data?.kitId || null;
+        const rawQuestions: QuestionItem[] = [];
+        if (Array.isArray(res?.data?.topics)) {
+          res.data.topics.forEach((tk: any) => {
+            (tk.quiz || []).forEach((q: any, qIdx: number) => {
+              const qType = (q.type || "MCQ").toUpperCase();
+              const options =
+                qType === "TRUE_FALSE"
+                  ? ["True", "False"]
+                  : qType === "SHORT_ANSWER"
+                  ? []
+                  : q.options || [];
+              rawQuestions.push({
+                id: q.questionId || `q-${Date.now()}-${qIdx}`,
+                type: qType,
+                q: q.question || q.q,
+                options,
+                chapter: tk.chapterTitle || tk.ref || selectedCourseObj.name,
+              });
             });
           });
-        });
-      }
+        }
 
-      if (generatedQuestions.length === 0) {
-        toast.error("Could not generate quiz questions from the course syllabus. Please try again.");
-        return;
-      }
+        const filteredQuestions =
+          quizType === "MIXED"
+            ? rawQuestions
+            : rawQuestions.filter((q) => (q.type || "MCQ").toUpperCase() === quizType);
+        const generatedQuestions = (filteredQuestions.length > 0 ? filteredQuestions : rawQuestions).slice(
+          0,
+          requestedCount
+        );
 
-      const prefix = getUserStoragePrefix();
-      const chapterTitle = topicsToUse.map((t) => t.name).join(", ");
-      const option: CourseQuizOption = {
-        kitId: generatedKitId || `local-${targetCourseId}`,
-        label: chapterTitle || selectedCourseObj.name,
-        language: chapterLang,
-        questions: generatedQuestions,
-      };
+        if (generatedQuestions.length === 0) {
+          toast.error("Could not generate quiz questions from the course syllabus. Please try again.");
+          return;
+        }
 
-      localStorage.setItem(
-        `sg-${prefix}-course-quiz-${targetCourseId}`,
-        JSON.stringify({
-          kitId: generatedKitId,
-          courseId: selectedCourseObj.id,
-          courseName: selectedCourseObj.name,
-          chapterTitle,
+        const prefix = getUserStoragePrefix();
+        const chapterLabels =
+          selectedChapters.length > 0
+            ? selectedChapters.map(formatChapterLabel)
+            : groupTopicsIntoChapters(topicsToUse, selectedCourseObj.name).map(formatChapterLabel);
+        const chapterTitle = chapterLabels.join(", ");
+        const option: CourseQuizOption = {
+          kitId: generatedKitId || `local-${targetCourseId}`,
+          label: chapterTitle || selectedCourseObj.name,
+          chapters: chapterLabels,
           language: chapterLang,
+          difficulty,
           questions: generatedQuestions,
-        })
-      );
-      if (generatedKitId) {
-        localStorage.setItem(`sg-${prefix}-course-kit-${targetCourseId}`, generatedKitId);
-      }
+        };
 
-      setCourseQuizzes([option]);
-      setKitId(generatedKitId);
-      setKitLang(chapterLang);
-      setAllQuizQuestions(generatedQuestions);
-      resetSessionState(generatedQuestions, false, "intro");
-      toast.success(`Generated ${generatedQuestions.length} quiz questions! ✨`);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to generate quiz. Please try again.");
-    } finally {
-      setIsGeneratingQuiz(false);
+        localStorage.setItem(
+          `sg-${prefix}-course-quiz-${targetCourseId}`,
+          JSON.stringify({
+            kitId: generatedKitId,
+            courseId: selectedCourseObj.id,
+            courseName: selectedCourseObj.name,
+            chapterTitle,
+            chapters: chapterLabels,
+            language: chapterLang,
+            difficulty,
+            questions: generatedQuestions,
+          })
+        );
+        if (generatedKitId) {
+          localStorage.setItem(`sg-${prefix}-course-kit-${targetCourseId}`, generatedKitId);
+        }
+
+        setSelectedQuizType(quizType);
+        setSelectedDifficulty(difficulty);
+        setQuizMode(null);
+        setCourseQuizzes([option]);
+        setKitId(generatedKitId);
+        setKitLang(chapterLang);
+        setAllQuizQuestions(generatedQuestions);
+        resetSessionState(generatedQuestions, false, "intro");
+        setGenerateDialogOpen(false);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        toast.success(`Generated ${generatedQuestions.length} quiz questions! ✨`);
+      } catch (err: any) {
+        toast.error(err?.message || "Failed to generate quiz. Please try again.");
+      } finally {
+        setIsGeneratingQuiz(false);
+      }
+    },
+    [selectedCourseObj, isGeneratingQuiz, courseTopics, resetSessionState]
+  );
+
+  // Auto-open Generate Quiz dialog when entering Quiz page without a generated quiz
+  useEffect(() => {
+    if (
+      !loadingQuiz &&
+      quizPhase === "intro" &&
+      questions.length === 0 &&
+      selectedCourseId &&
+      courseHasContent &&
+      hasCourses !== false &&
+      autoOpenedForCourseRef.current !== selectedCourseId
+    ) {
+      autoOpenedForCourseRef.current = selectedCourseId;
+      setGenerateDialogOpen(true);
     }
-  }, [selectedCourseObj, isGeneratingQuiz, courseTopics, resetSessionState]);
+  }, [loadingQuiz, quizPhase, questions.length, selectedCourseId, courseHasContent, hasCourses]);
 
   const daysUntilExam = useMemo(() => {
     const rawDate = (selectedCourseObj as { examDate?: string } | null)?.examDate;
@@ -1039,13 +1138,15 @@ function Quiz() {
     return Number.isFinite(diff) && diff >= 0 ? diff : null;
   }, [selectedCourseObj]);
 
-  const quizTypeLabel = useMemo(() => {
-    const types = new Set(questions.map((item) => (item.type || "MCQ").toUpperCase()));
-    if (types.size > 1) return "Mixed";
-    if (types.has("TRUE_FALSE")) return "True / False";
-    if (types.has("SHORT_ANSWER")) return "Short Answer";
-    return "Multiple Choice";
-  }, [questions]);
+  const quizTypeLabel = useMemo(
+    () => formatQuizTypeLabel(selectedQuizType),
+    [selectedQuizType]
+  );
+
+  const difficultyLabel = useMemo(
+    () => formatQuizDifficultyLabel(selectedDifficulty),
+    [selectedDifficulty]
+  );
 
   const estimatedMinutes = useMemo(() => {
     if (quizMode === "timed") return timedDuration;
@@ -1083,48 +1184,62 @@ function Quiz() {
 
   if (quizPhase === "intro" || loadingQuiz || !questions || questions.length === 0) {
     return (
-      <QuizIntro
-        userName={user?.fullName || "Scholar"}
-        courseName={activeCourseName}
-        chapterLabel={activeChapterLabel}
-        courses={courses}
-        selectedCourseId={selectedCourseId}
-        onChangeCourse={handleSelectCourse}
-        questionCount={questions.length}
-        quizTypeLabel={quizTypeLabel}
-        estimatedMinutes={estimatedMinutes}
-        streak={streak}
-        xp={points}
-        daysLeft={daysUntilExam}
-        mode={quizMode}
-        duration={timedDuration}
-        muted={muted}
-        isLoading={loadingQuiz}
-        courseHasContent={courseHasContent}
-        isGeneratingQuiz={isGeneratingQuiz}
-        onGenerateQuiz={handleGenerateQuiz}
-        courseQuizzes={courseQuizzes.map((oq) => ({
-          kitId: oq.kitId,
-          label: oq.label,
-          questionCount: oq.questions.length,
-        }))}
-        selectedKitId={kitId}
-        onSelectQuizKit={(nextKitId) => {
-          const chosen = courseQuizzes.find((oq) => oq.kitId === nextKitId);
-          if (chosen) handleSelectQuizKit(chosen);
-        }}
-        pastScores={filteredPastScores}
-        onSelectMode={handleSelectMode}
-        onSelectDuration={handleSelectDuration}
-        onToggleMute={toggleMute}
-        onPlayClick={() => play("click")}
-        onStart={() => {
-          play("click");
-          setTimeLeft(timedDuration * 60);
-          questionStartRef.current = Date.now();
-          setQuizPhase("countdown");
-        }}
-      />
+      <>
+        <QuizIntro
+          userName={user?.fullName || "Scholar"}
+          courseName={activeCourseName}
+          chapterLabel={activeChapterNames[0] || "Chapter review"}
+          chapterNames={activeChapterNames}
+          courses={courses}
+          selectedCourseId={selectedCourseId}
+          onChangeCourse={handleSelectCourse}
+          questionCount={questions.length}
+          quizTypeLabel={quizTypeLabel}
+          difficultyLabel={difficultyLabel}
+          estimatedMinutes={estimatedMinutes}
+          streak={streak}
+          xp={points}
+          daysLeft={daysUntilExam}
+          mode={quizMode ?? "relax"}
+          duration={timedDuration}
+          muted={muted}
+          isLoading={loadingQuiz}
+          courseHasContent={courseHasContent}
+          isGeneratingQuiz={isGeneratingQuiz}
+          onGenerateQuiz={() => setGenerateDialogOpen(true)}
+          onNewQuiz={() => setGenerateDialogOpen(true)}
+          courseQuizzes={courseQuizzes.map((oq) => ({
+            kitId: oq.kitId,
+            label: oq.label,
+            questionCount: oq.questions.length,
+          }))}
+          selectedKitId={kitId}
+          onSelectQuizKit={(nextKitId) => {
+            const chosen = courseQuizzes.find((oq) => oq.kitId === nextKitId);
+            if (chosen) handleSelectQuizKit(chosen);
+          }}
+          pastScores={filteredPastScores}
+          onSelectMode={handleSelectMode}
+          onSelectDuration={handleSelectDuration}
+          onToggleMute={toggleMute}
+          onPlayClick={() => play("click")}
+          onStart={() => {
+            if (!quizMode) return;
+            play("click");
+            setTimeLeft(timedDuration * 60);
+            questionStartRef.current = Date.now();
+            setQuizPhase("countdown");
+          }}
+        />
+        <GenerateQuizDialog
+          open={generateDialogOpen}
+          onOpenChange={setGenerateDialogOpen}
+          course={selectedCourseObj}
+          topics={courseTopics}
+          isGenerating={isGeneratingQuiz}
+          onGenerate={handleGenerateQuiz}
+        />
+      </>
     );
   }
 
@@ -1155,7 +1270,7 @@ function Quiz() {
         xpAwarded={xpAwardedThisSession}
         bestStreak={bestStreak}
         averageTimeSeconds={averageTimeSeconds}
-        mode={quizMode}
+        mode={quizMode ?? "relax"}
         isRetryWrongMode={isRetryWrongMode}
         questions={questions}
         questionResults={questionResults}

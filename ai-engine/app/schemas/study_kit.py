@@ -55,8 +55,10 @@ class GenerateStudyKitRequest(BaseModel):
     course_name: str = Field(..., max_length=150)
     topics: list[TopicInput] = Field(..., min_length=1, max_length=40)
     flashcards_per_topic: int = Field(default=10, ge=1, le=25)
-    questions_per_topic: int = Field(default=5, ge=1, le=15)
+    questions_per_topic: int = Field(default=5, ge=1, le=30)
+    total_questions: int | None = Field(default=None, ge=1, le=30)
     quiz_type: str = Field(default="MIXED", max_length=30)
+    difficulty: str = Field(default="MEDIUM", max_length=20)
     course_difficulty: str | None = None
 
     @model_validator(mode="before")
@@ -68,6 +70,18 @@ class GenerateStudyKitRequest(BaseModel):
                 data["quiz_type"] = "MIXED"
             else:
                 data["quiz_type"] = str(quiz_type).strip().upper()
+
+            raw_difficulty = (
+                data.get("difficulty")
+                if "difficulty" in data
+                else (
+                    data.get("quiz_difficulty")
+                    if "quiz_difficulty" in data
+                    else data.get("quizDifficulty")
+                )
+            )
+            norm_diff = str(raw_difficulty).strip().upper() if raw_difficulty is not None else ""
+            data["difficulty"] = norm_diff if norm_diff in {"EASY", "MEDIUM", "HARD"} else "MEDIUM"
 
             flashcards_per_topic = (
                 data.get("flashcards_per_topic")
@@ -84,6 +98,22 @@ class GenerateStudyKitRequest(BaseModel):
             )
             if questions_per_topic is None:
                 data["questions_per_topic"] = 5
+
+            total_questions = (
+                data.get("total_questions")
+                if "total_questions" in data
+                else (
+                    data.get("totalQuestions")
+                    if "totalQuestions" in data
+                    else (
+                        data.get("question_count")
+                        if "question_count" in data
+                        else data.get("questionCount")
+                    )
+                )
+            )
+            if total_questions is not None:
+                data["total_questions"] = max(1, min(30, int(total_questions)))
         return data
 
 class Flashcard(BaseModel):
