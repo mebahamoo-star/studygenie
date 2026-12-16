@@ -32,7 +32,7 @@ export function useChallenges(options: UseChallengesOptions = {}) {
   const query = useQuery<CommunityChallenge[], any>({
     queryKey,
     enabled: enabled && isAuthenticated,
-    staleTime: 30_000,
+    staleTime: 3 * 60 * 1000,
     retry: (failureCount, err: any) => {
       const code = err?.code || err?.data?.errorCode;
       if (code === "PROFILE_INCOMPLETE" || (typeof err?.message === "string" && /choose your college/i.test(err.message))) {

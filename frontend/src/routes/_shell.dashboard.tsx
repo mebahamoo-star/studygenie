@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
 
@@ -52,7 +53,7 @@ import {
 
 import { toast } from "sonner";
 
-import { daysUntil, fetchAndSyncExams, loadExamsForUser, saveExam, type Exam } from "@/lib/exam";
+import { daysUntil, fetchAndSyncExams, loadExamsForUser, mergeRemoteExams, saveExam, type Exam } from "@/lib/exam";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
 
 import { ExamsSection, UpcomingExamsCard } from "@/components/ExamHub";
@@ -78,7 +79,7 @@ import { pageHead } from "@/lib/head";
 import { deduplicateTopics, getUserCourses, getUserStoragePrefix, getUserTaskKits, saveUserCourses, saveUserTaskKits, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, isCourseMaterialUploaded, hasUserUploadedMaterial } from "@/lib/courses-util";
 import { groupTopicsIntoChapters } from "@/lib/chapter-utils";
 
-import { browseService, examService, type CommunityChallenge } from "@/lib/api/services";
+import { browseService, dashboardService, examService, type CommunityChallenge } from "@/lib/api/services";
 
 import { fetchApi } from "@/lib/api/client";
 
@@ -91,7 +92,8 @@ import { UserHoverLink } from "@/components/UserHoverLink";
 import { ClassmateChallengesSection } from "@/components/challenges/ClassmateChallengesSection";
 import { ChallengeTeaserCard } from "@/components/challenges/ChallengeTeaserCard";
 import type { ChallengeJoinSubmit } from "@/components/challenges/ChallengeJoinDialog";
-import { useChallenges } from "@/hooks/useChallenges";
+import { getChallengesQueryKey, useChallenges } from "@/hooks/useChallenges";
+import { getDaysLeftInTimezone } from "@/lib/challenge-date";
 
 
 
@@ -271,7 +273,8 @@ function Dashboard() {
 
   const nav = useNavigate();
 
-  const { user, points, streak, lang, addPoints, refreshGamification } = useApp();
+  const { user, isAuthenticated, points, streak, lang, addPoints, refreshGamification } = useApp();
+  const queryClient = useQueryClient();
   const { triggerCelebration, triggerEncourage } = useGenie();
 
   const todayStr = toLocalDateStr(new Date());
@@ -306,15 +309,51 @@ function Dashboard() {
 
 
 
-  // Community challenges via shared React Query hook (scope="discover")
+  const initialWeek = getWeekDays();
+  const weekFrom = initialWeek[0]?.dateStr ?? todayStr;
+  const weekTo = initialWeek[initialWeek.length - 1]?.dateStr ?? todayStr;
+
+  const summaryQueryKey = ["dashboard-summary", user?.id ?? "anon", weekFrom, weekTo] as const;
+  const summaryQuery = useQuery({
+    queryKey: summaryQueryKey,
+    enabled: isAuthenticated,
+    staleTime: 3 * 60 * 1000,
+    queryFn: () => dashboardService.getSummary(weekFrom, weekTo),
+  });
+
+  // Shared challenges query key helper (disabled on authenticated dashboard since summary supplies challenges)
   const {
-    challenges,
-    loading: loadingChallenges,
-    error: challengesError,
-    isProfileIncomplete: challengesProfileIncomplete,
-    refetch: refetchChallenges,
-    invalidateChallenges,
-  } = useChallenges({ scope: "discover" });
+    challenges: hookChallenges,
+    loading: hookLoadingChallenges,
+    error: hookChallengesError,
+    isProfileIncomplete: hookProfileIncomplete,
+    refetch: refetchHookChallenges,
+    invalidateChallenges: invalidateHookChallenges,
+  } = useChallenges({ scope: "discover", enabled: false });
+
+  const challenges = useMemo(() => {
+    const raw = isAuthenticated ? (summaryQuery.data?.challenges ?? hookChallenges) : hookChallenges;
+    return raw.filter((item) => !item.examDate || getDaysLeftInTimezone(item.examDate, user?.timezone) >= 0);
+  }, [isAuthenticated, summaryQuery.data?.challenges, hookChallenges, user?.timezone]);
+
+  const loadingChallenges = isAuthenticated
+    ? summaryQuery.isLoading && !summaryQuery.data
+    : hookLoadingChallenges;
+  const challengesError = isAuthenticated
+    ? ((summaryQuery.error as any)?.message || null)
+    : hookChallengesError;
+  const challengesProfileIncomplete = isAuthenticated
+    ? Boolean(summaryQuery.data?.challengesProfileIncomplete)
+    : hookProfileIncomplete;
+
+  const invalidateChallenges = async () => {
+    await Promise.all([
+      invalidateHookChallenges(),
+      queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] }),
+    ]);
+  };
+  const refetchChallenges = () =>
+    isAuthenticated ? summaryQuery.refetch() : refetchHookChallenges();
 
   const [reportDialogOpen, setReportDialogOpen] = useState<boolean>(false);
 
@@ -909,63 +948,37 @@ function Dashboard() {
 
 
 
-      // 1. Concurrently fetch remote courses and sync exams
-
       let enrolled: Course[] = getUserCourses();
+      const summaryData = summaryQuery.data;
 
-      const [remoteCoursesRes, validExamsRes] = await Promise.allSettled([
-
-        browseService.getEnrolledCourses(),
-
-        fetchAndSyncExams(enrolled),
-
-      ]);
-
-
-
-      if (remoteCoursesRes.status === "fulfilled" && Array.isArray(remoteCoursesRes.value)) {
-
-        const remote = remoteCoursesRes.value;
-
+      if (summaryData) {
+        const remote = summaryData.courses || [];
         const localCourses = getUserCourses();
-
         const localMap = new Map<string, Course>();
-
         localCourses.forEach((c) => localMap.set(c.name.toLowerCase().trim(), c));
 
-
-
         enrolled = remote.map((c) => {
-
           const loc = localMap.get(c.name.toLowerCase().trim());
-
           const hasLocalTopics = loc?.topics && loc.topics.length > 0;
-
           return {
-
             ...c,
-
             topics: hasLocalTopics ? loc.topics : c.topics || [],
-
             status: hasLocalTopics || c.status === "ready" ? "ready" : c.status,
-
           };
-
         });
-
         saveUserCourses(enrolled);
-
+        queryClient.setQueryData(
+          getChallengesQueryKey(user?.id, "discover", 0, 20),
+          summaryData.challenges || [],
+        );
+      } else if (isAuthenticated) {
+        // Wait for summaryQuery to resolve when authenticated, avoiding duplicate requests
+        enrolled = getUserCourses();
       }
 
-
-
-      const validExams = validExamsRes.status === "fulfilled" && Array.isArray(validExamsRes.value)
-
-        ? validExamsRes.value
-
-        : loadExamsForUser();
-
-
+      const validExams = summaryData
+        ? mergeRemoteExams(summaryData.exams || [], enrolled)
+        : loadExamsForUser(enrolled);
 
       if (!isMounted) return;
 
@@ -1084,152 +1097,40 @@ function Dashboard() {
 
 
 
-      // Pre-fetch any missing plans in parallel
-
-      const missingPlanCourses = enrolled.filter((c) => {
-
-        const raw =
-
-          localStorage.getItem(`sg-${prefix}-plan-${c.name}`) || localStorage.getItem(`sg-${prefix}-plan-${c.id}`) || (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
-
-        return c.id && !String(c.id).startsWith("c-") && !String(c.id).startsWith("course-");
-
-      });
-
-
-
-      if (missingPlanCourses.length > 0) {
-
-        await Promise.allSettled(
-
-          missingPlanCourses.map(async (c) => {
-
-            try {
-
-              let remotePlan = await browseService.getCoursePlan(c.id);
-
-              if (remotePlan?.tasks && remotePlan.tasks.length > 0) {
-                const examDateStr = (remotePlan as any).exam_date || (remotePlan as any).examDate;
-                const hasPastUnfinished = remotePlan.tasks.some((t: any) => {
-                  const d = t.date || t.scheduledDate || t.scheduled_date;
-                  const doneFlag = Boolean(t.is_completed ?? t.isCompleted);
-                  return d && d < todayStr && !doneFlag;
-                });
-                if (hasPastUnfinished && examDateStr && examDateStr > todayStr) {
-                  try {
-                    const rescheduled = await browseService.rescheduleCoursePlan(c.id);
-                    if (rescheduled?.tasks?.length) {
-                      remotePlan = rescheduled;
-                    }
-                  } catch {}
-                }
-
-                localStorage.setItem(`sg-${prefix}-plan-${c.id}`, JSON.stringify(remotePlan));
-
-            localStorage.setItem(`sg-${prefix}-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            if (prefix === "guest") {
-
-              localStorage.setItem(`sg-plan-${c.id}`, JSON.stringify(remotePlan));
-
-              localStorage.setItem(`sg-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            }
-
-              }
-
-            } catch {}
-
-          })
-
-        );
-
+      // 5. Build plans from batched dashboard summary (no per-course /plan loop or load-time reschedule)
+      const allPlans: DiscoveredPlan[] = [];
+      const summaryPlanByCourseId = new Map<string, any>();
+      if (summaryData?.plans) {
+        summaryData.plans.forEach((p) => {
+          summaryPlanByCourseId.set(String(p.courseId), p);
+        });
       }
 
-
-
-      // 5. Discover plans across all enrolled courses and local storage
-
-      const allPlans: DiscoveredPlan[] = [];
-
-
-
       for (const c of enrolled) {
+        const remoteSummaryPlan = summaryPlanByCourseId.get(String(c.id));
+        let planData: any = remoteSummaryPlan?.tasks?.length ? remoteSummaryPlan : null;
 
-        let planData: any = null;
-
-        const raw =
-
-          localStorage.getItem(`sg-${prefix}-plan-${c.name}`) || localStorage.getItem(`sg-${prefix}-plan-${c.id}`) || (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
-
-
-
-        if (raw) {
-
-          try {
-
-            planData = JSON.parse(raw);
-
-          } catch {}
-
+        if (!planData) {
+          const raw =
+            localStorage.getItem(`sg-${prefix}-plan-${c.name}`) ||
+            localStorage.getItem(`sg-${prefix}-plan-${c.id}`) ||
+            (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
+          if (raw) {
+            try {
+              planData = JSON.parse(raw);
+            } catch {}
+          }
         }
-
-
-
-        // If not in localStorage, fetch from backend API
-
-        if ((!planData || !planData.tasks || planData.tasks.length === 0) && c.id && !String(c.id).startsWith("c-") && !String(c.id).startsWith("course-")) {
-
-          try {
-
-            const remotePlan = await browseService.getCoursePlan(c.id);
-
-            if (remotePlan?.tasks && remotePlan.tasks.length > 0) {
-
-              planData = remotePlan;
-
-              try {
-
-                localStorage.setItem(`sg-${prefix}-plan-${c.id}`, JSON.stringify(remotePlan));
-
-            localStorage.setItem(`sg-${prefix}-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            if (prefix === "guest") {
-
-              localStorage.setItem(`sg-plan-${c.id}`, JSON.stringify(remotePlan));
-
-              localStorage.setItem(`sg-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            }
-
-              } catch {}
-
-            }
-
-          } catch {}
-
-        }
-
-
 
         if (planData?.tasks && planData.tasks.length > 0) {
-
           allPlans.push({
-
             courseName: c.name,
-
             courseCode: c.code && c.code.toUpperCase() !== "CUSTOM" ? c.code : undefined,
-
             courseId: c.id,
-
             topics: c.topics,
-
             tasks: planData.tasks,
-
           });
-
         }
-
       }
 
 
@@ -1474,7 +1375,7 @@ function Dashboard() {
       window.removeEventListener("sg-checklist-updated", handleChecklistSync);
     };
 
-  }, []);
+  }, [summaryQuery.data, isAuthenticated, user?.id]);
 
 
 
@@ -1696,6 +1597,7 @@ function Dashboard() {
     if (/^\d+$/.test(taskId) && isRealCourse) {
       try {
         const res = await browseService.togglePlanTaskCompletion(cid, taskId, nextCompleted);
+        void queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
         if (res.xpGranted) {
           await refreshGamification();
           toast.success("+15 XP! Task marked as completed 🎉");
@@ -2267,6 +2169,7 @@ function Dashboard() {
           onRemove={async () => {
             const fresh = await fetchAndSyncExams();
             setExams(fresh);
+            void queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
           }}
         />
 

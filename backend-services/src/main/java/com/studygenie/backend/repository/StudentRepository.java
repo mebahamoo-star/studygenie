@@ -62,6 +62,9 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
     @Query("SELECT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef WHERE s.id = :id")
     Optional<Student> findByIdWithAffiliation(@Param("id") Long id);
 
+    @Query("SELECT DISTINCT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef LEFT JOIN FETCH s.enrolledCourses ec LEFT JOIN FETCH ec.college WHERE s.id = :id")
+    Optional<Student> findByIdWithAffiliationAndCourses(@Param("id") Long id);
+
     @Query(value = "SELECT course_id, student_id FROM student_courses WHERE course_id IN (:courseIds)", nativeQuery = true)
     List<Object[]> findEnrollmentPairsByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
 

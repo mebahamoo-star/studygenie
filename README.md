@@ -112,3 +112,42 @@ New accounts registered via `/api/auth/register` or OAuth always receive the `ST
    UPDATE students SET role = 'ADMIN', status = 'ACTIVE' WHERE LOWER(email) = LOWER('your-registered-email@example.com');
    ```
 
+## Local PostgreSQL Development (Docker)
+
+To run the backend locally with zero remote DB latency (~250 ms/query saved vs remote Supabase) and without modifying production configuration, override `DB_URL`, `DB_USER`, and `DB_PASS` against a local Docker Postgres container:
+
+1. Start a local PostgreSQL 16 container:
+   ```bash
+   docker run --name studygenie-pg \
+     -e POSTGRES_DB=studygenie \
+     -e POSTGRES_USER=studygenie \
+     -e POSTGRES_PASSWORD=studygenie \
+     -p 5432:5432 \
+     -d postgres:16
+   ```
+
+2. Run `backend-services` using the `dev` profile pointed at the local container:
+   **PowerShell:**
+   ```powershell
+   $env:DB_URL = "jdbc:postgresql://localhost:5432/studygenie"
+   $env:DB_USER = "studygenie"
+   $env:DB_PASS = "studygenie"
+   cd backend-services
+   .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+   **Bash:**
+   ```bash
+   DB_URL=jdbc:postgresql://localhost:5432/studygenie \
+   DB_USER=studygenie \
+   DB_PASS=studygenie \
+   ./backend-services/mvnw -f backend-services/pom.xml spring-boot:run -Dspring-boot.run.profiles=dev
+   ```
+
+3. Stop / reset the local container when finished:
+   ```bash
+   docker stop studygenie-pg
+   # Or remove container + data volume completely:
+   docker rm -fv studygenie-pg
+   ```
+
+

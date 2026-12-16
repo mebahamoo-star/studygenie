@@ -249,6 +249,22 @@ export interface DraftCourse {
   createdAt?: string;
 }
 
+export function mapCourseFromDto(c: any, defaultCodePrefix = "CS "): Course {
+  return {
+    id: c.id,
+    name: c.name,
+    code: c.code || `${defaultCodePrefix}${c.id}`,
+    collegeId: c.collegeId,
+    status: mapBackendCourseStatus(c.status),
+    courseType: c.courseType || "THEORY",
+    ownerId: c.ownerId ?? null,
+    archivedAt: c.archivedAt ?? null,
+    deletedAt: c.deletedAt ?? null,
+    memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
+    readOnly: Boolean(c.readOnly),
+  };
+}
+
 export const browseService = {
   async getUniversities(): Promise<University[]> {
     const res = await fetchApi<University[]>("/api/v1/universities");
@@ -315,19 +331,7 @@ export const browseService = {
     try {
       const res = await fetchApi<any[]>(url);
 
-      return (res.data || []).map((c) => ({
-        id: c.id,
-        name: c.name,
-        code: c.code || `CS ${c.id}`,
-        collegeId: c.collegeId,
-        status: mapBackendCourseStatus(c.status),
-        courseType: c.courseType || "THEORY",
-        ownerId: c.ownerId ?? null,
-        archivedAt: c.archivedAt ?? null,
-        deletedAt: c.deletedAt ?? null,
-        memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
-        readOnly: Boolean(c.readOnly),
-      }));
+      return (res.data || []).map((c) => mapCourseFromDto(c, "CS "));
     } catch {
       return [];
     }
@@ -337,19 +341,7 @@ export const browseService = {
     try {
       const res = await fetchApi<any[]>("/api/v1/courses/enrolled");
 
-      return (res.data || []).map((c) => ({
-        id: c.id,
-        name: c.name,
-        code: c.code || `C-${c.id}`,
-        collegeId: c.collegeId,
-        status: mapBackendCourseStatus(c.status),
-        courseType: c.courseType || "THEORY",
-        ownerId: c.ownerId ?? null,
-        archivedAt: c.archivedAt ?? null,
-        deletedAt: c.deletedAt ?? null,
-        memberCount: typeof c.memberCount === "number" ? c.memberCount : 0,
-        readOnly: Boolean(c.readOnly),
-      }));
+      return (res.data || []).map((c) => mapCourseFromDto(c, "C-"));
     } catch {
       return [];
     }
@@ -1360,6 +1352,51 @@ export interface CommunityChallenge {
   activity?: ChallengeActivity | null;
 }
 
+export function mapCommunityChallenge(item: any): CommunityChallenge {
+  return {
+    id: item.id,
+    courseId: item.course_id || item.courseId,
+    courseName: item.course_name || item.courseName || item.course,
+    examType: item.exam_type || item.examType || item.type || "Midterm Exam",
+    examDate: item.exam_date || item.examDate || item.date,
+    professor: item.professor || undefined,
+    uploaderId: item.uploader_id ?? item.uploaderId ?? null,
+    uploaderName: item.uploader_name || item.uploaderName || "Classmate",
+    universityName: item.university_name || item.universityName,
+    collegeId: item.college_id ?? item.collegeId ?? null,
+    collegeName: item.college_name || item.collegeName,
+    hasSyllabus: item.has_syllabus ?? item.hasSyllabus ?? false,
+    chaptersCount: item.chapters_count ?? item.chaptersCount ?? 0,
+    topicsCount: item.topics_count ?? item.topicsCount ?? item.chapters_count ?? item.chaptersCount ?? 0,
+    estimatedReviewHours: item.estimated_review_hours ?? item.estimatedReviewHours ?? 0,
+    peerCount: item.peer_count ?? item.peerCount ?? 1,
+    isJoined: item.is_joined ?? item.isJoined ?? false,
+    exams: Array.isArray(item.exams)
+      ? item.exams.map((ex: any) => ({
+          id: ex.id,
+          examType: ex.exam_type || ex.examType || "Exam",
+          examDate: ex.exam_date || ex.examDate,
+          professor: ex.professor ?? null,
+        }))
+      : [],
+    activity: item.activity
+      ? {
+          joinedCount: item.activity.joined_count ?? item.activity.joinedCount ?? 1,
+          recentJoiners: Array.isArray(item.activity.recent_joiners ?? item.activity.recentJoiners)
+            ? (item.activity.recent_joiners ?? item.activity.recentJoiners).map((rj: any) => ({
+                id: rj.id,
+                displayName: rj.display_name || rj.displayName || "Classmate",
+                avatarUrl: rj.avatar_url ?? rj.avatarUrl ?? null,
+              }))
+            : [],
+          activeLast24hCount: item.activity.active_last_24h_count ?? item.activity.activeLast24hCount ?? 0,
+          averageProgressPercent:
+            item.activity.average_progress_percent ?? item.activity.averageProgressPercent ?? null,
+        }
+      : null,
+  };
+}
+
 export const examService = {
   async getCommunityChallenges(
     options?: { scope?: "discover" | "all"; page?: number; size?: number } | number | string,
@@ -1382,48 +1419,7 @@ export const examService = {
       const url = `/api/v1/exams/challenges?${params.toString()}`;
       const res = await fetchApi<any[]>(url);
       if (!res.data) return [];
-      return res.data.map((item: any) => ({
-        id: item.id,
-        courseId: item.course_id || item.courseId,
-        courseName: item.course_name || item.courseName || item.course,
-        examType: item.exam_type || item.examType || item.type || "Midterm Exam",
-        examDate: item.exam_date || item.examDate || item.date,
-        professor: item.professor || undefined,
-        uploaderId: item.uploader_id ?? item.uploaderId ?? null,
-        uploaderName: item.uploader_name || item.uploaderName || "Classmate",
-        universityName: item.university_name || item.universityName,
-        collegeId: item.college_id ?? item.collegeId ?? null,
-        collegeName: item.college_name || item.collegeName,
-        hasSyllabus: item.has_syllabus ?? item.hasSyllabus ?? false,
-        chaptersCount: item.chapters_count ?? item.chaptersCount ?? 0,
-        topicsCount: item.topics_count ?? item.topicsCount ?? item.chapters_count ?? item.chaptersCount ?? 0,
-        estimatedReviewHours: item.estimated_review_hours ?? item.estimatedReviewHours ?? 0,
-        peerCount: item.peer_count ?? item.peerCount ?? 1,
-        isJoined: item.is_joined ?? item.isJoined ?? false,
-        exams: Array.isArray(item.exams)
-          ? item.exams.map((ex: any) => ({
-              id: ex.id,
-              examType: ex.exam_type || ex.examType || "Exam",
-              examDate: ex.exam_date || ex.examDate,
-              professor: ex.professor ?? null,
-            }))
-          : [],
-        activity: item.activity
-          ? {
-              joinedCount: item.activity.joined_count ?? item.activity.joinedCount ?? 1,
-              recentJoiners: Array.isArray(item.activity.recent_joiners ?? item.activity.recentJoiners)
-                ? (item.activity.recent_joiners ?? item.activity.recentJoiners).map((rj: any) => ({
-                    id: rj.id,
-                    displayName: rj.display_name || rj.displayName || "Classmate",
-                    avatarUrl: rj.avatar_url ?? rj.avatarUrl ?? null,
-                  }))
-                : [],
-              activeLast24hCount: item.activity.active_last_24h_count ?? item.activity.activeLast24hCount ?? 0,
-              averageProgressPercent:
-                item.activity.average_progress_percent ?? item.activity.averageProgressPercent ?? null,
-            }
-          : null,
-      }));
+      return res.data.map(mapCommunityChallenge);
     } catch (err: any) {
       console.error("Failed to fetch community challenges", {
         status: err?.status,
@@ -2042,5 +2038,43 @@ export const chatService = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+};
+
+export interface DashboardPlanSummaryDto {
+  studyPlanId: number;
+  courseId: number;
+  courseName: string;
+  examDate: string;
+  examType?: string | null;
+  mode?: string | null;
+  dailyHours?: number | null;
+  tasks: any[];
+}
+
+export interface DashboardSummaryData {
+  courses: Course[];
+  plans: DashboardPlanSummaryDto[];
+  exams: RemoteExam[];
+  challenges: CommunityChallenge[];
+  challengesProfileIncomplete: boolean;
+}
+
+export const dashboardService = {
+  async getSummary(from?: string, to?: string): Promise<DashboardSummaryData> {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const qs = params.toString();
+    const url = qs ? `/api/v1/dashboard/summary?${qs}` : "/api/v1/dashboard/summary";
+    const res = await fetchApi<any>(url);
+    const raw = res.data || {};
+    return {
+      courses: Array.isArray(raw.courses) ? raw.courses.map((c: any) => mapCourseFromDto(c, "C-")) : [],
+      plans: Array.isArray(raw.plans) ? raw.plans : [],
+      exams: Array.isArray(raw.exams) ? raw.exams : [],
+      challenges: Array.isArray(raw.challenges) ? raw.challenges.map(mapCommunityChallenge) : [],
+      challengesProfileIncomplete: Boolean(raw.challengesProfileIncomplete),
+    };
   },
 };

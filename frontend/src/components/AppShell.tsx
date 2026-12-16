@@ -143,7 +143,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [path, triggerPageWelcome, user?.fullName]);
 
   useEffect(() => {
+    const isDashboard = path === "/dashboard" || path === "/dashboard/";
     const updateExams = async () => {
+      if (isDashboard) {
+        // Dashboard loads exams via GET /api/v1/dashboard/summary and fires sg-exams-updated
+        setExams(loadExamsForUser());
+        return;
+      }
       try {
         const userExams = await fetchAndSyncExams();
         setExams(userExams);

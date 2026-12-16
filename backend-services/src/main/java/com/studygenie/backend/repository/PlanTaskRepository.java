@@ -85,4 +85,44 @@ public interface PlanTaskRepository extends JpaRepository<PlanTask, Long> {
             @Param("currentExamDate") LocalDate currentExamDate,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate);
+
+    interface DashboardPlanTaskSummary extends PlanTaskSummary {
+        Long getStudyPlanId();
+        Long getCourseId();
+    }
+
+    @Query("""
+        SELECT pt.id AS id,
+               sp.id AS studyPlanId,
+               sp.course.id AS courseId,
+               pt.scheduledDate AS scheduledDate,
+               pt.taskType AS taskType,
+               pt.minutes AS minutes,
+               pt.description AS description,
+               pt.subtopicsJson AS subtopicsJson,
+               pt.isCompleted AS isCompleted,
+               pt.completedAt AS completedAt,
+               pt.xpAwarded AS xpAwarded,
+               pt.practiceScorePct AS practiceScorePct,
+               pt.practiceFileId AS practiceFileId,
+               pt.practiceFileName AS practiceFileName,
+               pt.questionStart AS questionStart,
+               pt.questionEnd AS questionEnd,
+               t.id AS topicId,
+               t.chapterTitle AS topicChapterTitle,
+               t.estimatedHours AS topicEstimatedHours
+        FROM PlanTask pt
+        JOIN pt.studyPlan sp
+        LEFT JOIN pt.topic t
+        WHERE sp.student.id = :studentId
+          AND COALESCE(sp.archived, false) = false
+          AND pt.scheduledDate BETWEEN :fromDate AND :toDate
+        ORDER BY pt.scheduledDate ASC,
+                 CASE WHEN UPPER(COALESCE(pt.taskType, 'STUDY')) = 'STUDY' THEN 0 ELSE 1 END ASC,
+                 pt.id ASC
+        """)
+    List<DashboardPlanTaskSummary> findDashboardPlanTasksByStudentId(
+            @Param("studentId") Long studentId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate);
 }
