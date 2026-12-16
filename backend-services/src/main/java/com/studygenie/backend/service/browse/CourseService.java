@@ -201,7 +201,7 @@ public class CourseService {
             return cached.list();
         }
         List<CourseDto> list = courseRepository.findAll().stream()
-                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null)
+                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null && c.getStatus() != CourseStatus.DRAFT)
                 .map(this::toDto)
                 .collect(Collectors.toList());
         coursesCache.put("all", new CachedCourses(System.currentTimeMillis(), list));
@@ -219,7 +219,7 @@ public class CourseService {
             return cached.list();
         }
         List<CourseDto> list = courseRepository.findByCollegeId(collegeId).stream()
-                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null)
+                .filter(c -> c.getDeletedAt() == null && c.getArchivedAt() == null && c.getStatus() != CourseStatus.DRAFT)
                 .map(this::toDto)
                 .collect(Collectors.toList());
         coursesCache.put(key, new CachedCourses(System.currentTimeMillis(), list));
@@ -244,7 +244,7 @@ public class CourseService {
         }
 
         return courses.stream()
-                .filter(c -> c.getDeletedAt() == null)
+                .filter(c -> c.getDeletedAt() == null && c.getStatus() != CourseStatus.DRAFT)
                 .map(this::toDto)
                 .collect(Collectors.toList());
     }
@@ -359,6 +359,9 @@ public class CourseService {
                 .orElseThrow(() -> new UnauthorizedException("Unauthorized"));
 
         boolean isOwner = course.getOwnerId() != null && course.getOwnerId().equals(userId);
+        if (course.getStatus() == CourseStatus.DRAFT && !isOwner) {
+            return new CourseAccess(false, false, false, false, false);
+        }
         boolean isEnrolled = viewer.getEnrolledCourses() != null
                 && viewer.getEnrolledCourses().stream().anyMatch(c -> c != null && course.getId().equals(c.getId()));
         boolean hasPlan = studyPlanRepository.findByCourseId(course.getId()).stream()

@@ -31,6 +31,10 @@ public class Course {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
+    @Size(max = 64)
+    @Column(name = "code", length = 64)
+    private String code;
+
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "college_id", nullable = false)

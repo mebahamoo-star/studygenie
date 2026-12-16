@@ -215,8 +215,10 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
             log.info("Successfully persisted {} high-yield study flashcards for course '{}'", cardsAdded, course.getName());
         }
 
-        // Update Course Status to READY
-        course.setStatus(CourseStatus.READY);
+        // Update Course Status to READY (unless course is still a DRAFT awaiting wizard confirmation)
+        if (course.getStatus() != CourseStatus.DRAFT) {
+            course.setStatus(CourseStatus.READY);
+        }
         courseRepository.save(course);
         log.info("Successfully persisted {} new topics (total: {}) for course '{}' (ID: {}). Status set to READY.",
                 addedCount, existingTopics.size() + addedCount, course.getName(), course.getId());

@@ -226,6 +226,29 @@ function mapBackendCourseStatus(raw: string): CourseStatus {
   }
 }
 
+export interface DraftParseJob {
+  id: number;
+  courseId: number;
+  fileName: string;
+  status: "QUEUED" | "UPLOADING" | "ANALYZING" | "READY" | "FAILED";
+  progress: number;
+  topicCount: number;
+  fileStored: boolean;
+  suggestedCourseType?: CourseType | string | null;
+  errorMessage?: string | null;
+}
+
+export interface DraftCourse {
+  id: number;
+  name: string;
+  code?: string | null;
+  collegeId?: number | null;
+  courseType: CourseType;
+  jobs: DraftParseJob[];
+  topics: any[];
+  createdAt?: string;
+}
+
 export const browseService = {
   async getUniversities(): Promise<University[]> {
     const res = await fetchApi<University[]>("/api/v1/universities");
@@ -625,6 +648,107 @@ export const browseService = {
       `/api/v1/courses/${courseId}/files/${encodeURIComponent(fileName || "syllabus.pdf")}`,
       { method: "DELETE" },
     );
+  },
+
+  async findSimilarCourses(name: string): Promise<Course[]> {
+    const res = await fetchApi<any[]>(
+      `/api/v1/courses/similar?name=${encodeURIComponent(name.trim())}`,
+    );
+    return (res.data || []).map((c: any) => ({
+      ...c,
+      status: normalizeCourseStatus(c.status),
+    }));
+  },
+
+  async getCurrentDraft(): Promise<DraftCourse | null> {
+    const res = await fetchApi<DraftCourse | null>("/api/v1/courses/drafts/current");
+    return res.data ?? null;
+  },
+
+  async createOrUpdateDraft(payload: {
+    name: string;
+    code?: string;
+    courseType?: CourseType;
+  }): Promise<DraftCourse> {
+    const res = await fetchApi<DraftCourse>("/api/v1/courses/drafts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) throw new Error("Failed to save draft course");
+    return res.data;
+  },
+
+  async uploadDraftFile(courseId: number | string, file: File): Promise<DraftParseJob> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetchApi<DraftParseJob>(`/api/v1/courses/drafts/${courseId}/files`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.data) throw new Error("Failed to queue draft file");
+    return res.data;
+  },
+
+  async getDraftJobStatus(courseId: number | string, jobId: number | string): Promise<DraftParseJob> {
+    const res = await fetchApi<DraftParseJob>(
+      `/api/v1/courses/drafts/${courseId}/files/${jobId}/status`,
+    );
+    if (!res.data) throw new Error("Failed to fetch parse job status");
+    return res.data;
+  },
+
+  async retryDraftJob(courseId: number | string, jobId: number | string): Promise<DraftParseJob> {
+    const res = await fetchApi<DraftParseJob>(
+      `/api/v1/courses/drafts/${courseId}/files/${jobId}/retry`,
+      { method: "POST" },
+    );
+    if (!res.data) throw new Error("Failed to retry parse job");
+    return res.data;
+  },
+
+  async deleteDraftFile(courseId: number | string, jobId: number | string): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/drafts/${courseId}/files/${jobId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async renameDraftTopic(
+    courseId: number | string,
+    topicId: number | string,
+    title: string,
+  ): Promise<any> {
+    const res = await fetchApi<any>(`/api/v1/courses/drafts/${courseId}/topics/${topicId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+    return res.data;
+  },
+
+  async deleteDraftTopic(courseId: number | string, topicId: number | string): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/drafts/${courseId}/topics/${topicId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async confirmDraft(
+    courseId: number | string,
+    payload?: { name?: string; code?: string; courseType?: CourseType },
+  ): Promise<Course> {
+    const res = await fetchApi<any>(`/api/v1/courses/drafts/${courseId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    });
+    if (!res.data) throw new Error("Failed to confirm draft course");
+    return {
+      ...res.data,
+      status: normalizeCourseStatus(res.data.status),
+    };
+  },
+
+  async cancelDraft(courseId: number | string): Promise<void> {
+    await fetchApi<void>(`/api/v1/courses/drafts/${courseId}`, {
+      method: "DELETE",
+    });
   },
 
   async createCourse(
