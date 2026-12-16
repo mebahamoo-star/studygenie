@@ -88,4 +88,6 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
             WHERE s.id IN :ids
             """)
     List<CohortStudentProjection> findCohortProfilesByIdIn(@Param("ids") java.util.Collection<Long> ids);
+
+    List<Student> findByUniversityId(Long universityId);
 }

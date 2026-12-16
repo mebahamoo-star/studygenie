@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Genie } from "./Genie";
+import { NotificationCenter } from "./NotificationCenter";
 import { UserAvatar } from "./UserAvatar";
 import { useApp, useOptionalApp } from "@/lib/app-state";
 import appI18n from "@/lib/i18n";
@@ -392,6 +393,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {isBackendOnline ? t("topbar.apiOnline") : t("topbar.offlineDemo")}
               </span>
             )}
+            <NotificationCenter />
             <div
               title={
                 streakState === "HOURGLASS"

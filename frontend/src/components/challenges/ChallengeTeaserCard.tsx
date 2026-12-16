@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertCircle, Clock, Eye, Flame, RefreshCw, Sparkles, Upload, Users } from "lucide-react";
 import { Card } from "@/components/AppShell";
@@ -15,6 +15,8 @@ export interface ChallengeTeaserCardProps {
   error: string | null;
   isProfileIncomplete?: boolean;
   timezone?: string | null;
+  highlightExamId?: number | null;
+  highlightCourseId?: number | null;
   onRetry: () => void;
   onJoinSubmit: (challenge: CommunityChallenge, params: ChallengeJoinSubmit) => Promise<void>;
 }
@@ -25,12 +27,16 @@ export function ChallengeTeaserCard({
   error,
   isProfileIncomplete = false,
   timezone,
+  highlightExamId,
+  highlightCourseId,
   onRetry,
   onJoinSubmit,
 }: ChallengeTeaserCardProps) {
   const [previewChallenge, setPreviewChallenge] = useState<CommunityChallenge | null>(null);
   const [joinChallenge, setJoinChallenge] = useState<CommunityChallenge | null>(null);
   const [submittingJoin, setSubmittingJoin] = useState(false);
+  const [highlightedCourseId, setHighlightedCourseId] = useState<number | null>(null);
+  const handledHighlightRef = useRef<string | null>(null);
 
   // Discover teaser: exclude joined & past exams ("ago"), cap at 3 cards
   const teaserItems = challenges
@@ -40,6 +46,39 @@ export function ChallengeTeaserCard({
       return getDaysLeftInTimezone(ch.examDate, timezone) >= 0;
     })
     .slice(0, 3);
+
+  useEffect(() => {
+    if (loading || (!highlightExamId && !highlightCourseId)) return;
+    const key = `${highlightExamId ?? ""}-${highlightCourseId ?? ""}`;
+    if (handledHighlightRef.current === key) return;
+
+    const matchInAll = challenges.find((ch) => {
+      if (highlightExamId && ch.exams?.some((ex) => Number(ex.examId) === Number(highlightExamId))) {
+        return true;
+      }
+      if (highlightCourseId && Number(ch.courseId) === Number(highlightCourseId)) {
+        return true;
+      }
+      return false;
+    });
+    if (!matchInAll) return;
+
+    handledHighlightRef.current = key;
+    const matchedCourseId = matchInAll.courseId ? Number(matchInAll.courseId) : null;
+    const inTeaser = teaserItems.some((t) => Number(t.courseId) === matchedCourseId);
+
+    if (inTeaser && matchedCourseId) {
+      setHighlightedCourseId(matchedCourseId);
+      const el = document.querySelector(`[data-challenge-course-id="${matchedCourseId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      const timer = setTimeout(() => setHighlightedCourseId(null), 2500);
+      return () => clearTimeout(timer);
+    } else {
+      setPreviewChallenge(matchInAll);
+    }
+  }, [challenges, teaserItems, loading, highlightExamId, highlightCourseId]);
 
   return (
     <>
@@ -114,7 +153,13 @@ export function ChallengeTeaserCard({
                 <div
                   key={String(ch.courseId || ch.id || ch.courseName)}
                   data-testid="challenge-teaser-item"
-                  className="rounded-xl border border-border/60 bg-card p-3 space-y-2 transition hover:border-primary/40"
+                  data-challenge-course-id={ch.courseId ?? undefined}
+                  className={cn(
+                    "rounded-xl border bg-card p-3 space-y-2 transition duration-300",
+                    highlightedCourseId && Number(ch.courseId) === highlightedCourseId
+                      ? "border-primary bg-primary/10 ring-2 ring-primary/50"
+                      : "border-border/60 hover:border-primary/40"
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

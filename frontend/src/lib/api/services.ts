@@ -2078,3 +2078,64 @@ export const dashboardService = {
     };
   },
 };
+
+export type NotificationType = "CHAT_MESSAGE" | "EXAM_ADDED";
+
+export interface NotificationItemDto {
+  id: number;
+  type: NotificationType;
+  courseId?: number | null;
+  courseName?: string | null;
+  channel?: string | null;
+  sourceId?: number | null;
+  parentSourceId?: number | null;
+  senderId?: number | null;
+  senderName?: string | null;
+  preview?: string | null;
+  unreadCount: number;
+  read: boolean;
+  available: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotificationListDto {
+  notifications: NotificationItemDto[];
+  unreadCount: number;
+}
+
+export interface NotificationEventDto {
+  eventType: string;
+  notification: NotificationItemDto;
+  unreadCount: number;
+}
+
+export const notificationService = {
+  async getNotifications(): Promise<NotificationListDto> {
+    const res = await fetchApi<NotificationListDto>("/api/v1/notifications");
+    return res.data ?? { notifications: [], unreadCount: 0 };
+  },
+
+  async markAsRead(id: number): Promise<NotificationListDto> {
+    const res = await fetchApi<NotificationListDto>(`/api/v1/notifications/${id}/read`, {
+      method: "POST",
+    });
+    return res.data ?? { notifications: [], unreadCount: 0 };
+  },
+
+  async markAllAsRead(): Promise<{ unreadCount: number }> {
+    const res = await fetchApi<{ unreadCount: number }>("/api/v1/notifications/read-all", {
+      method: "POST",
+    });
+    return res.data ?? { unreadCount: 0 };
+  },
+
+  async setActiveChat(courseId: number | null, channel?: string | null): Promise<{ unreadCount: number }> {
+    const res = await fetchApi<{ unreadCount: number }>("/api/v1/notifications/active-chat", {
+      method: "POST",
+      body: JSON.stringify({ courseId, channel: channel ?? null }),
+      keepalive: courseId === null,
+    });
+    return res.data ?? { unreadCount: 0 };
+  },
+};

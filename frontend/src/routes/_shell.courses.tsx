@@ -189,6 +189,17 @@ function CoursesPage() {
     return "";
   });
 
+  useEffect(() => {
+    const onOpenChatNotif = (e: Event) => {
+      const detail = (e as CustomEvent<{ courseId?: string }>).detail;
+      if (detail?.courseId) {
+        setSel(String(detail.courseId));
+      }
+    };
+    window.addEventListener("sg-open-chat-notification", onOpenChatNotif);
+    return () => window.removeEventListener("sg-open-chat-notification", onOpenChatNotif);
+  }, []);
+
   const [open, setOpen] = useState(false);
 
   const [name, setName] = useState("");
@@ -1802,6 +1813,47 @@ function JoinChallenge({
       }
     } catch {}
   }, [course.id]);
+  const [chatChannel, setChatChannel] = useState<"GENERAL" | "QUESTION">(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get("channel") === "QUESTION" ? "QUESTION" : "GENERAL";
+    } catch {
+      return "GENERAL";
+    }
+  });
+  const [chatTargetMessageId, setChatTargetMessageId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("messageId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [chatTargetThreadId, setChatTargetThreadId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("threadId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOpenChatNotif = (e: Event) => {
+      const detail = (e as CustomEvent<{ courseId?: string; channel?: string; messageId?: string; threadId?: string }>).detail;
+      if (!detail || (detail.courseId && String(detail.courseId) !== String(course.id))) return;
+      setActiveTab("chat");
+      setChatChannel(detail.channel === "QUESTION" ? "QUESTION" : "GENERAL");
+      const msgId = Number(detail.messageId);
+      setChatTargetMessageId(Number.isFinite(msgId) && msgId > 0 ? msgId : null);
+      const thId = Number(detail.threadId);
+      setChatTargetThreadId(Number.isFinite(thId) && thId > 0 ? thId : null);
+    };
+    window.addEventListener("sg-open-chat-notification", onOpenChatNotif);
+    return () => window.removeEventListener("sg-open-chat-notification", onOpenChatNotif);
+  }, [course.id]);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
 
   useEffect(() => {
@@ -1815,16 +1867,29 @@ function JoinChallenge({
       return;
     }
     let cancelled = false;
-    chatService
-      .getUnread(cid)
-      .then((res) => {
-        if (!cancelled) setChatUnreadCount(res?.unreadCount ?? 0);
-      })
-      .catch(() => {
-        if (!cancelled) setChatUnreadCount(0);
-      });
+    const refreshUnread = () => {
+      chatService
+        .getUnread(cid)
+        .then((res) => {
+          if (!cancelled) setChatUnreadCount(res?.unreadCount ?? 0);
+        })
+        .catch(() => {
+          if (!cancelled) setChatUnreadCount(0);
+        });
+    };
+    refreshUnread();
+
+    const onChatUnreadRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<{ courseId?: number | string }>).detail;
+      if (detail?.courseId != null && Number(detail.courseId) !== cid) return;
+      refreshUnread();
+    };
+    window.addEventListener("sg-chat-unread-refresh", onChatUnreadRefresh);
+    window.addEventListener("focus", refreshUnread);
     return () => {
       cancelled = true;
+      window.removeEventListener("sg-chat-unread-refresh", onChatUnreadRefresh);
+      window.removeEventListener("focus", refreshUnread);
     };
   }, [course.id, activeTab]);
   const [suggestedCourseType, setSuggestedCourseType] = useState<CourseType | null>(() => {
@@ -1906,9 +1971,7 @@ function JoinChallenge({
     }
   };
 
-  const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [loadingCards, setLoadingCards] = useState(false);
-  const [quizFormatDialogOpen, setQuizFormatDialogOpen] = useState(false);
 
   const [examModalOpen, setExamModalOpen] = useState(false);
   const [examFormType, setExamFormType] = useState<string>(() => courseExam?.type || "Final Exam");
@@ -2004,119 +2067,6 @@ function JoinChallenge({
         deleteExam(courseExam.course);
       }
       toast.success(`Exam reminder for "${course.name}" removed.`);
-    }
-  };
-
-  const handlePracticeQuiz = async (quizType: "MIXED" | "MCQ" | "TRUE_FALSE" | "SHORT_ANSWER" = "MIXED") => {
-    const selectedTopics = getSelectedTopics();
-    if (selectedTopics.length === 0) {
-      toast.warning("Please select at least one chapter file to practice a quiz.");
-      return;
-    }
-    setLoadingQuiz(true);
-    try {
-      let courseFeedback = { dominantDifficulty: "MEDIUM", heavilyTestedTopicIds: [] as number[], hardTopicIds: [] as number[] };
-      try {
-        courseFeedback = await postExamApi.getCourseFeedbackSummary(course.id || course.name);
-      } catch {}
-
-      const chapterLang = detectChaptersLanguage(selectedTopics, course.name);
-      const testedSet = new Set((courseFeedback?.heavilyTestedTopicIds || []).map(Number));
-      const hardSet = new Set((courseFeedback?.hardTopicIds || []).map(Number));
-
-      const numericCourseId = Number(course.id);
-      const payload = {
-        course_id: Number.isFinite(numericCourseId) && numericCourseId > 0 ? numericCourseId : undefined,
-        course_name: course.name,
-        course_difficulty: courseFeedback.dominantDifficulty,
-        language: chapterLang,
-        quiz_type: quizType,
-        topics: selectedTopics.map((t, idx) => {
-          const topicId = Number(t.id || idx + 1);
-          const extracted = extractTopicSubtopics(t, idx);
-          const subLabels =
-            t.subtopics && t.subtopics.length > 0
-              ? t.subtopics.map((s: any) => (typeof s === "object" && s?.title ? s.title : String(s)))
-              : extracted.map((s) => s.title);
-          const richExcerpt =
-            t.contentExcerpt ||
-            extracted.map((s) => `${s.title}: ${s.explanation}`).join("\n\n") ||
-            undefined;
-          return {
-            ref: String(t.id || idx + 1),
-            chapter_title: t.name,
-            subtopics: subLabels.length > 0 ? subLabels : [t.name],
-            source_excerpt: richExcerpt,
-            is_heavily_tested: testedSet.has(topicId),
-            is_hard: hardSet.has(topicId),
-          };
-        }),
-        flashcards_per_topic: 2,
-        questions_per_topic: Math.min(6, Math.max(3, Math.ceil(12 / selectedTopics.length))),
-      };
-
-      const res = await fetchApi<any>("/api/v1/study-kits/generate", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      const kitId: string | null = res?.data?.id || res?.data?.kitId || null;
-      const generatedQuestions: any[] = [];
-      if (res?.data?.topics) {
-        res.data.topics.forEach((tk: any) => {
-          (tk.quiz || []).forEach((q: any, qIdx: number) => {
-            const qType = (q.type || "MCQ").toUpperCase();
-            const options = qType === "TRUE_FALSE" ? ["True", "False"] : qType === "SHORT_ANSWER" ? [] : (q.options || []);
-
-            generatedQuestions.push({
-              id: q.questionId || `q-${Date.now()}-${qIdx}`,
-              type: qType,
-              q: q.question || q.q,
-              options,
-              chapter: tk.chapterTitle || tk.ref || course.name,
-            });
-          });
-        });
-      }
-
-      if (generatedQuestions.length === 0) {
-        toast.error("Could not generate quiz questions from the course syllabus. Please check your syllabus content and try again.");
-        return;
-      }
-
-      const prefix = getUserStoragePrefix();
-      saveActiveCourse(course);
-      localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, String(course.id));
-      localStorage.setItem("sg-active-kit-lang", chapterLang);
-      localStorage.setItem(`sg-${prefix}-active-kit-lang`, chapterLang);
-
-      const courseQuizEntry = {
-        kitId,
-        courseId: course.id,
-        courseName: course.name,
-        chapterTitle: selectedTopics.map((t) => t.name).join(", "),
-        language: chapterLang,
-        questions: generatedQuestions,
-      };
-      localStorage.setItem(`sg-${prefix}-course-quiz-${course.id}`, JSON.stringify(courseQuizEntry));
-      if (kitId) {
-        localStorage.setItem(`sg-${prefix}-course-kit-${course.id}`, kitId);
-        localStorage.setItem("sg-active-kit", kitId);
-        localStorage.setItem(`sg-${prefix}-active-kit`, kitId);
-      }
-      const typeLabel =
-        quizType === "TRUE_FALSE"
-          ? "True/False"
-          : quizType === "SHORT_ANSWER"
-          ? "Short Answer"
-          : quizType === "MCQ"
-          ? "Multiple Choice"
-          : "Mixed Practice";
-      toast.success(`Generated ${generatedQuestions.length} ${typeLabel} questions! ✨`);
-      nav({ to: "/quiz" });
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to generate quiz from syllabus. Please try again.");
-    } finally {
-      setLoadingQuiz(false);
     }
   };
 
@@ -3246,6 +3196,9 @@ function JoinChallenge({
           chapters={chapters}
           courseExam={courseExam}
           onMarkRead={() => setChatUnreadCount(0)}
+          initialChannel={chatChannel}
+          targetMessageId={chatTargetMessageId}
+          targetThreadId={chatTargetThreadId}
         />
       ) : chapters.length > 0 ? (
         <div className="grid gap-3 pb-4">
@@ -3457,10 +3410,14 @@ function JoinChallenge({
               size="sm"
               variant="outline"
               className="h-9 gap-1.5 rounded-xl text-xs font-semibold"
-              disabled={loadingQuiz}
-              onClick={() => setQuizFormatDialogOpen(true)}
+              onClick={() => {
+                const prefix = getUserStoragePrefix();
+                saveActiveCourse(course);
+                localStorage.setItem(`sg-${prefix}-selected-quiz-course-id`, String(course.id));
+                nav({ to: "/quiz" });
+              }}
             >
-              {loadingQuiz ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <HelpCircle className="h-3.5 w-3.5" />}
+              <HelpCircle className="h-3.5 w-3.5" />
               Quiz
             </Button>
 
@@ -3866,78 +3823,6 @@ function JoinChallenge({
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Choose Quiz Format Dialog */}
-      <Dialog open={quizFormatDialogOpen} onOpenChange={setQuizFormatDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-amber-500" /> Choose Quiz Format
-            </DialogTitle>
-            <DialogDescription>
-              Select the question format to practice for {selectedChapterIds.size} selected chapter{selectedChapterIds.size > 1 ? "s" : ""}. Quizzes are generated in your chapters&apos; language.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid gap-2.5 py-2">
-            <button
-              onClick={() => {
-                setQuizFormatDialogOpen(false);
-                handlePracticeQuiz("MIXED");
-              }}
-              className="flex items-start gap-3.5 p-3.5 rounded-xl border border-border hover:border-primary hover:bg-primary/5 transition text-left group"
-            >
-              <span className="text-2xl p-2 rounded-lg bg-amber-500/10 group-hover:bg-amber-500/20">🎯</span>
-              <div>
-                <div className="font-bold text-foreground">Mixed Practice (Recommended)</div>
-                <div className="text-xs text-muted-foreground">Comprehensive review combining Multiple Choice, True/False, and Short Answer questions.</div>
-              </div>
-            </button>
-
-            <button
-              onClick={() => {
-                setQuizFormatDialogOpen(false);
-                handlePracticeQuiz("MCQ");
-              }}
-              className="flex items-start gap-3.5 p-3.5 rounded-xl border border-border hover:border-primary hover:bg-primary/5 transition text-left group"
-            >
-              <span className="text-2xl p-2 rounded-lg bg-blue-500/10 group-hover:bg-blue-500/20">🔘</span>
-              <div>
-                <div className="font-bold text-foreground">Multiple Choice Only</div>
-                <div className="text-xs text-muted-foreground">Classic 4-option questions testing conceptual distinctions and definitions.</div>
-              </div>
-            </button>
-
-            <button
-              onClick={() => {
-                setQuizFormatDialogOpen(false);
-                handlePracticeQuiz("TRUE_FALSE");
-              }}
-              className="flex items-start gap-3.5 p-3.5 rounded-xl border border-border hover:border-primary hover:bg-primary/5 transition text-left group"
-            >
-              <span className="text-2xl p-2 rounded-lg bg-emerald-500/10 group-hover:bg-emerald-500/20">⚖️</span>
-              <div>
-                <div className="font-bold text-foreground">True / False Only</div>
-                <div className="text-xs text-muted-foreground">Rapid-fire validity questions testing common misconceptions and key rules.</div>
-              </div>
-            </button>
-
-            <button
-              onClick={() => {
-                setQuizFormatDialogOpen(false);
-                handlePracticeQuiz("SHORT_ANSWER");
-              }}
-              className="flex items-start gap-3.5 p-3.5 rounded-xl border border-border hover:border-primary hover:bg-primary/5 transition text-left group"
-            >
-              <span className="text-2xl p-2 rounded-lg bg-purple-500/10 group-hover:bg-purple-500/20">✍️</span>
-              <div>
-                <div className="font-bold text-foreground">Short Answer Only</div>
-                <div className="text-xs text-muted-foreground">Active recall practice where you type the exact concept, formula, or term.</div>
-              </div>
-            </button>
-          </div>
         </DialogContent>
       </Dialog>
 

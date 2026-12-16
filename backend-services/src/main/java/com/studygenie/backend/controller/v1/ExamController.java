@@ -130,6 +130,9 @@ public class ExamController {
     private com.studygenie.backend.repository.PlanTaskRepository planTaskRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.studygenie.backend.service.notification.NotificationService notificationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private Clock clock;
 
 
@@ -709,6 +712,7 @@ public class ExamController {
                     student.getId(), trimmedCourseName, trimmedType);
         }
 
+        boolean isNewExam = existingExam.isEmpty();
         Exam exam = existingExam.orElseGet(() -> Exam.builder()
                 .student(targetStudent)
                 .course(trimmedCourseName)
@@ -727,6 +731,9 @@ public class ExamController {
 
         exam = examRepository.save(exam);
         challengesCache.clear();
+        if (isNewExam && notificationService != null && linkedCourse != null) {
+            notificationService.notifyExamAdded(exam, linkedCourse, targetStudent);
+        }
 
 
 

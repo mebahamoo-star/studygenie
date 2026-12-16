@@ -27,12 +27,12 @@ def get_model_for_task(task: str, provider_name: str | None = None) -> str:
     active = (provider_name or settings.llm_provider).lower().strip()
     if active == "groq":
         if task in ("parse", "light"):
-            return settings.groq_model_parse or settings.groq_model_light
+            return settings.groq_model_parse or settings.groq_model or settings.groq_model_light
         if task == "study_kit":
-            return settings.groq_model_study_kit or settings.groq_model_generation
+            return settings.groq_model_study_kit or settings.groq_model or settings.groq_model_generation
         if task == "cheat_sheet":
-            return settings.groq_model_cheat_sheet or settings.groq_model_generation
-        return settings.groq_model_generation
+            return settings.groq_model_cheat_sheet or settings.groq_model or settings.groq_model_generation
+        return settings.groq_model or settings.groq_model_generation
 
     if active == "anthropic":
         return settings.llm_model_cheat_sheet
@@ -85,7 +85,7 @@ def get_genie_provider() -> tuple[Provider, str]:
     if provider_name == "groq":
         from app.llm.groq import GroqProvider
 
-        return GroqProvider(), settings.llm_model_genie_groq or settings.groq_model_light
+        return GroqProvider(), settings.llm_model_genie_groq or settings.groq_model or settings.groq_model_light
     if provider_name in ("anthropic", "claude"):
         from app.llm.anthropic import AnthropicProvider
 

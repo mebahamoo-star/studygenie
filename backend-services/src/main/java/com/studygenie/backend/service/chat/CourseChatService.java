@@ -52,6 +52,9 @@ public class CourseChatService {
     @Autowired(required = false)
     private CourseMemberRepository courseMemberRepository;
 
+    @Autowired(required = false)
+    private com.studygenie.backend.service.notification.NotificationService notificationService;
+
     private final Map<Long, RateWindow> rateCounters = new ConcurrentHashMap<>();
 
     public CourseChatService(
@@ -276,6 +279,10 @@ public class CourseChatService {
                 null,
                 null
         ));
+
+        if (notificationService != null) {
+            notificationService.notifyChatMessage(course, saved, sender);
+        }
 
         if (GenieChatService.containsGenieTrigger(content)) {
             genieChatService.createAndDispatchPlaceholder(course, saved, user.id());

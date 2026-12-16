@@ -15,10 +15,17 @@ async def root():
 
 @router.get("/health")
 async def health_check():
+    provider = settings.llm_provider.lower().strip()
+    provider_configured = (
+        provider == "fake"
+        or (provider == "gemini" and bool(settings.gemini_api_key))
+        or (provider == "groq" and bool(settings.groq_api_key))
+        or (provider == "anthropic" and bool(settings.anthropic_api_key))
+    )
     return {
         "status": "UP",
         "service": "ai-engine",
         "env": settings.app_env,
         "provider": settings.llm_provider,
-        "provider_configured": (settings.llm_provider == "fake") or (bool(settings.gemini_api_key))
+        "provider_configured": provider_configured,
     }
