@@ -111,6 +111,86 @@ describe("GenerateQuizDialog Step 2 Question Type cards", () => {
       })
     );
   });
+
+  function makeChapterTopics(count: number): Topic[] {
+    return Array.from({ length: count }, (_, idx) => ({
+      id: `topic-${idx + 1}`,
+      courseId: "course-1",
+      title: `Chapter ${idx + 1}: Very Long Chapter Name Number ${idx + 1} About Advanced Systems`,
+      fileName: `chapter-${idx + 1}.pdf`,
+      order: idx + 1,
+      completed: false,
+      mastery: 0,
+      estimatedMinutes: 20,
+    })) as Topic[];
+  }
+
+  it("uses 1-column grid and full genie banner for 1 chapter without inner list scroll", () => {
+    render(
+      <GenerateQuizDialog
+        open={true}
+        onOpenChange={() => {}}
+        course={mockCourse}
+        topics={makeChapterTopics(1)}
+        isGenerating={false}
+        onGenerate={vi.fn()}
+      />
+    );
+
+    const grid = screen.getByTestId("chapter-cards-grid");
+    expect(grid.className).toContain("grid-cols-1");
+    expect(grid.className).not.toContain("sm:grid-cols-2");
+    expect(grid.className).not.toContain("max-h-60");
+    expect(screen.getByText(/Which chapters should I quiz you on\?/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Cancel/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Next/i })).toBeInTheDocument();
+  });
+
+  it("uses 2-column grid, wider dialog, and compact cards for 6 chapters", () => {
+    render(
+      <GenerateQuizDialog
+        open={true}
+        onOpenChange={() => {}}
+        course={mockCourse}
+        topics={makeChapterTopics(6)}
+        isGenerating={false}
+        onGenerate={vi.fn()}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("860px");
+    const grid = screen.getByTestId("chapter-cards-grid");
+    expect(grid.className).toContain("sm:grid-cols-2");
+    expect(grid.className).not.toContain("lg:grid-cols-3");
+    expect(screen.getByText(/Which chapters should I quiz you on\?/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Cancel/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Next/i })).toBeInTheDocument();
+  });
+
+  it("uses 3-column grid, widest dialog, hides genie banner, and truncates with hover title for 15 chapters", () => {
+    render(
+      <GenerateQuizDialog
+        open={true}
+        onOpenChange={() => {}}
+        course={mockCourse}
+        topics={makeChapterTopics(15)}
+        isGenerating={false}
+        onGenerate={vi.fn()}
+      />
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("1040px");
+    const grid = screen.getByTestId("chapter-cards-grid");
+    expect(grid.className).toContain("lg:grid-cols-3");
+    expect(screen.queryByText(/Which chapters should I quiz you on\?/i)).not.toBeInTheDocument();
+
+    const firstCard = screen.getByRole("button", { name: /Chapter 1: chapter-1/i });
+    expect(firstCard).toHaveAttribute("title", "Chapter 1: chapter-1");
+    expect(screen.getByRole("button", { name: /Cancel/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Next/i })).toBeInTheDocument();
+  });
 });
 
 describe("ModeSelector time controls & mode selection", () => {

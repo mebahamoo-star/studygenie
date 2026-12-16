@@ -301,10 +301,28 @@ export function GenerateQuizDialog({
   const sliderPercent = Math.round(
     ((questionCount - MIN_QUIZ_QUESTIONS) / (MAX_QUIZ_QUESTIONS - MIN_QUIZ_QUESTIONS)) * 100
   );
+  const isCompactChapters = chapters.length > 3;
+  const isDenseChapters = chapters.length > 8;
+  const dialogWidthClass =
+    step === 1 && isDenseChapters
+      ? "sm:w-[min(1040px,95vw)] sm:max-w-[min(1040px,95vw)]"
+      : step === 1 && isCompactChapters
+        ? "sm:w-[min(860px,94vw)] sm:max-w-[min(860px,94vw)]"
+        : "sm:w-[min(780px,94vw)] sm:max-w-[min(780px,94vw)]";
+  const chapterGridClass = isDenseChapters
+    ? "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+    : isCompactChapters
+      ? "grid grid-cols-1 gap-2 sm:grid-cols-2"
+      : "grid grid-cols-1 gap-2";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex flex-col p-0 overflow-hidden w-screen h-[100dvh] max-w-none max-h-[100dvh] rounded-none sm:w-[min(780px,94vw)] sm:max-w-[min(780px,94vw)] sm:h-auto sm:max-h-[92vh] sm:rounded-2xl gap-0">
+      <DialogContent
+        className={cn(
+          "flex flex-col p-0 overflow-hidden w-screen h-[100dvh] max-w-none max-h-[100dvh] rounded-none sm:h-auto sm:max-h-[92vh] sm:rounded-2xl gap-0 transition-[max-width,width] duration-200",
+          dialogWidthClass
+        )}
+      >
         {/* Fixed Header */}
         <DialogHeader className="shrink-0 border-b border-border/60 px-5 py-3 text-left">
           <div className="flex items-center justify-between gap-3 pr-6">
@@ -348,26 +366,46 @@ export function GenerateQuizDialog({
                 transition={{ duration: 0.18, ease: "easeOut" }}
                 className="space-y-3"
               >
-                {/* Genie Mascot + Speech Bubble */}
-                <div className="flex items-center gap-3 rounded-2xl border border-indigo-500/20 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-pink-500/10 px-3.5 py-2.5 dark:from-indigo-500/15 dark:via-purple-500/15 dark:to-pink-500/15">
-                  <motion.div
-                    animate={prefersReduced ? {} : { y: [0, -4, 0] }}
-                    transition={
-                      prefersReduced
-                        ? { duration: 0 }
-                        : { duration: 3.2, repeat: Infinity, ease: "easeInOut" }
-                    }
-                    className="shrink-0"
+                {/* Genie Mascot + Speech Bubble (shrunk for 4-8 chapters, hidden for 9+ to save height) */}
+                {!isDenseChapters && (
+                  <div
+                    className={cn(
+                      "flex items-center gap-3 rounded-2xl border border-indigo-500/20 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-pink-500/10 dark:from-indigo-500/15 dark:via-purple-500/15 dark:to-pink-500/15",
+                      isCompactChapters ? "px-3 py-1.5" : "px-3.5 py-2.5"
+                    )}
                   >
-                    <Genie pose="mid" className="h-14 w-14 sm:h-16 sm:w-16" />
-                  </motion.div>
-                  <div className="relative rounded-2xl border border-indigo-500/25 bg-background/85 px-3.5 py-2 text-xs sm:text-sm font-bold text-foreground shadow-2xs backdrop-blur-xs">
-                    Which chapters should I quiz you on? ✨
+                    <motion.div
+                      animate={prefersReduced ? {} : { y: [0, -4, 0] }}
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { duration: 3.2, repeat: Infinity, ease: "easeInOut" }
+                      }
+                      className="shrink-0"
+                    >
+                      <Genie
+                        pose="mid"
+                        className={isCompactChapters ? "h-10 w-10" : "h-14 w-14 sm:h-16 sm:w-16"}
+                      />
+                    </motion.div>
+                    <div
+                      className={cn(
+                        "relative rounded-2xl border border-indigo-500/25 bg-background/85 font-bold text-foreground shadow-2xs backdrop-blur-xs",
+                        isCompactChapters ? "px-3 py-1.5 text-xs" : "px-3.5 py-2 text-xs sm:text-sm"
+                      )}
+                    >
+                      Which chapters should I quiz you on? ✨
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Chapter Cards */}
-                <div className="rounded-xl border border-border/70 bg-muted/35 p-3 space-y-2.5">
+                <div
+                  className={cn(
+                    "rounded-xl border border-border/70 bg-muted/35 space-y-2",
+                    isCompactChapters ? "p-2.5" : "p-3"
+                  )}
+                >
                   <div className="flex items-center justify-between gap-2">
                     <Label className="text-xs uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1.5">
                       <BookOpen className="h-3.5 w-3.5 text-primary" /> Chapters Included ({selectedChapterIds.size}/{chapters.length})
@@ -388,10 +426,11 @@ export function GenerateQuizDialog({
                       No chapters found yet. Upload course materials in My Courses first.
                     </p>
                   ) : (
-                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    <div data-testid="chapter-cards-grid" className={chapterGridClass}>
                       {chapters.map((chap, idx) => {
                         const checked = selectedChapterIds.has(chap.id);
                         const palette = CHAPTER_CARD_PALETTE[idx % CHAPTER_CARD_PALETTE.length]!;
+                        const fullLabel = formatChapterLabel(chap);
                         const metaParts: string[] = [];
                         if (chap.slideCount && chap.slideCount > 0) {
                           metaParts.push(`${chap.slideCount} ${chap.slideCount === 1 ? "slide" : "slides"}`);
@@ -408,6 +447,7 @@ export function GenerateQuizDialog({
                             role="button"
                             tabIndex={0}
                             aria-pressed={checked}
+                            title={fullLabel}
                             onClick={() => toggleChapter(chap.id)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
@@ -418,26 +458,38 @@ export function GenerateQuizDialog({
                             whileHover={prefersReduced ? {} : { y: -2 }}
                             whileTap={prefersReduced ? {} : { scale: 0.99 }}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 p-3 text-left transition-all outline-none focus-visible:ring-2",
+                              "flex w-full min-w-0 cursor-pointer items-center justify-between text-left transition-all outline-none focus-visible:ring-2",
+                              isCompactChapters
+                                ? "gap-2 rounded-xl border-2 p-2"
+                                : "gap-3 rounded-2xl border-2 p-3",
                               palette.ring,
                               checked ? palette.active : palette.inactive
                             )}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className={cn("flex items-center min-w-0", isCompactChapters ? "gap-2" : "gap-3")}>
                               <span
                                 className={cn(
-                                  "grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-sm font-extrabold text-white shadow-sm",
+                                  "grid shrink-0 place-items-center bg-gradient-to-br font-extrabold text-white shadow-sm",
+                                  isCompactChapters
+                                    ? "h-7 w-7 rounded-lg text-xs"
+                                    : "h-10 w-10 rounded-xl text-sm",
                                   palette.badge
                                 )}
                               >
                                 {chap.chapterNumber || idx + 1}
                               </span>
-                              <div className="min-w-0">
-                                <p className="text-sm font-bold text-foreground truncate">
-                                  {formatChapterLabel(chap)}
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  title={fullLabel}
+                                  className={cn(
+                                    "font-bold text-foreground truncate",
+                                    isCompactChapters ? "text-xs leading-snug" : "text-sm"
+                                  )}
+                                >
+                                  {fullLabel}
                                 </p>
                                 {metaParts.length > 0 && (
-                                  <p className="text-xs text-muted-foreground">
+                                  <p className={cn("text-muted-foreground truncate", isCompactChapters ? "text-[11px]" : "text-xs")}>
                                     {metaParts.join(" · ")}
                                   </p>
                                 )}
@@ -451,11 +503,12 @@ export function GenerateQuizDialog({
                                   animate={{ scale: 1, rotate: 0 }}
                                   exit={prefersReduced ? {} : { scale: 0, rotate: 20 }}
                                   className={cn(
-                                    "grid h-6 w-6 shrink-0 place-items-center rounded-full text-white shadow-sm",
+                                    "grid shrink-0 place-items-center rounded-full text-white shadow-sm",
+                                    isCompactChapters ? "h-5 w-5" : "h-6 w-6",
                                     palette.checkBg
                                   )}
                                 >
-                                  <Check className="h-3.5 w-3.5 stroke-[3]" />
+                                  <Check className={isCompactChapters ? "h-3 w-3 stroke-[3]" : "h-3.5 w-3.5 stroke-[3]"} />
                                 </motion.span>
                               )}
                             </AnimatePresence>
