@@ -192,6 +192,7 @@ public class CourseService {
 
     public void clearCoursesCache() {
         coursesCache.clear();
+        com.studygenie.backend.controller.v1.ExamController.invalidateChallengesCache();
     }
 
     @Transactional(readOnly = true)
@@ -294,6 +295,7 @@ public class CourseService {
             }
             studyPlanRepository.delete(plan);
         });
+        clearCoursesCache();
     }
 
     @Transactional
@@ -1350,6 +1352,7 @@ public class CourseService {
 
         // 3. Persist PlanTasks with full task metadata
         savePlanTasks(studyPlan, data, Map.of());
+        clearCoursesCache();
 
         return getPlan(courseId, userId, normExamType);
     }

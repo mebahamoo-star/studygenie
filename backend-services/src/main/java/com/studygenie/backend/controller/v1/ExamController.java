@@ -89,17 +89,24 @@ public class ExamController {
 
 
 
-    private final java.util.Map<String, CachedChallenges> challengesCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, CachedChallenges> challengesCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private record CachedChallenges(long timestamp, List<CommunityExamChallengeDto> list) {}
 
-    public void clearChallengesCache() {
+    public static void invalidateChallengesCache() {
         challengesCache.clear();
+    }
+
+    public void clearChallengesCache() {
+        invalidateChallengesCache();
     }
 
 
 
 
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.studygenie.backend.service.browse.CollegeService collegeService;
 
     private static final Logger log = LoggerFactory.getLogger(ExamController.class);
 
@@ -236,18 +243,27 @@ public class ExamController {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, size), 100);
 
-        Student student = studentRepository.findById(currentStudentId)
+        Student student = studentRepository.findByIdWithAffiliation(currentStudentId)
+                .or(() -> studentRepository.findById(currentStudentId))
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found"));
 
         Long currentUniId = student.getUniversity() != null ? student.getUniversity().getId() : null;
         Long currentCollegeId = student.getEffectiveCollegeId();
         if (currentCollegeId == null && currentUniId != null && student.getCollege() != null && !student.getCollege().isBlank()) {
             String colNameTrimmed = student.getCollege().trim();
-            currentCollegeId = collegeRepository.findByUniversityId(currentUniId).stream()
-                    .filter(c -> c.getName() != null && c.getName().trim().equalsIgnoreCase(colNameTrimmed))
-                    .map(College::getId)
-                    .findFirst()
-                    .orElse(null);
+            if (collegeService != null) {
+                currentCollegeId = collegeService.getCollegesByUniversity(currentUniId).stream()
+                        .filter(c -> c.name() != null && c.name().trim().equalsIgnoreCase(colNameTrimmed))
+                        .map(com.studygenie.backend.dto.browse.CollegeDto::id)
+                        .findFirst()
+                        .orElse(null);
+            } else {
+                currentCollegeId = collegeRepository.findByUniversityId(currentUniId).stream()
+                        .filter(c -> c.getName() != null && c.getName().trim().equalsIgnoreCase(colNameTrimmed))
+                        .map(College::getId)
+                        .findFirst()
+                        .orElse(null);
+            }
         }
         if (currentUniId == null || currentCollegeId == null) {
             throw new BadRequestException("Choose your college to see challenges", "PROFILE_INCOMPLETE");
@@ -267,33 +283,13 @@ public class ExamController {
             return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", cached.list()));
         }
 
-        Set<Long> enrolledCourseIds = new HashSet<>();
-        if (student.getEnrolledCourses() != null) {
-            for (Course c : student.getEnrolledCourses()) {
-                if (c != null && c.getId() != null) {
-                    enrolledCourseIds.add(c.getId());
-                }
-            }
-        }
-        for (StudyPlan sp : studyPlanRepository.findByStudentId(currentStudentId)) {
-            if (sp != null && sp.getCourse() != null && sp.getCourse().getId() != null) {
-                enrolledCourseIds.add(sp.getCourse().getId());
-            }
-        }
-
-        Set<Long> myExamCourseIds = new HashSet<>();
-        Set<String> myExamCoursesWithoutId = new HashSet<>();
-        for (Exam ownExam : examRepository.findByStudentIdOrderByDateAsc(currentStudentId)) {
-            if (ownExam == null) continue;
-            if (ownExam.getCourseId() != null) {
-                myExamCourseIds.add(ownExam.getCourseId());
-            } else if (ownExam.getCourse() != null && !ownExam.getCourse().isBlank()) {
-                myExamCoursesWithoutId.add(ownExam.getCourse().trim().toLowerCase(Locale.ROOT));
-            }
-        }
-
-        // Load only active courses in the authenticated student's university AND college (never client-supplied)
+        // 2. Load active courses in the student's university & college (JOIN FETCH c.college)
         List<Course> collegeCourses = courseRepository.findActiveByUniversityAndCollegeId(currentUniId, currentCollegeId);
+        if (collegeCourses.isEmpty()) {
+            challengesCache.put(cacheKey, new CachedChallenges(System.currentTimeMillis(), List.of()));
+            return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", List.of()));
+        }
+
         Map<Long, Course> courseMapById = new HashMap<>();
         Map<String, Course> courseMapByName = new HashMap<>();
         for (Course c : collegeCourses) {
@@ -305,59 +301,40 @@ public class ExamController {
             }
         }
 
-        // Preload enrollment pairs for courses in this college
-        Map<Long, Set<Long>> enrollmentsByCourseId = new HashMap<>();
-        try {
-            List<Object[]> enrollmentPairs = studentRepository.findAllEnrollmentPairs();
-            if (enrollmentPairs != null) {
-                for (Object[] pair : enrollmentPairs) {
-                    if (pair != null && pair.length >= 2 && pair[0] != null && pair[1] != null) {
-                        Long cId = ((Number) pair[0]).longValue();
-                        if (courseMapById.containsKey(cId)) {
-                            Long sId = ((Number) pair[1]).longValue();
-                            enrollmentsByCourseId.computeIfAbsent(cId, k -> new HashSet<>()).add(sId);
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Could not prefetch enrollment pairs: {}", e.getMessage());
-        }
-
-        // Query upcoming peer exams in the student's university using the student's timezone
+        // 3. Single Exam query fetching both university upcoming peer exams and current student's own exams
         ZoneId userZone = resolveStudentZone(student);
         Clock effectiveClock = clock != null ? clock : Clock.systemUTC();
         LocalDate today = LocalDate.now(effectiveClock.withZone(userZone));
-        List<Exam> peerExams = examRepository.findUpcomingChallengesByUniversity(
-                currentUniId,
-                currentStudentId,
-                today,
-                PageRequest.of(0, 200)
-        );
+        List<Exam> allScopeExams = examRepository.findChallengesAndOwnExams(currentUniId, currentStudentId, today);
+
+        Set<Long> myExamCourseIds = new HashSet<>();
+        Set<String> myExamCoursesWithoutId = new HashSet<>();
 
         record ChallengeGroup(Course matchedCourse, String normalizedName, List<Exam> exams) {}
         Map<String, ChallengeGroup> grouped = new LinkedHashMap<>();
 
-        for (Exam e : peerExams) {
-            if (e == null) continue;
+        for (Exam e : allScopeExams) {
+            if (e == null || e.getStudent() == null || e.getStudent().getId() == null) continue;
+            if (Objects.equals(e.getStudent().getId(), currentStudentId)) {
+                if (e.getCourseId() != null) {
+                    myExamCourseIds.add(e.getCourseId());
+                } else if (e.getCourse() != null && !e.getCourse().isBlank()) {
+                    myExamCoursesWithoutId.add(e.getCourse().trim().toLowerCase(Locale.ROOT));
+                }
+                continue;
+            }
+            if (e.getDate() == null || e.getDate().isBefore(today)) {
+                continue;
+            }
             String rawCourseName = e.getCourse() != null ? e.getCourse().trim() : "";
             Course matchedCourse = e.getCourseId() != null ? courseMapById.get(e.getCourseId()) : null;
             String normalizedName = rawCourseName.toLowerCase(Locale.ROOT);
             if (matchedCourse == null && !normalizedName.isEmpty()) {
                 matchedCourse = courseMapByName.get(normalizedName);
             }
-            if (matchedCourse == null) {
-                // Only surface challenges tied to an active course in the student's university & college
-                continue;
-            }
-            if (matchedCourse.getStatus() != CourseStatus.READY) {
-                // Hide challenges whose syllabus is not READY
-                continue;
-            }
-            if (Objects.equals(matchedCourse.getOwnerId(), currentStudentId)) {
-                // Exclude courses created by the current student
-                continue;
-            }
+            if (matchedCourse == null) continue;
+            if (matchedCourse.getStatus() != CourseStatus.READY) continue;
+            if (Objects.equals(matchedCourse.getOwnerId(), currentStudentId)) continue;
 
             String courseKey = "id:" + matchedCourse.getId();
             Course finalMatchedCourse = matchedCourse;
@@ -366,10 +343,71 @@ public class ExamController {
                     .add(e);
         }
 
-        java.time.LocalDateTime twentyFourHoursAgo = java.time.LocalDateTime.now().minusHours(24);
-        LocalDate yesterday = today.minusDays(1);
+        if (grouped.isEmpty()) {
+            challengesCache.put(cacheKey, new CachedChallenges(System.currentTimeMillis(), List.of()));
+            return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", List.of()));
+        }
 
-        List<CommunityExamChallengeDto> result = new ArrayList<>();
+        Set<Long> challengeCourseIds = new LinkedHashSet<>();
+        for (ChallengeGroup group : grouped.values()) {
+            challengeCourseIds.add(group.matchedCourse().getId());
+        }
+
+        // 4. Batched enrollment pairs scoped ONLY to challengeCourseIds
+        Set<Long> enrolledCourseIds = new HashSet<>();
+        Map<Long, Set<Long>> enrollmentsByCourseId = new HashMap<>();
+        try {
+            List<Object[]> enrollmentPairs = studentRepository.findEnrollmentPairsByCourseIds(challengeCourseIds);
+            if (enrollmentPairs != null) {
+                for (Object[] pair : enrollmentPairs) {
+                    if (pair != null && pair.length >= 2 && pair[0] != null && pair[1] != null) {
+                        Long cId = ((Number) pair[0]).longValue();
+                        Long sId = ((Number) pair[1]).longValue();
+                        enrollmentsByCourseId.computeIfAbsent(cId, k -> new HashSet<>()).add(sId);
+                        if (Objects.equals(sId, currentStudentId)) {
+                            enrolledCourseIds.add(cId);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not prefetch enrollment pairs: {}", e.getMessage());
+        }
+
+        // 5. Batched StudyPlan + PlanTask progress aggregate across all challenge courses
+        Map<Long, List<StudyPlanRepository.CoursePlanProgressProjection>> plansByCourseId = new HashMap<>();
+        for (StudyPlanRepository.CoursePlanProgressProjection row : studyPlanRepository.findPlanProgressByCourseIds(challengeCourseIds)) {
+            if (row.getCourseId() == null) continue;
+            plansByCourseId.computeIfAbsent(row.getCourseId(), k -> new ArrayList<>()).add(row);
+            if (Objects.equals(row.getStudentId(), currentStudentId)) {
+                enrolledCourseIds.add(row.getCourseId());
+            }
+        }
+
+        // 6. Batched Syllabus + Uploader + Topic metrics (without content_excerpt / review_data_json)
+        Map<Long, List<SyllabusRepository.ChallengeSyllabusTopicRow>> syllabusRowsByCourseId = new HashMap<>();
+        for (SyllabusRepository.ChallengeSyllabusTopicRow row : syllabusRepository.findChallengeSyllabusAndTopicMetrics(challengeCourseIds)) {
+            if (row.getCourseId() != null) {
+                syllabusRowsByCourseId.computeIfAbsent(row.getCourseId(), k -> new ArrayList<>()).add(row);
+            }
+        }
+
+        // First pass over grouped courses to filter & collect all cohort student IDs for a single batched fetch
+        record PreparedChallenge(
+                ChallengeGroup group,
+                Course matchedCourse,
+                SyllabusRepository.ChallengeSyllabusTopicRow uploaderMeta,
+                List<SyllabusRepository.ChallengeSyllabusTopicRow> topicRows,
+                boolean isJoined,
+                List<CommunityExamChallengeDto.ChallengeExamItem> examItems,
+                CommunityExamChallengeDto.ChallengeExamItem nearestExam,
+                Set<Long> studyingStudentIds,
+                List<StudyPlanRepository.CoursePlanProgressProjection> planRows
+        ) {}
+
+        List<PreparedChallenge> prepared = new ArrayList<>();
+        Set<Long> allStudyingStudentIds = new LinkedHashSet<>();
+
         for (ChallengeGroup group : grouped.values()) {
             List<Exam> groupExams = group.exams();
             if (groupExams.isEmpty()) continue;
@@ -377,9 +415,9 @@ public class ExamController {
             Course matchedCourse = group.matchedCourse();
             Long matchedCourseId = matchedCourse.getId();
 
-            Syllabus syl = syllabusRepository.findByCourseIdWithUploader(matchedCourseId).orElse(null);
-            if (syl != null && syl.getUploadedBy() != null && Objects.equals(syl.getUploadedBy().getId(), currentStudentId)) {
-                // Exclude courses uploaded/created by the student
+            List<SyllabusRepository.ChallengeSyllabusTopicRow> sylRows = syllabusRowsByCourseId.getOrDefault(matchedCourseId, List.of());
+            SyllabusRepository.ChallengeSyllabusTopicRow uploaderMeta = sylRows.isEmpty() ? null : sylRows.get(0);
+            if (uploaderMeta != null && Objects.equals(uploaderMeta.getUploaderId(), currentStudentId)) {
                 continue;
             }
 
@@ -388,11 +426,9 @@ public class ExamController {
                     || myExamCourseIds.contains(matchedCourseId)
                     || (!normKey.isEmpty() && myExamCoursesWithoutId.contains(normKey));
             if ("discover".equals(scope) && isJoined) {
-                // Exclude courses already joined by the student in discover mode
                 continue;
             }
 
-            // Build deduplicated exams list for this course sorted by nearest date
             Map<String, CommunityExamChallengeDto.ChallengeExamItem> examsByType = new LinkedHashMap<>();
             groupExams.stream()
                     .sorted(Comparator.comparing(Exam::getDate, Comparator.nullsLast(Comparator.naturalOrder())))
@@ -405,71 +441,87 @@ public class ExamController {
             if (examItems.isEmpty()) continue;
             CommunityExamChallengeDto.ChallengeExamItem nearestExam = examItems.get(0);
 
-            String courseName = matchedCourse.getName() != null && !matchedCourse.getName().isBlank()
-                    ? matchedCourse.getName()
-                    : "Untitled Course";
-
-            List<com.studygenie.backend.entity.Topic> topics = syl != null ? topicRepository.findBySyllabusId(syl.getId()) : List.of();
-            int chaptersCount = (int) topics.stream()
-                    .map(t -> t.getChapterTitle() != null
-                            ? t.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim()
-                            : "")
-                    .filter(s -> !s.isBlank())
-                    .distinct()
-                    .count();
-            int topicsCount = topics.size();
-            double estimatedReviewHours = Math.round(
-                    topics.stream()
-                            .mapToDouble(t -> t.getEstimatedHours() != null && t.getEstimatedHours() > 0 ? t.getEstimatedHours() : 0.5)
-                            .sum() * 10.0) / 10.0;
-
             Set<Long> studyingStudentIds = new LinkedHashSet<>();
             for (Exam e : groupExams) {
                 if (e.getStudent() != null && e.getStudent().getId() != null) {
                     studyingStudentIds.add(e.getStudent().getId());
                 }
             }
-            List<StudyPlan> plans = studyPlanRepository.findByCourseId(matchedCourseId);
-            if (plans != null) {
-                for (StudyPlan sp : plans) {
-                    if (sp.getStudent() != null && sp.getStudent().getId() != null) {
-                        studyingStudentIds.add(sp.getStudent().getId());
-                    }
+            List<StudyPlanRepository.CoursePlanProgressProjection> planRows = plansByCourseId.getOrDefault(matchedCourseId, List.of());
+            for (StudyPlanRepository.CoursePlanProgressProjection sp : planRows) {
+                if (sp.getStudentId() != null) {
+                    studyingStudentIds.add(sp.getStudentId());
                 }
             }
             Set<Long> enrolledStudentIds = enrollmentsByCourseId.get(matchedCourseId);
             if (enrolledStudentIds != null) {
                 studyingStudentIds.addAll(enrolledStudentIds);
             }
-            int realStudyingCount = Math.max(1, studyingStudentIds.size());
+            allStudyingStudentIds.addAll(studyingStudentIds);
+            prepared.add(new PreparedChallenge(group, matchedCourse, uploaderMeta, sylRows, isJoined, examItems, nearestExam, studyingStudentIds, planRows));
+        }
 
-            // Activity details (respecting student privacy opt-out)
-            List<Student> cohortStudents = studyingStudentIds.isEmpty()
-                    ? List.of()
-                    : studentRepository.findAllById(studyingStudentIds);
+        // 7. Single batched cohort student profile fetch across ALL challenge courses
+        Map<Long, StudentRepository.CohortStudentProjection> cohortMap = new HashMap<>();
+        if (!allStudyingStudentIds.isEmpty()) {
+            for (StudentRepository.CohortStudentProjection cs : studentRepository.findCohortProfilesByIdIn(allStudyingStudentIds)) {
+                cohortMap.put(cs.getId(), cs);
+            }
+        }
+
+        java.time.LocalDateTime twentyFourHoursAgo = java.time.LocalDateTime.now().minusHours(24);
+        LocalDate yesterday = today.minusDays(1);
+        String uniName = student.getUniversity() != null ? student.getUniversity().getName() : "University";
+
+        List<CommunityExamChallengeDto> result = new ArrayList<>();
+        for (PreparedChallenge item : prepared) {
+            Course matchedCourse = item.matchedCourse();
+            Long matchedCourseId = matchedCourse.getId();
+            String courseName = matchedCourse.getName() != null && !matchedCourse.getName().isBlank()
+                    ? matchedCourse.getName()
+                    : "Untitled Course";
+
+            Set<String> distinctChapters = new HashSet<>();
+            int topicsCount = 0;
+            double hoursSum = 0.0;
+            for (SyllabusRepository.ChallengeSyllabusTopicRow tr : item.topicRows()) {
+                if (tr.getChapterTitle() == null && tr.getEstimatedHours() == null) continue;
+                topicsCount++;
+                if (tr.getChapterTitle() != null) {
+                    String ch = tr.getChapterTitle().replaceAll("(?i)\\s*\\(part\\s*\\d+\\)$", "").trim();
+                    if (!ch.isBlank()) distinctChapters.add(ch);
+                }
+                hoursSum += (tr.getEstimatedHours() != null && tr.getEstimatedHours() > 0) ? tr.getEstimatedHours() : 0.5;
+            }
+            int chaptersCount = distinctChapters.size();
+            double estimatedReviewHours = Math.round(hoursSum * 10.0) / 10.0;
+
+            int realStudyingCount = Math.max(1, item.studyingStudentIds().size());
             List<CommunityExamChallengeDto.RecentJoinerDto> recentJoiners = new ArrayList<>();
             int activeLast24hCount = 0;
-            for (Student cs : cohortStudents) {
+            for (Long sId : item.studyingStudentIds()) {
+                StudentRepository.CohortStudentProjection cs = cohortMap.get(sId);
+                if (cs == null) continue;
                 boolean activeRecent = (cs.getLastActiveAt() != null && !cs.getLastActiveAt().isBefore(twentyFourHoursAgo))
                         || (cs.getLastStudyDate() != null && !cs.getLastStudyDate().isBefore(yesterday));
                 if (activeRecent) {
                     activeLast24hCount++;
                 }
-                if (cs.isShowInCommunityLists() && recentJoiners.size() < 4) {
+                if (cs.getShowInCommunityLists() && recentJoiners.size() < 4) {
                     String display = (cs.getFullName() != null && !cs.getFullName().isBlank()) ? cs.getFullName().trim() : "Classmate";
                     recentJoiners.add(new CommunityExamChallengeDto.RecentJoinerDto(cs.getId(), display, cs.getAvatarUrl()));
                 }
             }
 
             Integer avgProgress = null;
-            if (realStudyingCount >= 3 && plans != null && !plans.isEmpty() && planTaskRepository != null) {
+            if (realStudyingCount >= 3 && !item.planRows().isEmpty()) {
                 double sumPct = 0.0;
                 int planCount = 0;
-                for (StudyPlan sp : plans) {
-                    List<com.studygenie.backend.entity.PlanTask> tasks = planTaskRepository.findByStudyPlanId(sp.getId());
-                    if (tasks != null && !tasks.isEmpty()) {
-                        long done = tasks.stream().filter(t -> Boolean.TRUE.equals(t.getIsCompleted())).count();
-                        sumPct += (done * 100.0) / tasks.size();
+                for (StudyPlanRepository.CoursePlanProgressProjection sp : item.planRows()) {
+                    long total = sp.getTotalTasks() != null ? sp.getTotalTasks() : 0L;
+                    if (total > 0) {
+                        long done = sp.getCompletedTasks() != null ? sp.getCompletedTasks() : 0L;
+                        sumPct += (done * 100.0) / total;
                         planCount++;
                     }
                 }
@@ -487,28 +539,26 @@ public class ExamController {
 
             Long uploaderId = null;
             String uploader = "Peer Student";
-            if (syl != null && syl.getUploadedBy() != null) {
-                Student sylUploader = syl.getUploadedBy();
-                Long sylUniId = sylUploader.getUniversity() != null ? sylUploader.getUniversity().getId() : null;
-                if (currentUniId.equals(sylUniId) && sylUploader.isShowInCommunityLists()) {
-                    uploaderId = sylUploader.getId();
-                    uploader = (sylUploader.getFullName() != null && !sylUploader.getFullName().isBlank()
-                            && !sylUploader.getFullName().equalsIgnoreCase("You"))
-                            ? sylUploader.getFullName().trim()
+            SyllabusRepository.ChallengeSyllabusTopicRow uMeta = item.uploaderMeta();
+            if (uMeta != null && uMeta.getUploaderId() != null) {
+                if (currentUniId.equals(uMeta.getUploaderUniversityId()) && Boolean.TRUE.equals(uMeta.getUploaderShowInCommunityLists())) {
+                    uploaderId = uMeta.getUploaderId();
+                    String fn = uMeta.getUploaderFullName();
+                    uploader = (fn != null && !fn.isBlank() && !fn.equalsIgnoreCase("You"))
+                            ? fn.trim()
                             : "Peer Student";
                 }
             }
 
-            String uniName = student.getUniversity() != null ? student.getUniversity().getName() : "University";
             String colName = matchedCourse.getCollege() != null ? matchedCourse.getCollege().getName() : "College";
 
             result.add(new CommunityExamChallengeDto(
-                    nearestExam.id(),
+                    item.nearestExam().id(),
                     matchedCourseId,
                     courseName,
-                    nearestExam.examType(),
-                    nearestExam.examDate(),
-                    nearestExam.professor(),
+                    item.nearestExam().examType(),
+                    item.nearestExam().examDate(),
+                    item.nearestExam().professor(),
                     uploaderId,
                     uploader,
                     uniName,
@@ -519,8 +569,8 @@ public class ExamController {
                     topicsCount,
                     estimatedReviewHours,
                     realStudyingCount,
-                    isJoined,
-                    examItems,
+                    item.isJoined(),
+                    item.examItems(),
                     activity
             ));
         }

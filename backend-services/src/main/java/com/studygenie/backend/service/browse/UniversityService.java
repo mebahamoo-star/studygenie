@@ -13,6 +13,10 @@ import java.util.stream.Collectors;
 @Service
 public class UniversityService {
 
+    private static final long CACHE_TTL_MS = 10 * 60_000L;
+    private record CachedList(long timestamp, List<UniversityDto> data) {}
+    private volatile CachedList allCache;
+
     private final UniversityRepository universityRepository;
 
     public UniversityService(UniversityRepository universityRepository) {
@@ -21,9 +25,15 @@ public class UniversityService {
 
     @Transactional(readOnly = true)
     public List<UniversityDto> getAllUniversities() {
-        return universityRepository.findAll().stream()
+        CachedList cached = allCache;
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp() < CACHE_TTL_MS)) {
+            return cached.data();
+        }
+        List<UniversityDto> list = universityRepository.findAll().stream()
                 .map(this::toDto)
                 .collect(Collectors.toList());
+        allCache = new CachedList(System.currentTimeMillis(), list);
+        return list;
     }
 
     @Transactional(readOnly = true)
@@ -53,6 +63,7 @@ public class UniversityService {
             }
         }
         University created = universityRepository.save(University.builder().name(trimmed).city(trimmedCity).build());
+        allCache = null;
         return toDto(created);
     }
 

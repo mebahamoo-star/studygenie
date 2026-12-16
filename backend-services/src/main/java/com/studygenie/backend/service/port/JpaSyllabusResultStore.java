@@ -220,6 +220,7 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
             course.setStatus(CourseStatus.READY);
         }
         courseRepository.save(course);
+        com.studygenie.backend.controller.v1.ExamController.invalidateChallengesCache();
         log.info("Successfully persisted {} new topics (total: {}) for course '{}' (ID: {}). Status set to READY.",
                 addedCount, existingTopics.size() + addedCount, course.getName(), course.getId());
         return course.getId();

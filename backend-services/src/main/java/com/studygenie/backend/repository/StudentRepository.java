@@ -58,4 +58,31 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
 
     @Query(value = "SELECT COUNT(*) FROM student_courses WHERE course_id = :courseId AND student_id = :studentId", nativeQuery = true)
     long countEnrollmentByCourseIdAndStudentId(@Param("courseId") Long courseId, @Param("studentId") Long studentId);
+
+    @Query("SELECT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef WHERE s.id = :id")
+    Optional<Student> findByIdWithAffiliation(@Param("id") Long id);
+
+    @Query(value = "SELECT course_id, student_id FROM student_courses WHERE course_id IN (:courseIds)", nativeQuery = true)
+    List<Object[]> findEnrollmentPairsByCourseIds(@Param("courseIds") java.util.Collection<Long> courseIds);
+
+    interface CohortStudentProjection {
+        Long getId();
+        String getFullName();
+        String getAvatarUrl();
+        java.time.LocalDateTime getLastActiveAt();
+        java.time.LocalDate getLastStudyDate();
+        boolean getShowInCommunityLists();
+    }
+
+    @Query("""
+            SELECT s.id AS id,
+                   s.fullName AS fullName,
+                   s.avatarUrl AS avatarUrl,
+                   s.lastActiveAt AS lastActiveAt,
+                   s.lastStudyDate AS lastStudyDate,
+                   s.showInCommunityLists AS showInCommunityLists
+            FROM Student s
+            WHERE s.id IN :ids
+            """)
+    List<CohortStudentProjection> findCohortProfilesByIdIn(@Param("ids") java.util.Collection<Long> ids);
 }
