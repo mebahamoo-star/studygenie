@@ -152,25 +152,62 @@ export function ProfileSection({
     return () => onDirtyChange("profile", false);
   }, [hasChanges, onDirtyChange]);
 
+  const [authTick, setAuthTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setAuthTick((t) => t + 1);
+    window.addEventListener("storage", bump);
+    window.addEventListener("sg-auth-updated", bump);
+    return () => {
+      window.removeEventListener("storage", bump);
+      window.removeEventListener("sg-auth-updated", bump);
+    };
+  }, []);
+
   const resolvedAcademicAffiliation = useMemo(() => {
-    const storedUniName = getStoredUser()?.universityName;
-    const uni = UNIVERSITIES_CATALOG.find((u) => u.id === profile.universityId);
+    const storedUser = getStoredUser();
+    const storedUniName = storedUser?.universityName;
+    const storedColName = storedUser?.college;
+    const allCols = UNIVERSITIES_CATALOG.flatMap((u) => u.colleges);
+    const uni =
+      (storedUniName
+        ? UNIVERSITIES_CATALOG.find(
+            (u) =>
+              u.nameEn.toLowerCase() === storedUniName.trim().toLowerCase() ||
+              u.nameEn.toLowerCase().includes(storedUniName.trim().toLowerCase()) ||
+              storedUniName.trim().toLowerCase().includes(u.nameEn.toLowerCase()) ||
+              u.nameAr === storedUniName.trim()
+          )
+        : undefined) || UNIVERSITIES_CATALOG.find((u) => u.id === profile.universityId);
     const col =
+      (storedColName
+        ? (uni?.colleges || allCols).find(
+            (c) =>
+              c.nameEn.toLowerCase() === storedColName.trim().toLowerCase() ||
+              c.nameAr === storedColName.trim() ||
+              (storedColName.toLowerCase().includes("information technology") && c.id.endsWith("_it"))
+          )
+        : undefined) ||
       uni?.colleges.find((c) => c.id === profile.collegeId) ||
-      UNIVERSITIES_CATALOG.flatMap((u) => u.colleges).find((c) => c.id === profile.collegeId);
+      allCols.find((c) => c.id === profile.collegeId);
     return {
       universityLabel: uni
         ? isRtl
           ? uni.nameAr
           : uni.nameEn
         : storedUniName || profile.universityId || "—",
-      collegeLabel: col
-        ? isRtl
-          ? col.nameAr
-          : col.nameEn
-        : profile.collegeId || "—",
+      collegeLabel: storedColName
+        ? col
+          ? isRtl
+            ? col.nameAr
+            : col.nameEn
+          : storedColName
+        : col
+          ? isRtl
+            ? col.nameAr
+            : col.nameEn
+          : profile.collegeId || "—",
     };
-  }, [profile.universityId, profile.collegeId, isRtl]);
+  }, [profile.universityId, profile.collegeId, isRtl, authTick]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

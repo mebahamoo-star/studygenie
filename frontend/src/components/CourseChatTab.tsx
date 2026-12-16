@@ -215,7 +215,7 @@ export function CourseChatTab({
       .filter((t) => t.id != null)
       .map((t) => ({
         id: String(t.id),
-        title: t.chapterTitle || `Topic ${t.id}`,
+        title: t.chapterTitle || t.name || t.title || `Topic ${t.id}`,
       }));
   }, [topics]);
 

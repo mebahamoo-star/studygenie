@@ -252,7 +252,7 @@ export function NotificationCenter() {
       }
       const qs = new URLSearchParams(search).toString();
       window.dispatchEvent(new CustomEvent("sg-open-exam-notification", { detail: search }));
-      void navigate({ to: (qs ? `/dashboard?${qs}` : "/dashboard") as any });
+      void navigate({ to: (qs ? `/challenges?${qs}` : "/challenges") as any });
     }
   };
 

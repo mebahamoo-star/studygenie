@@ -29,6 +29,38 @@ function ChallengesPage() {
   } = useChallenges({ scope: "all" });
   const [enrolledCourses, setEnrolledCourses] = useState<Course[]>(() => getUserCourses());
   const [exams, setExams] = useState<Exam[]>(() => loadExamsForUser());
+  const [highlightExamId, setHighlightExamId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("highlightExamId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [highlightCourseId, setHighlightCourseId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("courseId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOpenExamNotif = (e: Event) => {
+      const detail = (e as CustomEvent<{ highlightExamId?: string; courseId?: string }>).detail;
+      const exId = Number(detail?.highlightExamId);
+      const cId = Number(detail?.courseId);
+      setHighlightExamId(Number.isFinite(exId) && exId > 0 ? exId : null);
+      setHighlightCourseId(Number.isFinite(cId) && cId > 0 ? cId : null);
+      void invalidateChallenges();
+      void refetch();
+    };
+    window.addEventListener("sg-open-exam-notification", onOpenExamNotif);
+    return () => window.removeEventListener("sg-open-exam-notification", onOpenExamNotif);
+  }, [invalidateChallenges, refetch]);
 
   const academic = getUserAcademicProfile();
   const universityName = user?.universityName || academic?.uni?.name || null;
@@ -113,6 +145,8 @@ function ChallengesPage() {
         error={error}
         isProfileIncomplete={isProfileIncomplete}
         timezone={user?.timezone}
+        highlightExamId={highlightExamId}
+        highlightCourseId={highlightCourseId}
         onRetry={() => void refetch()}
         onJoinSubmit={handleJoinSubmit}
         onReportCourse={() => toast.info("Open the course page to report details.")}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertCircle,
@@ -76,6 +76,8 @@ export interface ClassmateChallengesSectionProps {
   error: string | null;
   isProfileIncomplete?: boolean;
   timezone?: string | null;
+  highlightExamId?: number | null;
+  highlightCourseId?: number | null;
   onRetry: () => void;
   onJoinSubmit: (challenge: CommunityChallenge, params: ChallengeJoinSubmit) => Promise<void>;
   onReportCourse: (course: { name: string; id?: number | null }) => void;
@@ -91,6 +93,8 @@ export function ClassmateChallengesSection({
   error,
   isProfileIncomplete = false,
   timezone,
+  highlightExamId,
+  highlightCourseId,
   onRetry,
   onJoinSubmit,
   onReportCourse,
@@ -111,6 +115,66 @@ export function ClassmateChallengesSection({
   const [previewChallenge, setPreviewChallenge] = useState<CommunityChallenge | null>(null);
   const [joinChallenge, setJoinChallenge] = useState<CommunityChallenge | null>(null);
   const [submittingJoin, setSubmittingJoin] = useState(false);
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const handledHighlightRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (loading || (!highlightExamId && !highlightCourseId) || challenges.length === 0) return;
+    const reqKey = `${highlightExamId ?? ""}-${highlightCourseId ?? ""}`;
+    if (handledHighlightRef.current === reqKey) return;
+
+    const match = challenges.find((ch) => {
+      if (
+        highlightExamId &&
+        (Number(ch.id) === Number(highlightExamId) ||
+          ch.exams?.some((ex) => Number(ex.id) === Number(highlightExamId)))
+      ) {
+        return true;
+      }
+      if (highlightCourseId && Number(ch.courseId) === Number(highlightCourseId)) {
+        return true;
+      }
+      return false;
+    });
+    if (!match) return;
+
+    handledHighlightRef.current = reqKey;
+    const matchKey = String(match.courseId || match.id || match.courseName);
+
+    if (match.isJoined && viewMode === "discover") {
+      setViewMode("all");
+    }
+    if (search) setSearch("");
+    if (examFilter !== "ALL") setExamFilter("ALL");
+
+    if (highlightExamId && match.exams?.length) {
+      const idx = match.exams.findIndex((ex) => Number(ex.id) === Number(highlightExamId));
+      if (idx >= 0) {
+        setSelectedExamIndexByCourse((prev) => ({
+          ...prev,
+          [String(match.courseId || match.courseName)]: idx,
+        }));
+      }
+    }
+
+    setHighlightedKey(matchKey);
+    const scrollTimer = setTimeout(() => {
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(matchKey)
+          : matchKey.replace(/"/g, '\\"');
+      const el = document.querySelector(`[data-challenge-course-id="${escaped}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 80);
+
+    const clearTimer = setTimeout(() => setHighlightedKey(null), 3200);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [challenges, loading, highlightExamId, highlightCourseId, viewMode, search, examFilter]);
 
   const handleSortChange = (next: ChallengeSortFilter) => {
     setSortBy(next);
@@ -382,12 +446,22 @@ export function ClassmateChallengesSection({
             const activeToday = ch.activity?.activeLast24hCount ?? 0;
             const avgProgress = ch.activity?.averageProgressPercent;
 
+            const cardKey = String(ch.courseId || ch.id || ch.courseName);
+            const isHighlighted = highlightedKey === cardKey;
+
             return (
-              <Card
-                key={String(ch.courseId || ch.id || ch.courseName)}
-                tabIndex={0}
-                className="group relative flex min-w-[290px] snap-start flex-col justify-between rounded-2xl border p-4 transition duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:min-w-0"
+              <div
+                key={cardKey}
+                data-challenge-course-id={cardKey}
+                className="min-w-[290px] snap-start sm:min-w-0"
               >
+                <Card
+                  className={cn(
+                    "group relative flex h-full flex-col justify-between rounded-2xl border p-4 transition-all duration-500 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                    isHighlighted &&
+                      "border-primary/70 ring-2 ring-primary/40 shadow-[0_0_28px_-2px_rgba(124,58,237,0.45)] dark:shadow-[0_0_28px_-2px_rgba(167,139,250,0.4)]"
+                  )}
+                >
                 <div className="space-y-3">
                   {/* Top Row: Icon + Urgency + Report */}
                   <div className="flex items-start justify-between gap-2">
@@ -551,6 +625,7 @@ export function ClassmateChallengesSection({
                   </Button>
                 </div>
               </Card>
+              </div>
             );
           })}
         </div>
