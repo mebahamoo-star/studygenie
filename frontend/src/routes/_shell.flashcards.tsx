@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
@@ -56,11 +56,11 @@ export const Route = createFileRoute("/_shell/flashcards")({
   component: Flashcards,
 });
 
-const ratings: { label: string; keyHint: string; cls: string; sub: string; xpLabel: string; rating: Sm2Rating }[] = [
-  { label: "Again", keyHint: "1", cls: "bg-destructive text-destructive-foreground", sub: "<1m", xpLabel: "0 XP", rating: "AGAIN" },
-  { label: "Hard", keyHint: "2", cls: "bg-warning text-primary-foreground", sub: "6m", xpLabel: "+5 XP", rating: "HARD" },
-  { label: "Good", keyHint: "3", cls: "bg-success text-primary-foreground", sub: "1d", xpLabel: "+15 XP", rating: "GOOD" },
-  { label: "Easy", keyHint: "4", cls: "bg-info text-primary-foreground", sub: "4d", xpLabel: "+25 XP", rating: "EASY" },
+const ratings: { label: string; keyHint: string; cls: string; sub: string; rating: Sm2Rating }[] = [
+  { label: "Again", keyHint: "1", cls: "bg-destructive text-destructive-foreground", sub: "<1m", rating: "AGAIN" },
+  { label: "Hard", keyHint: "2", cls: "bg-warning text-primary-foreground", sub: "6m", rating: "HARD" },
+  { label: "Good", keyHint: "3", cls: "bg-success text-primary-foreground", sub: "1d", rating: "GOOD" },
+  { label: "Easy", keyHint: "4", cls: "bg-info text-primary-foreground", sub: "4d", rating: "EASY" },
 ];
 
 interface FlashcardItem {
@@ -105,8 +105,6 @@ function Flashcards() {
     easy: 0,
     totalPoints: 0,
   });
-  const [xpPopups, setXpPopups] = useState<{ id: number; amount: number }[]>([]);
-  const xpPopupIdRef = useRef(0);
   const [dailyLimitReached, setDailyLimitReached] = useState(false);
   const [dailyFlashcardXp, setDailyFlashcardXp] = useState<number | null>(null);
   const [dailyFlashcardXpLimit, setDailyFlashcardXpLimit] = useState<number>(300);
@@ -309,15 +307,6 @@ function Flashcards() {
     audio.playEffect("flip");
   }, [audio]);
 
-  const triggerXpPopup = useCallback((amount: number) => {
-    if (amount <= 0) return;
-    const id = ++xpPopupIdRef.current;
-    setXpPopups((prev) => [...prev, { id, amount }]);
-    setTimeout(() => {
-      setXpPopups((prev) => prev.filter((p) => p.id !== id));
-    }, 1100);
-  }, []);
-
   const handleRate = useCallback((r: Sm2Rating) => {
     const currentCard = cards[cardIndex];
     if (!currentCard) return;
@@ -393,7 +382,6 @@ function Flashcards() {
                   ...prev,
                   totalPoints: prev.totalPoints + actualEarned,
                 }));
-                triggerXpPopup(actualEarned);
               }
               if (typeof res.dailyFlashcardXp === "number") {
                 setDailyFlashcardXp(res.dailyFlashcardXp);
@@ -438,7 +426,7 @@ function Flashcards() {
         })
         .catch(() => {});
     }
-  }, [cards, cardIndex, kitId, refreshGamification, correctStreak, audio, triggerXpPopup, celebrateBadges]);
+  }, [cards, cardIndex, kitId, refreshGamification, correctStreak, audio, celebrateBadges]);
 
   // Lightweight canvas confetti when deck session completes
   useEffect(() => {
@@ -531,7 +519,7 @@ function Flashcards() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedCourse, cards.length, sessionCompleted, genModalOpen, flip, handleRate, handleFlipCard]);
+  }, [phase, selectedCourse, cards.length, sessionCompleted, genModalOpen, flip, handleRate, handleFlipCard]);
 
   const handleRestartDeck = () => {
     setCardIndex(0);
@@ -1034,23 +1022,6 @@ function Flashcards() {
           )}
 
           <div className="relative [perspective:1200px]">
-            <div className="pointer-events-none absolute -top-5 left-1/2 z-20 -translate-x-1/2">
-              <AnimatePresence>
-                {xpPopups.map((popup) => (
-                  <motion.div
-                    key={popup.id}
-                    data-testid="flashcard-xp-popup"
-                    initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 12, scale: 0.8 }}
-                    animate={{ opacity: 1, y: -18, scale: 1.05 }}
-                    exit={{ opacity: 0, y: -38, scale: 0.95 }}
-                    transition={{ duration: prefersReduced ? 0.15 : 0.75, ease: "easeOut" }}
-                    className="inline-flex items-center gap-1 rounded-full bg-gradient-gold px-3.5 py-1 text-xs font-extrabold text-gold-foreground shadow-soft"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />+{popup.amount} XP
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
             <motion.div
               key={`${currentCard?.id ?? "card"}-${cardIndex}`}
               role="button"
@@ -1182,7 +1153,7 @@ function Flashcards() {
                 <span className="absolute right-2 top-1.5 text-[10px] font-mono opacity-75">{r.keyHint}</span>
                 {r.label}
                 <div className="text-xs font-semibold opacity-80">
-                  {r.sub} · {r.xpLabel}
+                  {r.sub}
                 </div>
               </button>
             ))}
