@@ -74,7 +74,7 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
         String getAvatarUrl();
         java.time.LocalDateTime getLastActiveAt();
         java.time.LocalDate getLastStudyDate();
-        boolean getShowInCommunityLists();
+        Boolean getShowInCommunityLists();
     }
 
     @Query("""

@@ -419,7 +419,10 @@ public class ExamController {
             Long matchedCourseId = matchedCourse.getId();
 
             List<SyllabusRepository.ChallengeSyllabusTopicRow> sylRows = syllabusRowsByCourseId.getOrDefault(matchedCourseId, List.of());
-            SyllabusRepository.ChallengeSyllabusTopicRow uploaderMeta = sylRows.isEmpty() ? null : sylRows.get(0);
+            SyllabusRepository.ChallengeSyllabusTopicRow uploaderMeta = sylRows.stream()
+                    .filter(r -> r.getUploaderId() != null)
+                    .findFirst()
+                    .orElse(sylRows.isEmpty() ? null : sylRows.get(0));
             if (uploaderMeta != null && Objects.equals(uploaderMeta.getUploaderId(), currentStudentId)) {
                 continue;
             }
@@ -510,7 +513,7 @@ public class ExamController {
                 if (activeRecent) {
                     activeLast24hCount++;
                 }
-                if (cs.getShowInCommunityLists() && recentJoiners.size() < 4) {
+                if (!Boolean.FALSE.equals(cs.getShowInCommunityLists()) && recentJoiners.size() < 4) {
                     String display = (cs.getFullName() != null && !cs.getFullName().isBlank()) ? cs.getFullName().trim() : "Classmate";
                     recentJoiners.add(new CommunityExamChallengeDto.RecentJoinerDto(cs.getId(), display, cs.getAvatarUrl()));
                 }
@@ -544,7 +547,7 @@ public class ExamController {
             String uploader = "Peer Student";
             SyllabusRepository.ChallengeSyllabusTopicRow uMeta = item.uploaderMeta();
             if (uMeta != null && uMeta.getUploaderId() != null) {
-                if (currentUniId.equals(uMeta.getUploaderUniversityId()) && Boolean.TRUE.equals(uMeta.getUploaderShowInCommunityLists())) {
+                if (currentUniId.equals(uMeta.getUploaderUniversityId()) && !Boolean.FALSE.equals(uMeta.getUploaderShowInCommunityLists())) {
                     uploaderId = uMeta.getUploaderId();
                     String fn = uMeta.getUploaderFullName();
                     uploader = (fn != null && !fn.isBlank() && !fn.equalsIgnoreCase("You"))

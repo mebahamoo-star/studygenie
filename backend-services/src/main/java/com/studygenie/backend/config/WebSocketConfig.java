@@ -48,7 +48,17 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 "ionic://*",
                 "http://10.0.2.2*",
                 "http://127.0.0.1*",
-                "http://192.168.*"
+                "https://127.0.0.1*",
+                "http://192.168.*",
+                "https://192.168.*",
+                "http://10.*",
+                "https://10.*",
+                "http://172.*",
+                "https://172.*",
+                "http://100.*",
+                "https://100.*",
+                "http://*.local*",
+                "https://*.local*"
         ));
         registry.addEndpoint("/ws")
                 .setAllowedOriginPatterns(patterns.toArray(String[]::new));
