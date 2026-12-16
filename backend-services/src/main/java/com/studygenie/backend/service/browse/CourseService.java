@@ -53,10 +53,13 @@ import com.studygenie.backend.repository.SyllabusFileRepository;
 import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
 import com.studygenie.backend.repository.UniversityRepository;
+import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.ai.StudyPlanService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -415,6 +418,14 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("PDF file not found for this course"));
     }
 
+    private Student resolveCurrentStudent() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user && user.id() != null) {
+            return studentRepository.findById(user.id()).orElse(null);
+        }
+        return null;
+    }
+
     @Transactional
     public TopicDto addTopic(Long courseId, String chapterTitle, Double estimatedHours) {
         Course course = courseRepository.findById(courseId)
@@ -424,13 +435,27 @@ public class CourseService {
         if (syllabus == null) {
             syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
             if (syllabus == null) {
+                Student uploader = resolveCurrentStudent();
                 syllabus = Syllabus.builder()
                         .course(course)
+                        .uploadedBy(uploader)
                         .createdAt(LocalDateTime.now())
                         .build();
                 syllabus = syllabusRepository.save(syllabus);
+            } else if (syllabus.getUploadedBy() == null) {
+                Student uploader = resolveCurrentStudent();
+                if (uploader != null) {
+                    syllabus.setUploadedBy(uploader);
+                    syllabus = syllabusRepository.save(syllabus);
+                }
             }
             course.setSyllabus(syllabus);
+        } else if (syllabus.getUploadedBy() == null) {
+            Student uploader = resolveCurrentStudent();
+            if (uploader != null) {
+                syllabus.setUploadedBy(uploader);
+                syllabus = syllabusRepository.save(syllabus);
+            }
         }
 
         List<Topic> existingTopics = topicRepository.findBySyllabusId(syllabus.getId());

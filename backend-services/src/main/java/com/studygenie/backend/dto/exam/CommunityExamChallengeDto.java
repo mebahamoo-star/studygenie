@@ -10,6 +10,7 @@ public record CommunityExamChallengeDto(
     @JsonProperty("exam_type") String examType,
     @JsonProperty("exam_date") LocalDate examDate,
     @JsonProperty("professor") String professor,
+    @JsonProperty("uploader_id") Long uploaderId,
     @JsonProperty("uploader_name") String uploaderName,
     @JsonProperty("university_name") String universityName,
     @JsonProperty("college_name") String collegeName,

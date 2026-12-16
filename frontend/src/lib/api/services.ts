@@ -1147,6 +1147,7 @@ export interface CommunityChallenge {
   examType: string;
   examDate: string;
   professor?: string;
+  uploaderId?: number | null;
   uploaderName?: string;
   universityName?: string;
   collegeName?: string;
@@ -1180,6 +1181,7 @@ export const examService = {
         examType: item.exam_type || item.examType || item.type || "Midterm Exam",
         examDate: item.exam_date || item.examDate || item.date,
         professor: item.professor || "Faculty",
+        uploaderId: item.uploader_id ?? item.uploaderId ?? null,
         uploaderName: item.uploader_name || item.uploaderName || "Classmate",
         universityName: item.university_name || item.universityName,
         collegeName: item.college_name || item.collegeName,

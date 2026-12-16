@@ -2,15 +2,19 @@ package com.studygenie.backend;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import javax.sql.DataSource;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.net.URI;
+import java.sql.Connection;
 
 @SpringBootApplication
 @ConfigurationPropertiesScan
@@ -22,6 +26,25 @@ public class BackendApplication {
 	public static void main(String[] args) {
 		loadDotenv();
 		SpringApplication.run(BackendApplication.class, args);
+	}
+
+	@Bean
+	public ApplicationRunner logActiveDataSourceUrl(DataSource dataSource) {
+		return args -> {
+			try (Connection conn = dataSource.getConnection()) {
+				String rawUrl = conn.getMetaData().getURL();
+				log.info("Active DataSource URL: {}", sanitizeJdbcUrl(rawUrl));
+			} catch (Exception e) {
+				log.warn("Could not inspect active DataSource URL: {}", e.getMessage());
+			}
+		};
+	}
+
+	static String sanitizeJdbcUrl(String rawUrl) {
+		if (rawUrl == null || rawUrl.isBlank()) return "<unknown>";
+		String sanitized = rawUrl.replaceAll("(?i)://[^/@]+@", "://");
+		sanitized = sanitized.replaceAll("(?i)([?&](?:password|pwd|user)=)[^&]*", "$1***");
+		return sanitized;
 	}
 
 	private static void loadDotenv() {

@@ -11,6 +11,8 @@ import com.studygenie.backend.security.RefreshTokenGenerator;
 import com.studygenie.backend.service.auth.inmemory.InMemoryPasswordResetTokenStore;
 import com.studygenie.backend.service.email.EmailService;
 import com.studygenie.backend.service.email.EmailValidationService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,6 +29,7 @@ import java.util.Locale;
 @Service
 public class AuthService {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final long EMAIL_OTP_EXPIRATION_MINUTES = 10L;
     private static final long EMAIL_RESEND_COOLDOWN_SECONDS = 60L;
@@ -60,24 +63,13 @@ public class AuthService {
                 refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService, null, null, clock, passwordResetExpirationMinutes);
     }
 
-    public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
-                       PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
-                       RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
-                       LoginAttemptService loginAttemptService, EmailService emailService,
-                       EmailValidationService emailValidationService,
-                       Clock clock, long passwordResetExpirationMinutes) {
-        this(userStore, refreshStore, passwordResetTokenStore, jwtService,
-                refreshTokenGenerator, passwordEncoder, loginAttemptService, emailService,
-                emailValidationService, null, clock, passwordResetExpirationMinutes);
-    }
-
     @Autowired
     public AuthService(UserAccountStore userStore, RefreshTokenStore refreshStore,
                        PasswordResetTokenStore passwordResetTokenStore, JwtService jwtService,
                        RefreshTokenGenerator refreshTokenGenerator, PasswordEncoder passwordEncoder,
                        LoginAttemptService loginAttemptService, EmailService emailService,
                        EmailValidationService emailValidationService,
-                       @Autowired(required = false) com.studygenie.backend.service.gamification.ActivityService activityService,
+                       com.studygenie.backend.service.gamification.ActivityService activityService,
                        Clock clock,
                        @Value("${auth.password-reset.expiration-minutes:15}") long passwordResetExpirationMinutes) {
         this.userStore = userStore;
@@ -220,7 +212,7 @@ public class AuthService {
                 userStore.updateTimezone(user.id(), zone.getId());
                 user = userStore.findById(user.id()).orElse(user);
             } catch (java.time.DateTimeException e) {
-                throw new BadRequestException("Invalid timezone: " + request.timezone());
+                log.warn("Ignoring invalid timezone '{}' during login for user {}: {}", request.timezone(), user.id(), e.getMessage());
             }
         }
         recordDailyLogin(user);
@@ -228,7 +220,11 @@ public class AuthService {
     }
 
     private void recordDailyLogin(UserAccount user) {
-        if (activityService == null || user == null) return;
+        if (user == null) return;
+        if (activityService == null) {
+            log.warn("ActivityService is not available; skipping DAILY_LOGIN for user {}", user.id());
+            return;
+        }
         try {
             java.time.ZoneId zone = activityService.resolveUserZone(user.id());
             java.time.LocalDate today = java.time.LocalDate.now(clock.withZone(zone));
@@ -239,7 +235,9 @@ public class AuthService {
                     1,
                     user.fullName()
             );
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.warn("Failed to record DAILY_LOGIN for user {}: {}", user.id(), e.getMessage(), e);
+        }
     }
 
     public AuthResponse refresh(RefreshRequest request) {
@@ -265,7 +263,7 @@ public class AuthService {
         }
 
         refreshStore.revoke(record.id());
-        
+        recordDailyLogin(user);
         return issueTokens(user, record.rememberMe());
     }
 

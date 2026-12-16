@@ -20,7 +20,9 @@ import com.studygenie.backend.service.gamification.LevelCalculator;
 import com.studygenie.backend.service.port.GamificationStore;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -173,15 +175,19 @@ public class JpaGamificationStore implements GamificationStore {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordStudyDate(Long userId, LocalDate studyDate) {
         if (studyDayRepository == null || userId == null || studyDate == null) return;
         if (!studyDayRepository.existsByStudentIdAndStudyDate(userId, studyDate)) {
             studentRepository.findById(userId).ifPresent(student -> {
-                studyDayRepository.saveAndFlush(StudyDay.builder()
-                        .student(student)
-                        .studyDate(studyDate)
-                        .build());
+                try {
+                    studyDayRepository.saveAndFlush(StudyDay.builder()
+                            .student(student)
+                            .studyDate(studyDate)
+                            .build());
+                } catch (DataIntegrityViolationException ignored) {
+                    // Concurrent insert for the same (student_id, study_date) is safe to ignore
+                }
             });
         }
     }

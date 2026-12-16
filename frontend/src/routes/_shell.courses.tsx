@@ -101,7 +101,7 @@ import { browseService, syllabusService, examService, chatService } from "@/lib/
 import { fetchApi, getStoredAccessToken, getStoredUser } from "@/lib/api/client";
 import { useApp } from "@/lib/app-state";
 
-import { deduplicateTopics, getUserCourses, saveUserCourses, getUserTaskKits, saveUserTaskKits, getUserStoragePrefix, toLocalDateStr, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, isCourseMaterialUploaded } from "@/lib/courses-util";
+import { deduplicateTopics, getUserCourses, saveUserCourses, getUserTaskKits, saveUserTaskKits, getUserStoragePrefix, toLocalDateStr, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, saveUserAcademicProfile, isCourseMaterialUploaded } from "@/lib/courses-util";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
 
 import { clearExam, deleteExam, isCourseEnrolled, loadExam, loadExams, saveExam, daysUntil } from "@/lib/exam";
@@ -117,6 +117,44 @@ import type { Course, CourseMemberDto, CourseStatus, Topic } from "@/lib/api/typ
 import { cn } from "@/lib/utils";
 
 
+
+async function resolveNumericCollegeId(): Promise<number | null> {
+  const academic = getUserAcademicProfile();
+  const cachedId = Number(academic.col?.id);
+  if (academic.col?.id && Number.isFinite(cachedId) && cachedId > 0) {
+    return cachedId;
+  }
+  const storedUser = getStoredUser();
+  const uniName = (storedUser?.universityName || academic.uni?.name || "").trim().toLowerCase();
+  const colName = (storedUser?.college || academic.col?.name || "").trim().toLowerCase();
+  if (!uniName && !academic.uni?.id) return null;
+
+  try {
+    let uniId = Number(academic.uni?.id);
+    if (!Number.isFinite(uniId) || uniId <= 0) {
+      const unis = await browseService.getUniversities();
+      const matchedUni = unis.find((u) => u.name.trim().toLowerCase() === uniName);
+      if (matchedUni) uniId = matchedUni.id;
+    }
+    if (!Number.isFinite(uniId) || uniId <= 0) return null;
+
+    const colleges = await browseService.getColleges(uniId);
+    const matchedCol = colName
+      ? colleges.find((c) => c.name.trim().toLowerCase() === colName)
+      : undefined;
+    if (matchedCol) {
+      saveUserAcademicProfile({
+        uni: academic.uni ?? (uniName ? { id: uniId, name: storedUser?.universityName || academic.uni?.name || "" } : undefined),
+        col: { id: matchedCol.id, name: matchedCol.name },
+        major: academic.major,
+      });
+      return matchedCol.id;
+    }
+  } catch {
+    // ignore lookup failures; caller handles null cleanly
+  }
+  return null;
+}
 
 export const Route = createFileRoute("/_shell/courses")({
 
@@ -504,10 +542,10 @@ function CoursesPage() {
 
 
     try {
-
-      const { col } = getUserAcademicProfile();
-
-      let colId = (col?.id && !isNaN(Number(col.id))) ? Number(col.id) : 1;
+      const colId = await resolveNumericCollegeId();
+      if (!colId) {
+        throw new Error("Could not determine your college. Please select your university and college in Settings first.");
+      }
 
       const created = await browseService.createCourse(colId, trimmed, newCourseType);
 
@@ -1127,10 +1165,10 @@ function EmptyUpload({
       if (!targetCourseId || String(targetCourseId).startsWith("course-") || String(targetCourseId).startsWith("c-")) {
 
         try {
-
-          const { col } = getUserAcademicProfile();
-
-      let colId = (col?.id && !isNaN(Number(col.id))) ? Number(col.id) : 1;
+          const colId = await resolveNumericCollegeId();
+          if (!colId) {
+            throw new Error("Could not determine your college. Please select your university and college in Settings first.");
+          }
 
           const created = await browseService.createCourse(colId, course?.name || "My Course");
 
@@ -2021,37 +2059,33 @@ function JoinChallenge({
       return;
     }
     try {
-      saveExam({
-        id: courseExam?.id,
-        course: course.name,
-        courseId: course.id,
-        type: examFormType || "Final Exam",
-        date: examFormDate,
-        professor: examFormProf || "",
-      });
-
       if (getStoredAccessToken()) {
-        try {
-          const created = await examService.createExam({
-            course: course.name,
-            courseId: typeof course.id === "number" ? course.id : undefined,
-            type: examFormType || "Final Exam",
-            date: examFormDate,
-            professor: examFormProf || "",
+        const created = await examService.createExam({
+          course: course.name,
+          courseId: typeof course.id === "number" ? course.id : undefined,
+          type: examFormType || "Final Exam",
+          date: examFormDate,
+          professor: examFormProf || "",
+        });
+        if (created) {
+          saveExam({
+            id: String(created.id),
+            course: created.course,
+            courseId: created.courseId || course.id,
+            type: created.type,
+            date: created.date,
+            professor: created.professor || "",
           });
-          if (created) {
-            saveExam({
-              id: String(created.id),
-              course: created.course,
-              courseId: created.courseId || course.id,
-              type: created.type,
-              date: created.date,
-              professor: created.professor || "",
-            });
-          }
-        } catch (apiErr) {
-          console.warn("Backend exam sync error:", apiErr);
         }
+      } else {
+        saveExam({
+          id: courseExam?.id,
+          course: course.name,
+          courseId: course.id,
+          type: examFormType || "Final Exam",
+          date: examFormDate,
+          professor: examFormProf || "",
+        });
       }
 
       const parsedDate = new Date(examFormDate + "T00:00:00");
