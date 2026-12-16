@@ -3,8 +3,9 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { pageHead } from "@/lib/head";
 import { useApp } from "@/lib/app-state";
-import { browseService, examService, type CommunityChallenge } from "@/lib/api/services";
-import { loadExamsForUser, saveExam, daysUntil, type Exam } from "@/lib/exam";
+import { browseService, type CommunityChallenge } from "@/lib/api/services";
+import { useChallenges } from "@/hooks/useChallenges";
+import { loadExamsForUser, saveExam, type Exam } from "@/lib/exam";
 import { getUserAcademicProfile, getUserCourses, getUserStoragePrefix, saveActivePlan, saveUserCourses } from "@/lib/courses-util";
 import type { Course } from "@/lib/api/types";
 import { ClassmateChallengesSection } from "@/components/challenges/ClassmateChallengesSection";
@@ -18,36 +19,27 @@ export const Route = createFileRoute("/_shell/challenges")({
 function ChallengesPage() {
   const nav = useNavigate();
   const { user } = useApp();
-  const [challenges, setChallenges] = useState<CommunityChallenge[]>([]);
+  const {
+    challenges,
+    loading,
+    error,
+    isProfileIncomplete,
+    refetch,
+    invalidateChallenges,
+  } = useChallenges({ scope: "all" });
   const [enrolledCourses, setEnrolledCourses] = useState<Course[]>(() => getUserCourses());
   const [exams, setExams] = useState<Exam[]>(() => loadExamsForUser());
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   const academic = getUserAcademicProfile();
   const universityName = user?.universityName || academic?.uni?.name || null;
   const collegeName = user?.college || academic?.col?.name || null;
 
-  const fetchChallenges = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [remote, myCourses] = await Promise.all([
-        examService.getCommunityChallenges(),
-        browseService.getEnrolledCourses().catch(() => getUserCourses()),
-      ]);
-      if (myCourses) setEnrolledCourses(myCourses);
-      const list = (remote || []).filter((item) => !item.examDate || daysUntil(item.examDate) >= 0);
-      setChallenges(list);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load classmate challenges.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void fetchChallenges();
+    browseService.getEnrolledCourses()
+      .then((myCourses) => {
+        if (myCourses) setEnrolledCourses(myCourses);
+      })
+      .catch(() => {});
   }, []);
 
   const handleJoinSubmit = async (ch: CommunityChallenge, params: ChallengeJoinSubmit) => {
@@ -90,7 +82,7 @@ function ChallengesPage() {
       saveActivePlan(planRes);
     }
 
-    setChallenges((prev) => prev.filter((item) => String(item.courseId) !== String(ch.courseId)));
+    await invalidateChallenges();
     toast.success(
       params.joinOnly
         ? `Joined ${ch.courseName}!`
@@ -119,7 +111,9 @@ function ChallengesPage() {
         userId={user?.id}
         loading={loading}
         error={error}
-        onRetry={() => void fetchChallenges()}
+        isProfileIncomplete={isProfileIncomplete}
+        timezone={user?.timezone}
+        onRetry={() => void refetch()}
         onJoinSubmit={handleJoinSubmit}
         onReportCourse={() => toast.info("Open the course page to report details.")}
       />

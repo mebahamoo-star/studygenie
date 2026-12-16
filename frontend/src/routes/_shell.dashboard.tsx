@@ -91,6 +91,7 @@ import { UserHoverLink } from "@/components/UserHoverLink";
 import { ClassmateChallengesSection } from "@/components/challenges/ClassmateChallengesSection";
 import { ChallengeTeaserCard } from "@/components/challenges/ChallengeTeaserCard";
 import type { ChallengeJoinSubmit } from "@/components/challenges/ChallengeJoinDialog";
+import { useChallenges } from "@/hooks/useChallenges";
 
 
 
@@ -305,13 +306,15 @@ function Dashboard() {
 
 
 
-  // Community challenges state
-
-  const [challenges, setChallenges] = useState<CommunityChallenge[]>([]);
-
-  const [loadingChallenges, setLoadingChallenges] = useState<boolean>(true);
-
-  const [challengesError, setChallengesError] = useState<string | null>(null);
+  // Community challenges via shared React Query hook (scope="discover")
+  const {
+    challenges,
+    loading: loadingChallenges,
+    error: challengesError,
+    isProfileIncomplete: challengesProfileIncomplete,
+    refetch: refetchChallenges,
+    invalidateChallenges,
+  } = useChallenges({ scope: "discover" });
 
   const [reportDialogOpen, setReportDialogOpen] = useState<boolean>(false);
 
@@ -371,117 +374,28 @@ function Dashboard() {
 
 
 
-  const loadChallenges = async (currentEnrolledCourses: Course[], currentExams: Exam[]) => {
-
-    setLoadingChallenges(true);
-
-    setChallengesError(null);
-
+  const updateCampusInfo = () => {
     let uniName = "";
-
     let colName = "";
-
     let majorName = "";
-
     let collegeId: number | string | undefined = undefined;
-
-
-
     try {
-
       const profile = getUserAcademicProfile();
-
       if (user?.universityName) {
         uniName = user.universityName;
       } else if (profile.uni?.name) {
         uniName = profile.uni.name;
       }
-
       if (profile.col?.name) colName = profile.col.name;
-
       if (profile.col?.id) collegeId = profile.col.id;
-
       if (profile.major?.name) majorName = profile.major.name;
-
     } catch {}
-
-
-
     setCampusInfo((prev) => ({
-
       uni: user?.universityName || prev.uni || uniName || "Your University",
-
       col: colName || "Your College",
-
       major: majorName || "Your Major",
-
       colId: collegeId,
-
     }));
-
-
-
-    const enrolledNames = new Set(currentEnrolledCourses.map((c) => c.name.toLowerCase().trim()));
-
-    currentExams.forEach((e) => enrolledNames.add(e.course.toLowerCase().trim()));
-
-
-
-    try {
-
-      // Fetch authentic community challenges from backend
-
-      const remote = await examService.getCommunityChallenges(collegeId);
-
-      const list = (remote || [])
-        .filter((item) => !item.examDate || daysUntil(item.examDate) >= 0)
-        .map((item) => {
-
-        const key = item.courseName.toLowerCase().trim();
-
-        const isJoined = enrolledNames.has(key);
-
-        return { ...item, isJoined };
-
-      });
-
-
-
-      // Sort: unjoined challenges first, then by date
-
-      list.sort((a, b) => {
-
-        if (a.isJoined !== b.isJoined) {
-
-          return a.isJoined ? 1 : -1;
-
-        }
-
-        return new Date(a.examDate).getTime() - new Date(b.examDate).getTime();
-
-      });
-
-
-
-      setChallenges(list);
-
-    } catch (err: any) {
-
-      console.error("Could not load community challenges:", {
-        status: err?.status,
-        body: err?.data ?? err?.message,
-      });
-
-      setChallengesError(err?.message || "Failed to load classmate exam challenges.");
-
-      setChallenges([]);
-
-    } finally {
-
-      setLoadingChallenges(false);
-
-    }
-
   };
 
 
@@ -531,7 +445,7 @@ function Dashboard() {
         saveActivePlan(planRes);
       }
 
-      setChallenges((prev) => prev.filter((item) => String(item.courseId) !== String(courseId)));
+      await invalidateChallenges();
 
       toast.success(
         params.joinOnly
@@ -702,19 +616,7 @@ function Dashboard() {
 
       if (topics.length === 0) {
 
-        setChallenges((prev) =>
-
-          prev.map((item) =>
-
-            item.courseName.toLowerCase().trim() === ch.courseName.toLowerCase().trim()
-
-              ? { ...item, isJoined: true }
-
-              : item
-
-          )
-
-        );
+        void invalidateChallenges();
 
         toast.warning(
 
@@ -894,19 +796,7 @@ function Dashboard() {
 
       // 6. Update dashboard state
 
-      setChallenges((prev) =>
-
-        prev.map((item) =>
-
-          item.courseName.toLowerCase().trim() === ch.courseName.toLowerCase().trim()
-
-            ? { ...item, isJoined: true }
-
-            : item
-
-        )
-
-      );
+      void invalidateChallenges();
 
 
 
@@ -1087,9 +977,8 @@ function Dashboard() {
 
 
 
-      // Refresh community challenges concurrently in background
-
-      loadChallenges(enrolled, validExams);
+      // Update campus display metadata
+      updateCampusInfo();
 
 
 
@@ -2385,7 +2274,9 @@ function Dashboard() {
           challenges={challenges}
           loading={loadingChallenges}
           error={challengesError}
-          onRetry={() => void loadChallenges(enrolledCourses, exams)}
+          isProfileIncomplete={challengesProfileIncomplete}
+          timezone={user?.timezone}
+          onRetry={() => void refetchChallenges()}
           onJoinSubmit={handleJoinChallengeWithOptions}
         />
       </div>

@@ -1238,19 +1238,24 @@ export interface CommunityChallenge {
 
 export const examService = {
   async getCommunityChallenges(
-    collegeId?: number | string,
-    page = 0,
-    size = 20,
+    options?: { scope?: "discover" | "all"; page?: number; size?: number } | number | string,
+    pageArg = 0,
+    sizeArg = 20,
   ): Promise<CommunityChallenge[]> {
     try {
+      const opts =
+        options && typeof options === "object"
+          ? options
+          : { scope: "discover" as const, page: pageArg, size: sizeArg };
+      const scope = opts.scope === "all" ? "all" : "discover";
+      const page = opts.page ?? 0;
+      const size = opts.size ?? 20;
+
       const params = new URLSearchParams();
-      if (collegeId !== undefined && collegeId !== null && /^\d+$/.test(String(collegeId).trim())) {
-        params.set("college_id", String(collegeId).trim());
-      }
+      params.set("scope", scope);
       if (page > 0) params.set("page", String(page));
       if (size !== 20) params.set("size", String(size));
-      const qs = params.toString();
-      const url = qs ? `/api/v1/exams/challenges?${qs}` : "/api/v1/exams/challenges";
+      const url = `/api/v1/exams/challenges?${params.toString()}`;
       const res = await fetchApi<any[]>(url);
       if (!res.data) return [];
       return res.data.map((item: any) => ({

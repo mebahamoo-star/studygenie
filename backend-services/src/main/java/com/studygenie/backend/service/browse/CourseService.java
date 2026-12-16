@@ -625,14 +625,6 @@ public class CourseService {
                 .orElseThrow(() -> new ResourceNotFoundException("PDF file not found for this course"));
     }
 
-    private Student resolveCurrentStudent() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user && user.id() != null) {
-            return studentRepository.findById(user.id()).orElse(null);
-        }
-        return null;
-    }
-
     @Transactional
     public void deleteSyllabusFile(Long courseId, String fileName, Long userId, boolean isAdmin) {
         Course course = courseRepository.findById(courseId)

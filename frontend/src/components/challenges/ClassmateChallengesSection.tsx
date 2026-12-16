@@ -25,11 +25,13 @@ import { UserHoverLink } from "@/components/UserHoverLink";
 import { cn } from "@/lib/utils";
 import type { CommunityChallenge } from "@/lib/api/services";
 import type { Course } from "@/lib/api/types";
-import { ChallengePreviewDrawer, formatDaysLeftLabel } from "./ChallengePreviewDrawer";
+import { formatDaysLeftLabel } from "@/lib/challenge-date";
+import { ChallengePreviewDrawer } from "./ChallengePreviewDrawer";
 import { ChallengeJoinDialog, type ChallengeJoinSubmit } from "./ChallengeJoinDialog";
 
 export type ChallengeSortFilter = "nearest" | "most_joined" | "new";
 export type ExamTypeFilter = "ALL" | "First" | "Second" | "Mid" | "Final";
+export type ChallengeViewMode = "discover" | "all";
 
 const COURSE_PALETTES = [
   { bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/25" },
@@ -72,6 +74,8 @@ export interface ClassmateChallengesSectionProps {
   userId?: string | number | null;
   loading: boolean;
   error: string | null;
+  isProfileIncomplete?: boolean;
+  timezone?: string | null;
   onRetry: () => void;
   onJoinSubmit: (challenge: CommunityChallenge, params: ChallengeJoinSubmit) => Promise<void>;
   onReportCourse: (course: { name: string; id?: number | null }) => void;
@@ -85,6 +89,8 @@ export function ClassmateChallengesSection({
   userId,
   loading,
   error,
+  isProfileIncomplete = false,
+  timezone,
   onRetry,
   onJoinSubmit,
   onReportCourse,
@@ -99,6 +105,7 @@ export function ClassmateChallengesSection({
     return "nearest";
   });
   const [examFilter, setExamFilter] = useState<ExamTypeFilter>("ALL");
+  const [viewMode, setViewMode] = useState<ChallengeViewMode>("discover");
   const [selectedExamIndexByCourse, setSelectedExamIndexByCourse] = useState<Record<string, number>>({});
 
   const [previewChallenge, setPreviewChallenge] = useState<CommunityChallenge | null>(null);
@@ -115,7 +122,7 @@ export function ClassmateChallengesSection({
   const discoverList = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = challenges.filter((ch) => {
-      if (ch.isJoined) return false;
+      if (viewMode === "discover" && ch.isJoined) return false;
       if (q && !ch.courseName.toLowerCase().includes(q) && !(ch.uploaderName || "").toLowerCase().includes(q)) {
         return false;
       }
@@ -141,7 +148,7 @@ export function ClassmateChallengesSection({
       return (b.peerCount || 1) - (a.peerCount || 1);
     });
     return sorted;
-  }, [challenges, search, examFilter, sortBy]);
+  }, [challenges, viewMode, search, examFilter, sortBy]);
 
   const getActiveExam = (ch: CommunityChallenge) => {
     const exams = ch.exams && ch.exams.length > 0
@@ -186,6 +193,27 @@ export function ClassmateChallengesSection({
 
       {/* Filter Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {([
+          { id: "discover", label: "Discover" },
+          { id: "all", label: "All" },
+        ] as const).map((vm) => (
+          <button
+            key={vm.id}
+            type="button"
+            onClick={() => setViewMode(vm.id)}
+            className={cn(
+              "shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              viewMode === vm.id
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-card text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {vm.label}
+          </button>
+        ))}
+
+        <span className="h-4 w-px bg-border shrink-0 mx-1" aria-hidden="true" />
+
         {([
           { id: "nearest", label: "Nearest exam" },
           { id: "most_joined", label: "Most joined" },
@@ -262,6 +290,21 @@ export function ClassmateChallengesSection({
             <div key={i} className="h-64 rounded-2xl border border-dashed bg-muted/20 animate-pulse" />
           ))}
         </div>
+      ) : isProfileIncomplete ? (
+        <Card className="flex flex-col items-center justify-center gap-3 p-8 text-center">
+          <div data-testid="challenges-profile-incomplete" className="flex flex-col items-center gap-3">
+            <AlertCircle className="h-8 w-8 text-amber-500" />
+            <div>
+              <p className="font-semibold text-foreground">Choose your college to see challenges</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Set your university and college in your profile to discover classmate challenges.
+              </p>
+            </div>
+            <Button asChild size="sm" variant="outline">
+              <Link to="/profile">Choose college</Link>
+            </Button>
+          </div>
+        </Card>
       ) : error ? (
         <Card className="flex flex-col items-center justify-center gap-3 p-8 text-center">
           <div role="alert" className="flex flex-col items-center gap-3">

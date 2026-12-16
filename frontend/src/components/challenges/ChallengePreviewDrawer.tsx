@@ -30,17 +30,8 @@ export interface ChallengePreviewDrawerProps {
   onJoinClick: (challenge: CommunityChallenge) => void;
 }
 
-export function formatDaysLeftLabel(dateStr?: string | null): { text: string; days: number } {
-  if (!dateStr) return { text: "Upcoming", days: 999 };
-  const target = new Date(`${dateStr}T00:00:00`);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const days = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  if (days === 0) return { text: "Today", days: 0 };
-  if (days === 1) return { text: "Tomorrow", days: 1 };
-  if (days < 0) return { text: `${Math.abs(days)}d ago`, days };
-  return { text: `${days}d left`, days };
-}
+import { formatDaysLeftLabel } from "@/lib/challenge-date";
+export { formatDaysLeftLabel };
 
 export function ChallengePreviewDrawer({
   challenge,

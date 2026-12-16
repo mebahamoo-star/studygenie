@@ -5,13 +5,16 @@ import { Card } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { CommunityChallenge } from "@/lib/api/services";
-import { ChallengePreviewDrawer, formatDaysLeftLabel } from "./ChallengePreviewDrawer";
+import { formatDaysLeftLabel, getDaysLeftInTimezone } from "@/lib/challenge-date";
+import { ChallengePreviewDrawer } from "./ChallengePreviewDrawer";
 import { ChallengeJoinDialog, type ChallengeJoinSubmit } from "./ChallengeJoinDialog";
 
 export interface ChallengeTeaserCardProps {
   challenges: CommunityChallenge[];
   loading: boolean;
   error: string | null;
+  isProfileIncomplete?: boolean;
+  timezone?: string | null;
   onRetry: () => void;
   onJoinSubmit: (challenge: CommunityChallenge, params: ChallengeJoinSubmit) => Promise<void>;
 }
@@ -20,6 +23,8 @@ export function ChallengeTeaserCard({
   challenges,
   loading,
   error,
+  isProfileIncomplete = false,
+  timezone,
   onRetry,
   onJoinSubmit,
 }: ChallengeTeaserCardProps) {
@@ -27,12 +32,12 @@ export function ChallengeTeaserCard({
   const [joinChallenge, setJoinChallenge] = useState<CommunityChallenge | null>(null);
   const [submittingJoin, setSubmittingJoin] = useState(false);
 
-  // Exclude joined & past exams ("ago"), never show internal codes, cap at 3 cards
+  // Discover teaser: exclude joined & past exams ("ago"), cap at 3 cards
   const teaserItems = challenges
     .filter((ch) => {
       if (ch.isJoined) return false;
       if (!ch.examDate) return true;
-      return formatDaysLeftLabel(ch.examDate).days >= 0;
+      return getDaysLeftInTimezone(ch.examDate, timezone) >= 0;
     })
     .slice(0, 3);
 
@@ -43,6 +48,9 @@ export function ChallengeTeaserCard({
           <div className="flex items-center gap-2 min-w-0">
             <Flame className="h-4 w-4 text-primary shrink-0" />
             <h2 className="font-display text-base font-bold truncate">Classmate Challenges</h2>
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary shrink-0">
+              Discover
+            </span>
           </div>
           <Button variant="ghost" size="sm" asChild className="h-7 px-2.5 text-xs font-semibold text-primary shrink-0">
             <Link to="/challenges">See all</Link>
@@ -54,6 +62,15 @@ export function ChallengeTeaserCard({
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-20 rounded-xl border border-dashed bg-muted/20 animate-pulse" />
             ))}
+          </div>
+        ) : isProfileIncomplete ? (
+          <div className="rounded-xl border border-dashed py-5 px-3 text-center space-y-2" data-testid="teaser-profile-incomplete">
+            <p className="text-xs font-medium text-foreground">
+              Choose your college to see challenges
+            </p>
+            <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs font-semibold">
+              <Link to="/profile">Choose college</Link>
+            </Button>
           </div>
         ) : error ? (
           <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs space-y-2">
@@ -68,18 +85,23 @@ export function ChallengeTeaserCard({
         ) : teaserItems.length === 0 ? (
           <div className="rounded-xl border border-dashed py-5 px-3 text-center space-y-2" data-testid="teaser-empty">
             <p className="text-xs text-muted-foreground">
-              No new challenges in your college yet.
+              You've joined all available challenges in your college, or none are posted yet.
             </p>
-            <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs font-semibold">
-              <Link to="/courses">
-                <Upload className="h-3 w-3" /> Upload a course
-              </Link>
-            </Button>
+            <div className="flex items-center justify-center gap-2">
+              <Button asChild size="sm" variant="ghost" className="h-7 text-xs font-semibold text-primary">
+                <Link to="/challenges">View all</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs font-semibold">
+                <Link to="/courses">
+                  <Upload className="h-3 w-3" /> Upload a course
+                </Link>
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-2.5" data-testid="teaser-list">
             {teaserItems.map((ch) => {
-              const countdown = formatDaysLeftLabel(ch.examDate);
+              const countdown = formatDaysLeftLabel(ch.examDate, timezone);
               const urgencyClass =
                 countdown.days < 3
                   ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"

@@ -66,7 +66,10 @@ import org.springframework.web.bind.annotation.*;
 
 
 
+import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 
 import java.util.*;
 
@@ -118,6 +121,9 @@ public class ExamController {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.studygenie.backend.repository.PlanTaskRepository planTaskRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private Clock clock;
 
 
 
@@ -199,12 +205,21 @@ public class ExamController {
 
 
 
+    public ResponseEntity<ApiResponse<List<CommunityExamChallengeDto>>> getCommunityChallenges(
+            AuthenticatedUser userDetails,
+            String collegeIdRaw,
+            int page,
+            int size) {
+        return getCommunityChallenges(userDetails, collegeIdRaw, "discover", page, size);
+    }
+
     @GetMapping("/challenges")
     @Transactional(readOnly = true)
     @Operation(summary = "Get community exam challenges from peers in same university/college")
     public ResponseEntity<ApiResponse<List<CommunityExamChallengeDto>>> getCommunityChallenges(
             @AuthenticationPrincipal AuthenticatedUser userDetails,
             @RequestParam(value = "college_id", required = false) String collegeIdRaw,
+            @RequestParam(value = "scope", defaultValue = "discover") String scopeRaw,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size) {
 
@@ -212,17 +227,10 @@ public class ExamController {
             throw new UnauthorizedException("Unauthorized");
         }
 
-        Long collegeId = null;
-        if (collegeIdRaw != null && !collegeIdRaw.isBlank()) {
-            try {
-                long parsed = Long.parseLong(collegeIdRaw.trim());
-                if (parsed > 0) {
-                    collegeId = parsed;
-                }
-            } catch (NumberFormatException ignored) {
-                // Non-numeric legacy localStorage college ID (e.g. "eng", "undefined"): ignore filter instead of 400
-            }
-        }
+        // Client-supplied college_id is intentionally ignored; scope is always derived from authenticated student.
+        String scope = "all".equalsIgnoreCase(scopeRaw != null ? scopeRaw.trim() : "")
+                ? "all"
+                : "discover";
 
         Long currentStudentId = userDetails.id();
         int safePage = Math.max(0, page);
@@ -233,31 +241,37 @@ public class ExamController {
 
         Long currentUniId = student.getUniversity() != null ? student.getUniversity().getId() : null;
         Long currentCollegeId = student.getEffectiveCollegeId();
+        if (currentCollegeId == null && currentUniId != null && student.getCollege() != null && !student.getCollege().isBlank()) {
+            String colNameTrimmed = student.getCollege().trim();
+            currentCollegeId = collegeRepository.findByUniversityId(currentUniId).stream()
+                    .filter(c -> c.getName() != null && c.getName().trim().equalsIgnoreCase(colNameTrimmed))
+                    .map(College::getId)
+                    .findFirst()
+                    .orElse(null);
+        }
         if (currentUniId == null || currentCollegeId == null) {
-            return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", List.of()));
+            throw new BadRequestException("Choose your college to see challenges", "PROFILE_INCOMPLETE");
         }
 
         String cacheKey = currentUniId
                 + "_" + currentCollegeId
                 + "_" + currentStudentId
+                + "_" + scope
                 + "_p" + safePage
                 + "_s" + safeSize;
 
         CachedChallenges cached = challengesCache.get(cacheKey);
         if (cached != null && (System.currentTimeMillis() - cached.timestamp() < 30_000)) {
+            log.debug("getCommunityChallenges (cached) studentId={} uniId={} collegeId={} scope={} page={} size={} count={}",
+                    currentStudentId, currentUniId, currentCollegeId, scope, safePage, safeSize, cached.list().size());
             return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", cached.list()));
         }
 
         Set<Long> enrolledCourseIds = new HashSet<>();
-        Set<String> enrolledCourseNames = new HashSet<>();
         if (student.getEnrolledCourses() != null) {
             for (Course c : student.getEnrolledCourses()) {
-                if (c == null) continue;
-                if (c.getId() != null) {
+                if (c != null && c.getId() != null) {
                     enrolledCourseIds.add(c.getId());
-                }
-                if (c.getName() != null && !c.getName().isBlank()) {
-                    enrolledCourseNames.add(c.getName().trim().toLowerCase(Locale.ROOT));
                 }
             }
         }
@@ -268,14 +282,13 @@ public class ExamController {
         }
 
         Set<Long> myExamCourseIds = new HashSet<>();
-        Set<String> myExamCourses = new HashSet<>();
+        Set<String> myExamCoursesWithoutId = new HashSet<>();
         for (Exam ownExam : examRepository.findByStudentIdOrderByDateAsc(currentStudentId)) {
             if (ownExam == null) continue;
             if (ownExam.getCourseId() != null) {
                 myExamCourseIds.add(ownExam.getCourseId());
-            }
-            if (ownExam.getCourse() != null && !ownExam.getCourse().isBlank()) {
-                myExamCourses.add(ownExam.getCourse().trim().toLowerCase(Locale.ROOT));
+            } else if (ownExam.getCourse() != null && !ownExam.getCourse().isBlank()) {
+                myExamCoursesWithoutId.add(ownExam.getCourse().trim().toLowerCase(Locale.ROOT));
             }
         }
 
@@ -311,8 +324,10 @@ public class ExamController {
             log.warn("Could not prefetch enrollment pairs: {}", e.getMessage());
         }
 
-        // Query upcoming peer exams in the student's university (excluding self and past exams)
-        LocalDate today = LocalDate.now();
+        // Query upcoming peer exams in the student's university using the student's timezone
+        ZoneId userZone = resolveStudentZone(student);
+        Clock effectiveClock = clock != null ? clock : Clock.systemUTC();
+        LocalDate today = LocalDate.now(effectiveClock.withZone(userZone));
         List<Exam> peerExams = examRepository.findUpcomingChallengesByUniversity(
                 currentUniId,
                 currentStudentId,
@@ -371,9 +386,9 @@ public class ExamController {
             String normKey = group.normalizedName();
             boolean isJoined = enrolledCourseIds.contains(matchedCourseId)
                     || myExamCourseIds.contains(matchedCourseId)
-                    || (!normKey.isEmpty() && (enrolledCourseNames.contains(normKey) || myExamCourses.contains(normKey)));
-            if (isJoined) {
-                // Exclude courses already joined by the student
+                    || (!normKey.isEmpty() && myExamCoursesWithoutId.contains(normKey));
+            if ("discover".equals(scope) && isJoined) {
+                // Exclude courses already joined by the student in discover mode
                 continue;
             }
 
@@ -504,7 +519,7 @@ public class ExamController {
                     topicsCount,
                     estimatedReviewHours,
                     realStudyingCount,
-                    false,
+                    isJoined,
                     examItems,
                     activity
             ));
@@ -527,7 +542,21 @@ public class ExamController {
                 : result.subList(fromIdx, Math.min(fromIdx + safeSize, result.size()));
 
         challengesCache.put(cacheKey, new CachedChallenges(System.currentTimeMillis(), paged));
+        log.info("getCommunityChallenges studentId={} uniId={} collegeId={} scope={} page={} size={} count={}",
+                currentStudentId, currentUniId, currentCollegeId, scope, safePage, safeSize, paged.size());
         return ResponseEntity.ok(ApiResponse.ok("Community exam challenges fetched", paged));
+    }
+
+    private ZoneId resolveStudentZone(Student student) {
+        if (student != null && student.getTimezone() != null && !student.getTimezone().isBlank()) {
+            try {
+                return ZoneId.of(student.getTimezone().trim());
+            } catch (DateTimeException ignored) {
+                log.warn("Invalid timezone '{}' on student {}, falling back to Asia/Amman",
+                        student.getTimezone(), student.getId());
+            }
+        }
+        return ZoneId.of("Asia/Amman");
     }
 
 
