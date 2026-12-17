@@ -20,7 +20,7 @@ import { settingsApi } from "./api/settingsApi";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useUnsavedChanges } from "./hooks/useUnsavedChanges";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { useApp } from "@/lib/app-state";
+import { useApp, resolveDarkFromThemeMode, type ThemeMode } from "@/lib/app-state";
 import {
   parseSettingsTabFromUrl,
   VALID_SETTINGS_TABS,
@@ -79,36 +79,43 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
   const [pendingTabTarget, setPendingTabTarget] =
     useState<SettingsTabId | null>(null);
   const [pendingBackModal, setPendingBackModal] = useState<boolean>(false);
-  const [localDark, setLocalDark] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
+  const [localThemeMode, setLocalThemeMode] = useState<ThemeMode>(() => {
+    if (typeof window === "undefined") return "light";
     try {
-      return (
-        localStorage.getItem("sg-theme") === "dark" ||
-        document.documentElement.classList.contains("dark")
-      );
+      const saved = localStorage.getItem("sg-theme");
+      if (saved === "dark" || saved === "auto" || saved === "light") return saved;
+      return document.documentElement.classList.contains("dark") ? "dark" : "light";
     } catch {
-      return false;
+      return "light";
     }
   });
 
-  const isDarkMode = appCtx ? appCtx.dark : localDark;
+  const activeThemeMode = appCtx ? appCtx.themeMode : localThemeMode;
+  const isDarkMode = appCtx ? appCtx.dark : resolveDarkFromThemeMode(localThemeMode);
+
+  const handleChangeThemeMode = useCallback(
+    (nextMode: ThemeMode) => {
+      setLocalThemeMode(nextMode);
+      const nextDark = resolveDarkFromThemeMode(nextMode);
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("sg-theme", nextMode);
+        } catch {
+          // Ignore storage errors
+        }
+        document.documentElement.classList.toggle("dark", nextDark);
+      }
+      if (appCtx?.setThemeMode) {
+        appCtx.setThemeMode(nextMode);
+      }
+      pushToast("success", t("toasts.autoSaved"));
+    },
+    [appCtx, t]
+  );
 
   const handleToggleDarkMode = useCallback(() => {
-    const nextDark = !isDarkMode;
-    setLocalDark(nextDark);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem("sg-theme", nextDark ? "dark" : "light");
-      } catch {
-        // Ignore storage errors
-      }
-      document.documentElement.classList.toggle("dark", nextDark);
-    }
-    if (appCtx?.toggleDark) {
-      appCtx.toggleDark();
-    }
-    pushToast("success", t("toasts.autoSaved"));
-  }, [isDarkMode, appCtx, t]);
+    handleChangeThemeMode(isDarkMode ? "light" : "dark");
+  }, [isDarkMode, handleChangeThemeMode]);
 
   const {
     settings,
@@ -554,6 +561,8 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
               privacy={settings.privacy}
               darkModeEnabled={isDarkMode}
               onToggleDarkMode={handleToggleDarkMode}
+              themeMode={activeThemeMode}
+              onChangeThemeMode={handleChangeThemeMode}
               onAutoSavePrivacy={handleAutoSavePrivacy}
             />
             <LanguageSection

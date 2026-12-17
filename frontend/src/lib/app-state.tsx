@@ -9,9 +9,23 @@ import { setSettingsLanguage } from "@/features/settings/i18n";
 import { BadgeCelebrationModal } from "@/components/BadgeCelebrationModal";
 
 type Lang = "en" | "ar";
+export type ThemeMode = "light" | "dark" | "auto";
+
+/** Daytime: 06:00–18:59 -> Light, Nighttime: 19:00–05:59 -> Dark */
+export function isNightTimeNow(now: Date = new Date()): boolean {
+  const hour = now.getHours();
+  return hour < 6 || hour >= 19;
+}
+
+export function resolveDarkFromThemeMode(mode: ThemeMode, now: Date = new Date()): boolean {
+  if (mode === "auto") return isNightTimeNow(now);
+  return mode === "dark";
+}
 
 type Ctx = {
   dark: boolean;
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
   toggleDark: () => void;
   lang: Lang;
   setLang: (l: Lang) => void;
@@ -40,9 +54,13 @@ type Ctx = {
   celebrateBadges: (badges: BadgeItem[]) => void;
 };
 
-const AppCtx = createContext<Ctx | null>(null);
+const GLOBAL_APP_CTX_KEY = "__studygenie_app_ctx__";
+const AppCtx: ReturnType<typeof createContext<Ctx | null>> =
+  (globalThis as Record<string, any>)[GLOBAL_APP_CTX_KEY] ??
+  ((globalThis as Record<string, any>)[GLOBAL_APP_CTX_KEY] = createContext<Ctx | null>(null));
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [themeMode, setThemeModeState] = useState<ThemeMode>("light");
   const [dark, setDark] = useState(false);
   const [lang, setLangState] = useState<Lang>(() => {
     if (typeof window === "undefined") return "en";
@@ -115,18 +133,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    setDark(localStorage.getItem("sg-theme") === "dark");
+    try {
+      const saved = localStorage.getItem("sg-theme");
+      const initialMode: ThemeMode =
+        saved === "dark" || saved === "auto" || saved === "light" ? saved : "light";
+      setThemeModeState(initialMode);
+      setDark(resolveDarkFromThemeMode(initialMode));
+    } catch {
+      setThemeModeState("light");
+      setDark(false);
+    }
   }, []);
+
+  useEffect(() => {
+    const sync = () => setDark(resolveDarkFromThemeMode(themeMode));
+    sync();
+
+    if (themeMode !== "auto") return;
+
+    const interval = setInterval(sync, 60_000);
+    const onVisibilityOrFocus = () => sync();
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+    };
+  }, [themeMode]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
-  const toggleDark = () =>
-    setDark((d) => {
-      localStorage.setItem("sg-theme", d ? "light" : "dark");
-      return !d;
-    });
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    try {
+      localStorage.setItem("sg-theme", mode);
+    } catch {}
+    setThemeModeState(mode);
+    setDark(resolveDarkFromThemeMode(mode));
+  }, []);
+
+  const toggleDark = () => {
+    const nextMode: ThemeMode = dark ? "light" : "dark";
+    setThemeMode(nextMode);
+  };
 
   useEffect(() => {
     let active = true;
@@ -479,6 +530,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     <AppCtx.Provider
       value={{
         dark,
+        themeMode,
+        setThemeMode,
         toggleDark,
         lang,
         setLang,
@@ -540,4 +593,4 @@ export function useOptionalApp() {
   return useContext(AppCtx);
 }
 
-export const themeInitScript = `try{if(localStorage.getItem('sg-theme')==='dark')document.documentElement.classList.add('dark');var l=localStorage.getItem('sg-lang');if(l==='ar'){document.documentElement.dir='rtl';document.documentElement.lang='ar';}else{document.documentElement.dir='ltr';document.documentElement.lang='en';}}catch(e){}`;
+export const themeInitScript = `try{var t=localStorage.getItem('sg-theme');var h=new Date().getHours();if(t==='dark'||(t==='auto'&&(h<6||h>=19)))document.documentElement.classList.add('dark');var l=localStorage.getItem('sg-lang');if(l==='ar'){document.documentElement.dir='rtl';document.documentElement.lang='ar';}else{document.documentElement.dir='ltr';document.documentElement.lang='en';}}catch(e){}`;

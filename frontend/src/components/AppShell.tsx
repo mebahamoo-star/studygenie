@@ -82,9 +82,13 @@ export function ThemeToggle({ className }: { className?: string }) {
   });
 
   const dark = appState ? appState.dark : localDark;
+  const isAuto = appState?.themeMode === "auto";
   const toggleDark = () => {
     if (appState) {
-      appState.toggleDark();
+      // Cycle: light -> dark -> auto -> light
+      const cur = appState.themeMode;
+      const next = cur === "light" ? "dark" : cur === "dark" ? "auto" : "light";
+      appState.setThemeMode(next);
     } else {
       const next = !localDark;
       setLocalDark(next);
@@ -98,13 +102,25 @@ export function ThemeToggle({ className }: { className?: string }) {
   return (
     <button
       onClick={toggleDark}
-      aria-label="Toggle Focus Mode"
+      aria-label="Toggle Theme Mode"
+      title={
+        isAuto
+          ? `Auto (${dark ? "Night" : "Day"}) — click to switch to Light`
+          : dark
+            ? "Night Mode — click for Auto"
+            : "Light Mode — click for Night"
+      }
       className={cn(
-        "grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-foreground shadow-soft transition hover:scale-105",
+        "relative grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-foreground shadow-soft transition hover:scale-105",
         className
       )}
     >
       {dark ? <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-gold" /> : <Moon className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />}
+      {isAuto && (
+        <span className="absolute -bottom-1 -right-1 rounded-full bg-primary px-1 text-[9px] font-bold leading-tight text-primary-foreground shadow-xs">
+          A
+        </span>
+      )}
     </button>
   );
 }
