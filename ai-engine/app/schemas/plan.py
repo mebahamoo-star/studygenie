@@ -167,7 +167,7 @@ class GeneratePlanRequest(BaseModel):
     start_date: date
     exam_date: date
     topics: list[TopicPlanInput] = Field(..., min_length=1, max_length=40)
-    daily_hours: float = Field(default=2.0, ge=0.25, le=8.0)
+    daily_hours: float = Field(default=2.0, ge=0.25, le=24.0)
     rest_weekdays: list[int] = Field(default_factory=lambda: [4]) # 0 = Monday .. 6 = Sunday (default Friday = 4)
     mode: str = Field(default="NORMAL") # NORMAL | SURVIVAL
     buffer_days_before_exam: int = Field(default=1, ge=0, le=7)
@@ -203,8 +203,8 @@ class GeneratePlanRequest(BaseModel):
                 dh = float(d.get("daily_hours", 2.0))
                 if dh < 0.25:
                     d["daily_hours"] = 0.25
-                elif dh > 8.0:
-                    d["daily_hours"] = 8.0
+                elif dh > 24.0:
+                    d["daily_hours"] = 24.0
             except (ValueError, TypeError):
                 d["daily_hours"] = 2.0
 

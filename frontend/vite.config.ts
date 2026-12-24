@@ -14,6 +14,12 @@ export default defineConfig({
         ),
       },
     },
+    optimizeDeps: {
+      include: [
+        "use-sync-external-store/shim/with-selector",
+        "use-sync-external-store/shim",
+      ],
+    },
     server: {
       host: "0.0.0.0",
       port: 5173,
