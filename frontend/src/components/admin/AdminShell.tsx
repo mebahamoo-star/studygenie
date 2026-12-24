@@ -42,7 +42,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
-import { useApp } from "@/lib/app-state";
+import { AUTH_ME_STALE_TIME_MS, CURRENT_USER_QUERY_KEY, useApp } from "@/lib/app-state";
 import { getStoredAccessToken } from "@/lib/api/client";
 import { authService } from "@/lib/api/services";
 import type { UserSummary } from "@/lib/api/types";
@@ -121,11 +121,11 @@ export function AdminShell({
     isLoading,
     isError,
   } = useQuery({
-    queryKey: ["admin", "auth", "me"],
+    queryKey: CURRENT_USER_QUERY_KEY,
     queryFn: () => authService.getMe(),
     initialData: initialAdminUser ?? undefined,
     enabled: typeof window !== "undefined" && hasToken,
-    staleTime: 15_000,
+    staleTime: AUTH_ME_STALE_TIME_MS,
     retry: false,
   });
 

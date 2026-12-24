@@ -1001,6 +1001,7 @@ function Dashboard() {
           };
         });
         saveUserCourses(enrolled);
+        queryClient.setQueryData(["courses", "enrolled"], enrolled);
         queryClient.setQueryData(
           getChallengesQueryKey(user?.id, "discover", 0, 20),
           summaryData.challenges || [],

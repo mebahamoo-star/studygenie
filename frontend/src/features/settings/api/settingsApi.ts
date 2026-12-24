@@ -1,7 +1,18 @@
 import { settingsAxiosClient } from "./axiosClient";
 import { mockSettingsApi } from "./settingsApi.mock";
-import { getStoredAccessToken } from "@/lib/api/client";
+import { getStoredAccessToken, getStoredUser } from "@/lib/api/client";
 import type { UserSummary } from "@/lib/api/types";
+
+function dispatchUserSyncPatch(patch: Partial<UserSummary>) {
+  if (typeof window === "undefined") return;
+  const stored = getStoredUser();
+  if (stored) {
+    const merged = { ...stored, ...patch };
+    window.dispatchEvent(new CustomEvent("sg-user-sync", { detail: merged }));
+  } else {
+    window.dispatchEvent(new CustomEvent("sg-user-sync"));
+  }
+}
 import type {
   AvailabilityBlock,
   EnrolledCourseItem,
@@ -82,7 +93,9 @@ export const settingsApi = {
           } as UserSettingsPayload["profile"],
         });
       }
-      return response.data?.data ?? response.data;
+      const next = response.data?.data ?? response.data;
+      if (next) dispatchUserSyncPatch(next);
+      return next;
     }
     const updated = await mockSettingsApi.patchSettings({
       profile: {
@@ -90,7 +103,9 @@ export const settingsApi = {
         avatarUrl: payload.avatarUrl ?? null,
       } as UserSettingsPayload["profile"],
     });
-    return { fullName: updated.profile.displayName, avatarUrl: updated.profile.avatarUrl };
+    const next = { fullName: updated.profile.displayName, avatarUrl: updated.profile.avatarUrl };
+    dispatchUserSyncPatch(next);
+    return next;
   },
 
   /**
@@ -118,6 +133,7 @@ export const settingsApi = {
           } as UserSettingsPayload["profile"],
         });
       }
+      dispatchUserSyncPatch(userData);
       return userData;
     }
 
@@ -127,7 +143,9 @@ export const settingsApi = {
         avatarUrl: nextUrl,
       } as UserSettingsPayload["profile"],
     });
-    return { avatarUrl: nextUrl };
+    const next = { avatarUrl: nextUrl };
+    dispatchUserSyncPatch(next);
+    return next;
   },
 
   /**
@@ -144,6 +162,7 @@ export const settingsApi = {
           } as UserSettingsPayload["profile"],
         });
       }
+      dispatchUserSyncPatch({ avatarUrl: null, ...(userData || {}) });
       return userData;
     }
 
@@ -152,7 +171,9 @@ export const settingsApi = {
         avatarUrl: null,
       } as UserSettingsPayload["profile"],
     });
-    return { avatarUrl: null };
+    const next = { avatarUrl: null };
+    dispatchUserSyncPatch(next);
+    return next;
   },
 
   /**

@@ -291,6 +291,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     fullName?: string;
     fullNameUpdatedAt?: string | null;
     avatarUrl?: string | null;
+    college?: string | null;
   }) => {
     if (appCtx?.user && typeof window !== "undefined") {
       const nextUser = {
@@ -300,6 +301,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
           ? { fullNameUpdatedAt: partial.fullNameUpdatedAt }
           : {}),
         ...(partial.avatarUrl !== undefined ? { avatarUrl: partial.avatarUrl } : {}),
+        ...(partial.college !== undefined ? { college: partial.college } : {}),
       };
       window.dispatchEvent(new CustomEvent("sg-user-sync", { detail: nextUser }));
     }

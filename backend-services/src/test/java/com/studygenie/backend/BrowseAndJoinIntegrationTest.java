@@ -264,10 +264,27 @@ public class BrowseAndJoinIntegrationTest {
     }
 
     @Test
-    void testGetCoursePlan_NotFound() throws Exception {
-        mockMvc.perform(get("/api/v1/courses/" + readyCourse.getId() + "/plan").header("Authorization", validToken))
+    void testGetCoursePlan_CourseNotFound_Returns404() throws Exception {
+        mockMvc.perform(get("/api/v1/courses/999999/plan").header("Authorization", validToken))
             .andExpect(status().isNotFound())
-            .andExpect(jsonPath("$.errorCode").value("NOT_JOINED"));
+            .andExpect(jsonPath("$.errorCode").value("COURSE_NOT_FOUND"));
+    }
+
+    @Test
+    void testGetCoursePlan_NotMember_Returns403() throws Exception {
+        mockMvc.perform(get("/api/v1/courses/" + readyCourse.getId() + "/plan").header("Authorization", validToken))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void testGetCoursePlan_MemberNoPlan_ReturnsEmpty200() throws Exception {
+        mockMvc.perform(post("/api/v1/courses/" + readyCourse.getId() + "/enroll").header("Authorization", validToken))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/courses/" + readyCourse.getId() + "/plan").header("Authorization", validToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.success").value(true))
+            .andExpect(jsonPath("$.data.tasks").isArray())
+            .andExpect(jsonPath("$.data.tasks").isEmpty());
     }
 
     @Test

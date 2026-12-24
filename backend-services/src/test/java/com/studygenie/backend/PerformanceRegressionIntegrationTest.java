@@ -3,8 +3,12 @@ package com.studygenie.backend;
 import com.studygenie.backend.controller.v1.ExamController;
 import com.studygenie.backend.entity.*;
 import com.studygenie.backend.entity.enums.CourseStatus;
+import com.studygenie.backend.entity.enums.Role;
 import com.studygenie.backend.repository.*;
 import com.studygenie.backend.security.AuthenticatedUser;
+import com.studygenie.backend.security.JwtService;
+import com.studygenie.backend.security.UserAccountRequestContext;
+import com.studygenie.backend.service.auth.AuthService;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
@@ -22,6 +26,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -46,8 +52,10 @@ class PerformanceRegressionIntegrationTest {
     @Autowired private StudyPlanRepository studyPlanRepository;
     @Autowired private PlanTaskRepository planTaskRepository;
     @Autowired private ExamRepository examRepository;
+    @Autowired private JwtService jwtService;
+    @Autowired private AuthService authService;
 
-    private record SeedResult(Long mainStudentId, String mainEmail, Long firstCourseId) {}
+    private record SeedResult(Long mainStudentId, String mainEmail, Long firstCourseId, Long unjoinedCourseId, Long collegeId) {}
     private record EndpointMetrics(long statements, long entityLoads, long collectionFetches, long elapsedMs) {}
 
     private SeedResult seedData(int numCourses, int numEnrolled, int tasksPerPlan, int numPeerExams, String tag) {
@@ -154,7 +162,7 @@ class PerformanceRegressionIntegrationTest {
                     .build());
         }
 
-        return new SeedResult(mainStudent.getId(), mainStudent.getEmail(), courses.get(0).getId());
+        return new SeedResult(mainStudent.getId(), mainStudent.getEmail(), courses.get(0).getId(), courses.get(numEnrolled).getId(), col.getId());
     }
 
     private UsernamePasswordAuthenticationToken auth(SeedResult s) {
@@ -223,5 +231,44 @@ class PerformanceRegressionIntegrationTest {
                 "enrolled statements grew on 2x data: 1x=" + enrolled1xCold.statements() + ", 2x=" + enrolled2xCold.statements());
         assertTrue(dashboard2xCold.statements() <= dashboard1xCold.statements(),
                 "dashboard statements grew on 2x data: 1x=" + dashboard1xCold.statements() + ", 2x=" + dashboard2xCold.statements());
+
+        // Verify GET /api/auth/me with real JWT executes <= 1 SQL query total (no lazy loads)
+        String jwt = jwtService.generateAccessToken(s1.mainStudentId(), s1.mainEmail(), Role.STUDENT);
+        SessionFactory sf = emf.unwrap(SessionFactory.class);
+        Statistics stats = sf.getStatistics();
+        stats.clear();
+        long authT0 = System.nanoTime();
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + jwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.email").value(s1.mainEmail()));
+        long authMs = (System.nanoTime() - authT0) / 1_000_000;
+        long authStmts = stats.getPrepareStatementCount();
+        System.out.printf("PERF_REGRESSION | %-40s | stmts=%3d | entities=%3d | colls=%2d | ms=%4d%n",
+                "1x GET /api/auth/me (JWT)", authStmts, stats.getEntityLoadCount(), stats.getCollectionFetchCount(), authMs);
+        assertTrue(authStmts <= 1, "GET /api/auth/me statements expected <= 1, got " + authStmts);
+        assertNull(UserAccountRequestContext.getIfMatching(s1.mainStudentId()),
+                "UserAccountRequestContext must be cleared after JWT request finishes");
+
+        // Verify getMe works cleanly when UserAccountRequestContext is absent (non-filter/direct call)
+        assertEquals(s1.mainEmail(), authService.getMeFromCurrentRequest(s1.mainStudentId()).email());
+
+        // Verify /plan distinguishes: missing course -> 404, non-member -> 403, member without plan -> 200 empty
+        mockMvc.perform(get("/api/v1/courses/999999/plan").with(authentication(auth(s1))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/courses/" + s1.unjoinedCourseId() + "/plan").with(authentication(auth(s1))))
+                .andExpect(status().isForbidden());
+
+        Course emptyPlanCourse = courseRepository.save(Course.builder()
+                .name("MemberNoPlan-" + runTag)
+                .college(collegeRepository.findById(s1.collegeId()).orElseThrow())
+                .status(CourseStatus.READY)
+                .ownerId(s1.mainStudentId())
+                .build());
+        mockMvc.perform(get("/api/v1/courses/" + emptyPlanCourse.getId() + "/plan").with(authentication(auth(s1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.tasks").isArray())
+                .andExpect(jsonPath("$.data.tasks").isEmpty());
     }
 }

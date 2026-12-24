@@ -1227,10 +1227,10 @@ function Plan() {
           <Genie pose="low" className="mb-4 h-24 w-24" />
           <h2 className="text-xl font-semibold text-foreground">No study plan generated yet</h2>
           <p className="mt-1 max-w-sm text-sm">
-            Select chapters and click Make Plan in My Courses to generate your schedule.
+            Generate a personalized study schedule from your course chapters and exam date.
           </p>
           <Button variant="magic" className="mt-6 rounded-xl" asChild>
-            <Link to="/courses">Go to My Courses</Link>
+            <Link to="/courses">Generate plan</Link>
           </Button>
         </Card>
       ) : (

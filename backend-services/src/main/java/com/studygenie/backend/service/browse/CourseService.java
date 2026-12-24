@@ -71,6 +71,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -1904,9 +1905,62 @@ public class CourseService {
 
     @Transactional(readOnly = true)
     public PlanResponseData getPlan(Long courseId, Long userId, String examType) {
-        StudyPlan studyPlan = resolveStudyPlan(userId, courseId, examType)
-                .orElseThrow(() -> new ResourceNotFoundException("You have not joined this course.", "NOT_JOINED"));
-        return toPlanResponseData(studyPlan);
+        Course course = courseRepository.findById(courseId)
+                .filter(c -> c.getDeletedAt() == null)
+                .orElseThrow(() -> new ResourceNotFoundException("Course not found", "COURSE_NOT_FOUND"));
+
+        Optional<StudyPlan> planOpt = resolveStudyPlan(userId, courseId, examType);
+        if (planOpt.isPresent()) {
+            return toPlanResponseData(planOpt.get());
+        }
+
+        boolean isOwner = course.getOwnerId() != null && course.getOwnerId().equals(userId);
+        if (course.getStatus() == CourseStatus.DRAFT && !isOwner) {
+            throw new ForbiddenException("You are not a member of this course.");
+        }
+        boolean isMember = isOwner
+                || studentRepository.countEnrollmentByCourseIdAndStudentId(courseId, userId) > 0
+                || syllabusRepository.findByCourseId(courseId)
+                        .map(s -> s.getUploadedBy() != null && userId.equals(s.getUploadedBy().getId()))
+                        .orElse(false);
+
+        if (!isMember) {
+            throw new ForbiddenException("You are not a member of this course.");
+        }
+
+        return emptyPlanResponseData(course, examType);
+    }
+
+    private PlanResponseData emptyPlanResponseData(Course course, String examType) {
+        CourseType cType = (course != null) ? course.getEffectiveCourseType() : CourseType.THEORY;
+        PlanSummary emptySummary = new PlanSummary(
+                "NORMAL",
+                0,
+                0,
+                0,
+                0,
+                0,
+                true,
+                List.of(),
+                false,
+                cType.name(),
+                0,
+                null,
+                0
+        );
+        String normalizedExam = (examType != null && !examType.isBlank()) ? normalizeExamType(examType) : null;
+        return new PlanResponseData(
+                List.of(),
+                List.of(),
+                emptySummary,
+                null,
+                null,
+                List.of(),
+                Map.of(),
+                null,
+                normalizedExam,
+                List.of()
+        );
     }
 
     private java.util.Optional<StudyPlan> resolveStudyPlan(Long userId, Long courseId, String examType) {

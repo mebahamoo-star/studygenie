@@ -8,6 +8,7 @@ import com.studygenie.backend.exception.TooManyRequestsException;
 import com.studygenie.backend.exception.UnauthorizedException;
 import com.studygenie.backend.security.JwtService;
 import com.studygenie.backend.security.RefreshTokenGenerator;
+import com.studygenie.backend.security.UserAccountRequestContext;
 import com.studygenie.backend.service.auth.inmemory.InMemoryPasswordResetTokenStore;
 import com.studygenie.backend.service.email.EmailService;
 import com.studygenie.backend.service.email.EmailValidationService;
@@ -275,6 +276,22 @@ public class AuthService {
     public UserSummary getMe(Long userId) {
         UserAccount user = requireActiveUser(userId);
         return toUserSummary(user);
+    }
+
+    /**
+     * Reuses the UserAccount already loaded in the current HTTP request by JwtAuthenticationFilter
+     * (when present) so GET /api/auth/me executes at most 1 SQL query total.
+     */
+    public UserSummary getMeFromCurrentRequest(Long userId) {
+        UserAccount requestCached = UserAccountRequestContext.getIfMatching(userId);
+        if (requestCached != null) {
+            if (requestCached.status() == AccountStatus.SUSPENDED) {
+                refreshStore.revokeAllForUser(requestCached.id());
+                throw new ForbiddenException("Account is suspended");
+            }
+            return toUserSummary(requestCached);
+        }
+        return getMe(userId);
     }
 
     public static final long USERNAME_CHANGE_COOLDOWN_DAYS = 14L;

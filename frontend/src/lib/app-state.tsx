@@ -1,12 +1,16 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authService, browseService, gamificationService } from "./api/services";
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
 import { getUserStoragePrefix, saveUserAcademicProfile } from "./courses-util";
-import type { BadgeItem, StreakState, UserSummary } from "./api/types";
+import type { BadgeItem, GamificationProfile, StreakState, UserSummary } from "./api/types";
 import { setAppLanguage } from "./i18n";
 import { setSettingsLanguage } from "@/features/settings/i18n";
 import { BadgeCelebrationModal } from "@/components/BadgeCelebrationModal";
+
+export const CURRENT_USER_QUERY_KEY = ["auth", "me"] as const;
+export const AUTH_ME_STALE_TIME_MS = 5 * 60 * 1000;
+export const GAMIFICATION_PROFILE_QUERY_KEY = ["gamification", "profile"] as const;
 
 type Lang = "en" | "ar";
 export type ThemeMode = "light" | "dark" | "auto";
@@ -104,12 +108,71 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [streakState, setStreakState] = useState<StreakState>("NONE");
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  // Initialize user from verified stored session, re-validated with /api/auth/me immediately
-  const [user, setUser] = useState<UserSummary | null>(() => getStoredUser());
+  const [offlineMockUser, setOfflineMockUser] = useState<UserSummary | null>(() => getStoredUser());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => !!getStoredAccessToken());
   const [isBackendOnline, setIsBackendOnline] = useState<boolean | null>(null);
   const seenBadgeIdsRef = useRef<Set<string> | null>(null);
   const [celebrationQueue, setCelebrationQueue] = useState<BadgeItem[]>([]);
+
+  const syncAcademicUniversity = useCallback((me: UserSummary) => {
+    if (me.universityName) {
+      saveUserAcademicProfile({
+        uni: {
+          ...(me.universityId != null ? { id: me.universityId } : {}),
+          name: me.universityName,
+        },
+      });
+    }
+  }, []);
+
+  const hasAccessToken = typeof window !== "undefined" && Boolean(getStoredAccessToken());
+
+  const currentUserQuery = useQuery<UserSummary | null>({
+    queryKey: CURRENT_USER_QUERY_KEY,
+    enabled: isAuthenticated && hasAccessToken,
+    staleTime: AUTH_ME_STALE_TIME_MS,
+    gcTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    refetchOnReconnect: false,
+    retry: false,
+    placeholderData: () => (typeof window !== "undefined" ? getStoredUser() ?? undefined : undefined),
+    queryFn: async () => {
+      try {
+        const me = await authService.getMe();
+        if (me) {
+          syncAcademicUniversity(me);
+          setIsBackendOnline(true);
+          try {
+            localStorage.setItem("sg_user", JSON.stringify(me));
+          } catch {}
+        }
+        return me ?? null;
+      } catch (err: any) {
+        if (err?.isOffline) {
+          setIsBackendOnline(false);
+        }
+        throw err;
+      }
+    },
+  });
+
+  const user = currentUserQuery.data ?? offlineMockUser;
+  const setUser = useCallback(
+    (nextUser: UserSummary | null) => {
+      setOfflineMockUser(nextUser);
+      if (nextUser) {
+        queryClient.setQueryData(CURRENT_USER_QUERY_KEY, nextUser);
+        syncAcademicUniversity(nextUser);
+        try {
+          localStorage.setItem("sg_user", JSON.stringify(nextUser));
+        } catch {}
+      } else {
+        queryClient.removeQueries({ queryKey: CURRENT_USER_QUERY_KEY });
+      }
+    },
+    [queryClient, syncAcademicUniversity],
+  );
 
   const celebrateBadges = useCallback((badges: BadgeItem[]) => {
     if (!badges || badges.length === 0) return;
@@ -181,7 +244,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    fetchApi("/api/health")
+    queryClient
+      .ensureQueryData({
+        queryKey: ["backend", "health"],
+        queryFn: () => fetchApi("/api/health"),
+        staleTime: AUTH_ME_STALE_TIME_MS,
+      })
       .then(() => {
         if (active) setIsBackendOnline(true);
       })
@@ -191,162 +259,152 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [queryClient]);
 
-  const refreshGamification = async () => {
+  const applyGamificationProfile = useCallback((profile: GamificationProfile | null | undefined) => {
+    if (!profile) return;
+    const prefix = getUserStoragePrefix();
+    const serverXp = Math.max(0, profile.currentXp || 0);
+    try {
+      localStorage.setItem(`sg-${prefix}-points`, String(serverXp));
+      localStorage.setItem("sg-points", String(serverXp));
+    } catch {}
+    setPoints(serverXp);
+
+    const currentStreak = Math.max(0, profile.currentStreakDays ?? 0);
+    const resolvedState: StreakState =
+      profile.streakState ??
+      (profile.streakAtRisk ? "HOURGLASS" : currentStreak > 0 ? "NORMAL" : "NONE");
+    setStreak(resolvedState === "LOST" || resolvedState === "NONE" ? 0 : currentStreak);
+    setStudiedToday(Boolean(profile.studiedToday));
+    setStreakAtRisk(resolvedState === "HOURGLASS");
+    setStreakState(resolvedState);
+    setExpiresAt(profile.expiresAt ?? null);
+    setIsBackendOnline(true);
+
+    const unlocked = Array.isArray(profile.unlockedBadges) ? profile.unlockedBadges : [];
+    if (seenBadgeIdsRef.current === null) {
+      seenBadgeIdsRef.current = new Set(unlocked.map((b) => b.id));
+    } else {
+      const newlyUnlocked = unlocked.filter((b) => !seenBadgeIdsRef.current!.has(b.id));
+      if (newlyUnlocked.length > 0) {
+        celebrateBadges(newlyUnlocked);
+      }
+    }
+  }, [celebrateBadges]);
+
+  const refreshGamification = useCallback(async (forceRefresh = true) => {
     if (!getStoredAccessToken()) return;
     try {
-      const prefix = getUserStoragePrefix();
-      const profile = await gamificationService.getProfile();
-      if (profile) {
-        // Server XP & streak are the authoritative source of truth
-        const serverXp = Math.max(0, profile.currentXp || 0);
-        try {
-          localStorage.setItem(`sg-${prefix}-points`, String(serverXp));
-          localStorage.setItem("sg-points", String(serverXp));
-        } catch {}
-        setPoints(serverXp);
-
-        const currentStreak = Math.max(0, profile.currentStreakDays ?? 0);
-        const resolvedState: StreakState =
-          profile.streakState ??
-          (profile.streakAtRisk ? "HOURGLASS" : currentStreak > 0 ? "NORMAL" : "NONE");
-        setStreak(resolvedState === "LOST" || resolvedState === "NONE" ? 0 : currentStreak);
-        setStudiedToday(Boolean(profile.studiedToday));
-        setStreakAtRisk(resolvedState === "HOURGLASS");
-        setStreakState(resolvedState);
-        setExpiresAt(profile.expiresAt ?? null);
-        setIsBackendOnline(true);
-
-        const unlocked = Array.isArray(profile.unlockedBadges) ? profile.unlockedBadges : [];
-        if (seenBadgeIdsRef.current === null) {
-          seenBadgeIdsRef.current = new Set(unlocked.map((b) => b.id));
-        } else {
-          const newlyUnlocked = unlocked.filter((b) => !seenBadgeIdsRef.current!.has(b.id));
-          if (newlyUnlocked.length > 0) {
-            celebrateBadges(newlyUnlocked);
-          }
-        }
-      }
+      const profile = forceRefresh
+        ? await queryClient.fetchQuery({
+            queryKey: GAMIFICATION_PROFILE_QUERY_KEY,
+            queryFn: () => gamificationService.getProfile(),
+            staleTime: 0,
+          })
+        : await queryClient.ensureQueryData({
+            queryKey: GAMIFICATION_PROFILE_QUERY_KEY,
+            queryFn: () => gamificationService.getProfile(),
+            staleTime: 60_000,
+          });
+      applyGamificationProfile(profile);
     } catch (err: any) {
       if (err?.isOffline) {
         setIsBackendOnline(false);
       }
     }
-  };
-
-  const syncAcademicUniversity = (me: UserSummary) => {
-    if (me.universityName) {
-      saveUserAcademicProfile({
-        uni: {
-          ...(me.universityId != null ? { id: me.universityId } : {}),
-          name: me.universityName,
-        },
-      });
-    }
-  };
+  }, [applyGamificationProfile, queryClient]);
 
   const refreshUser = useCallback(async () => {
     if (!getStoredAccessToken()) return;
     try {
-      const me = await authService.getMe();
+      const me = await queryClient.fetchQuery({
+        queryKey: CURRENT_USER_QUERY_KEY,
+        queryFn: () => authService.getMe(),
+        staleTime: 0,
+      });
       if (me) {
         setUser(me);
-        syncAcademicUniversity(me);
         setIsBackendOnline(true);
-        try {
-          localStorage.setItem("sg_user", JSON.stringify(me));
-        } catch {}
       }
     } catch (err: any) {
       if (err?.isOffline) {
         setIsBackendOnline(false);
       }
     }
-  }, []);
+  }, [queryClient, setUser]);
 
   useEffect(() => {
-    let active = true;
-    if (isAuthenticated && getStoredAccessToken()) {
-      refreshGamification();
+    if (!isAuthenticated || !getStoredAccessToken()) return;
 
-      const syncCurrentUser = () => {
-        if (!active || !getStoredAccessToken()) return;
-        authService
-          .getMe()
-          .then((me) => {
-            if (active && me) {
-              setUser(me);
-              syncAcademicUniversity(me);
-              setIsBackendOnline(true);
-              try {
-                localStorage.setItem("sg_user", JSON.stringify(me));
-              } catch {}
+    // Initial gamification sync (deduplicated across remounts/StrictMode)
+    void refreshGamification(false);
 
-              // Pre-warm courses data in query cache for instant page loads
-              queryClient
-                .prefetchQuery({
-                  queryKey: ["courses", "enrolled"],
-                  queryFn: () => browseService.getEnrolledCourses(),
-                  staleTime: 60_000,
-                })
-                .catch(() => {});
-            }
-          })
-          .catch((err: any) => {
-            if (err?.isOffline) {
-              setIsBackendOnline(false);
-            }
-          });
-      };
-
-      // 1. Initial sync
-      syncCurrentUser();
-
-      // 2. Window focus & tab visibility change sync so role updates appear immediately
-      const handleVisibilityOrFocus = () => {
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          syncCurrentUser();
-        }
-      };
-
-      // 3. Custom event for immediate sync (e.g. from admin actions or route guards)
-      const handleUserSyncEvent = (e: Event) => {
-        const customEvent = e as CustomEvent<UserSummary>;
-        if (customEvent.detail) {
-          setUser(customEvent.detail);
-          syncAcademicUniversity(customEvent.detail);
-          try {
-            localStorage.setItem("sg_user", JSON.stringify(customEvent.detail));
-          } catch {}
-        } else {
-          syncCurrentUser();
-        }
-      };
-
-      // 4. Periodic polling every 15 seconds so role updates show up automatically without page refresh
-      const pollTimer = setInterval(() => {
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          syncCurrentUser();
-        }
-      }, 15_000);
-
-      window.addEventListener("focus", handleVisibilityOrFocus);
-      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.addEventListener("sg-user-sync", handleUserSyncEvent);
-
-      return () => {
-        active = false;
-        clearInterval(pollTimer);
-        window.removeEventListener("focus", handleVisibilityOrFocus);
-        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-        window.removeEventListener("sg-user-sync", handleUserSyncEvent);
-      };
+    // Pre-warm enrolled courses only when not on /dashboard (dashboard/summary already provides them)
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/dashboard")) {
+      queryClient
+        .prefetchQuery({
+          queryKey: ["courses", "enrolled"],
+          queryFn: () => browseService.getEnrolledCourses(),
+          staleTime: 3 * 60 * 1000,
+        })
+        .catch(() => {});
     }
-    return () => {
-      active = false;
+
+    const refreshIfStaleAndActive = () => {
+      if (typeof document === "undefined") return;
+      if (document.visibilityState !== "visible") return;
+      if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
+      if (!getStoredAccessToken()) return;
+      const state = queryClient.getQueryState(CURRENT_USER_QUERY_KEY);
+      const updatedAt = state?.dataUpdatedAt ?? 0;
+      if (Date.now() - updatedAt >= AUTH_ME_STALE_TIME_MS) {
+        void queryClient.invalidateQueries({
+          queryKey: CURRENT_USER_QUERY_KEY,
+          refetchType: "active",
+        });
+      }
     };
-  }, [isAuthenticated]);
+
+    const handleUserSyncEvent = (e: Event) => {
+      const customEvent = e as CustomEvent<UserSummary>;
+      if (customEvent.detail) {
+        setUser(customEvent.detail);
+      } else {
+        void refreshUser();
+      }
+    };
+
+    const handleAuth401 = () => {
+      if (getStoredAccessToken()) {
+        void refreshUser();
+      }
+    };
+
+    const handleCoursesUpdated = () => {
+      void queryClient.invalidateQueries({ queryKey: ["courses", "enrolled"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
+      void queryClient.invalidateQueries({ queryKey: ["community-challenges"] });
+    };
+
+    // Refresh at most every 5 minutes while tab is visible and focused
+    const slowRefreshTimer = setInterval(refreshIfStaleAndActive, AUTH_ME_STALE_TIME_MS);
+
+    window.addEventListener("focus", refreshIfStaleAndActive);
+    document.addEventListener("visibilitychange", refreshIfStaleAndActive);
+    window.addEventListener("sg-user-sync", handleUserSyncEvent);
+    window.addEventListener("sg-auth-401", handleAuth401);
+    window.addEventListener("sg-courses-updated", handleCoursesUpdated);
+
+    return () => {
+      clearInterval(slowRefreshTimer);
+      window.removeEventListener("focus", refreshIfStaleAndActive);
+      document.removeEventListener("visibilitychange", refreshIfStaleAndActive);
+      window.removeEventListener("sg-user-sync", handleUserSyncEvent);
+      window.removeEventListener("sg-auth-401", handleAuth401);
+      window.removeEventListener("sg-courses-updated", handleCoursesUpdated);
+    };
+  }, [isAuthenticated, queryClient, refreshGamification, refreshUser, setUser]);
 
   useEffect(() => {
     const handleSessionCleared = () => {

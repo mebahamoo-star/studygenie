@@ -36,56 +36,62 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
 
-        String authHeader = request.getHeader("Authorization");
-        if (!StringUtils.hasText(authHeader) || !authHeader.startsWith("Bearer ")) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
-        String token = authHeader.substring(7);
-        JwtService.TokenValidationResult result = jwtService.validateToken(token);
-
-        if (result.status() == JwtService.TokenStatus.VALID) {
-            Long userId = Long.valueOf(result.claims().getSubject());
-            String email = result.claims().get("email", String.class);
-            Role effectiveRole = jwtService.extractRole(result.claims());
-
-            String uri = request.getRequestURI() != null ? request.getRequestURI() : "";
-            boolean isAdminRequest = uri.startsWith("/api/admin");
-
-            if (userAccountStore != null) {
-                Optional<UserAccount> dbUserOpt = userAccountStore.findById(userId);
-                if (dbUserOpt.isPresent()) {
-                    UserAccount dbUser = dbUserOpt.get();
-                    if (dbUser.status() == AccountStatus.SUSPENDED) {
-                        SecurityContextHolder.clearContext();
-                        request.setAttribute("auth.error", "ACCOUNT_SUSPENDED");
-                        filterChain.doFilter(request, response);
-                        return;
-                    }
-                    // Always prefer the live DB role so demotions/promotions take effect immediately
-                    effectiveRole = dbUser.role();
-                } else if (isAdminRequest) {
-                    // On /api/admin/**, if the user does not exist in DB, do not trust the token's admin claim
-                    effectiveRole = Role.STUDENT;
-                }
+        try {
+            String authHeader = request.getHeader("Authorization");
+            if (!StringUtils.hasText(authHeader) || !authHeader.startsWith("Bearer ")) {
+                filterChain.doFilter(request, response);
+                return;
             }
 
-            AuthenticatedUser principal = new AuthenticatedUser(userId, email, effectiveRole);
-            UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
-                    principal,
-                    null,
-                    Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + effectiveRole.name()))
-            );
-            SecurityContextHolder.getContext().setAuthentication(auth);
-        } else if (result.status() == JwtService.TokenStatus.EXPIRED) {
-            SecurityContextHolder.clearContext();
-            request.setAttribute("auth.error", "TOKEN_EXPIRED");
-        } else {
-            SecurityContextHolder.clearContext();
-            request.setAttribute("auth.error", "TOKEN_INVALID");
-        }
+            String token = authHeader.substring(7);
+            JwtService.TokenValidationResult result = jwtService.validateToken(token);
 
-        filterChain.doFilter(request, response);
+            if (result.status() == JwtService.TokenStatus.VALID) {
+                Long userId = Long.valueOf(result.claims().getSubject());
+                String email = result.claims().get("email", String.class);
+                Role effectiveRole = jwtService.extractRole(result.claims());
+
+                String uri = request.getRequestURI() != null ? request.getRequestURI() : "";
+                boolean isAdminRequest = uri.startsWith("/api/admin");
+
+                if (userAccountStore != null) {
+                    Optional<UserAccount> dbUserOpt = userAccountStore.findById(userId);
+                    if (dbUserOpt.isPresent()) {
+                        UserAccount dbUser = dbUserOpt.get();
+                        if (dbUser.status() == AccountStatus.SUSPENDED) {
+                            SecurityContextHolder.clearContext();
+                            UserAccountRequestContext.clear();
+                            request.setAttribute("auth.error", "ACCOUNT_SUSPENDED");
+                            filterChain.doFilter(request, response);
+                            return;
+                        }
+                        // Always prefer the live DB role so demotions/promotions take effect immediately
+                        effectiveRole = dbUser.role();
+                        UserAccountRequestContext.set(dbUser);
+                    } else if (isAdminRequest) {
+                        // On /api/admin/**, if the user does not exist in DB, do not trust the token's admin claim
+                        effectiveRole = Role.STUDENT;
+                    }
+                }
+
+                AuthenticatedUser principal = new AuthenticatedUser(userId, email, effectiveRole);
+                UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
+                        principal,
+                        null,
+                        Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + effectiveRole.name()))
+                );
+                SecurityContextHolder.getContext().setAuthentication(auth);
+            } else if (result.status() == JwtService.TokenStatus.EXPIRED) {
+                SecurityContextHolder.clearContext();
+                request.setAttribute("auth.error", "TOKEN_EXPIRED");
+            } else {
+                SecurityContextHolder.clearContext();
+                request.setAttribute("auth.error", "TOKEN_INVALID");
+            }
+
+            filterChain.doFilter(request, response);
+        } finally {
+            UserAccountRequestContext.clear();
+        }
     }
 }
