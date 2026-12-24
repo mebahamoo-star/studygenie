@@ -265,6 +265,24 @@ export function mapCourseFromDto(c: any, defaultCodePrefix = "CS "): Course {
   };
 }
 
+function createEmptyPlanResponse(examType?: string): PlanResponseData {
+  return {
+    tasks: [],
+    skippedTopics: [],
+    ...(examType ? { examType } : {}),
+    summary: {
+      mode: "NORMAL",
+      study_days: 0,
+      capacity_minutes: 0,
+      planned_minutes: 0,
+      planned_topics: 0,
+      skipped_count: 0,
+      feasible: true,
+      warnings: [],
+    },
+  };
+}
+
 export const browseService = {
   async getUniversities(): Promise<University[]> {
     const res = await fetchApi<University[]>("/api/v1/universities");
@@ -283,13 +301,18 @@ export const browseService = {
   },
 
   async setMyUniversity(universityId: number | string, collegeId?: number | string): Promise<void> {
-    await fetchApi("/api/auth/me/university", {
+    const res = await fetchApi<any>("/api/auth/me/university", {
       method: "PUT",
       body: JSON.stringify({
         universityId: Number(universityId),
         collegeId: collegeId ? Number(collegeId) : undefined,
       }),
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        res.data ? new CustomEvent("sg-user-sync", { detail: res.data }) : new CustomEvent("sg-user-sync"),
+      );
+    }
   },
 
   async setMyAcademic(
@@ -297,7 +320,7 @@ export const browseService = {
     collegeId?: number | string | null,
     department?: string | null,
   ): Promise<void> {
-    await fetchApi("/api/auth/me/academic", {
+    const res = await fetchApi<any>("/api/auth/me/academic", {
       method: "PUT",
       body: JSON.stringify({
         universityId: universityId ? Number(universityId) : undefined,
@@ -305,6 +328,11 @@ export const browseService = {
         department: department || undefined,
       }),
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        res.data ? new CustomEvent("sg-user-sync", { detail: res.data }) : new CustomEvent("sg-user-sync"),
+      );
+    }
   },
 
   async createCollege(universityId: number | string, name: string): Promise<College> {
@@ -375,6 +403,9 @@ export const browseService = {
     });
 
     const c = res.data!;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
 
     return {
       id: c.id,
@@ -395,6 +426,9 @@ export const browseService = {
     await fetchApi<void>(`/api/v1/courses/${courseId}/enroll`, {
       method: "DELETE",
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
   },
 
   async leaveCourse(courseId: number | string, keepPlansAndProgress: boolean): Promise<void> {
@@ -402,6 +436,9 @@ export const browseService = {
       method: "POST",
       body: JSON.stringify({ keepPlansAndProgress }),
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
   },
 
   async archiveCourse(courseId: number | string): Promise<Course> {
@@ -518,6 +555,9 @@ export const browseService = {
     const res = await fetchApi<any>(`/api/v1/courses/${courseId}`);
 
     const c = res.data!;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
 
     return {
       id: c.id,
@@ -755,6 +795,9 @@ export const browseService = {
     });
 
     const c = res.data!;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
 
     return {
       id: c.id,
@@ -979,6 +1022,9 @@ export const browseService = {
       }),
     });
 
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sg-courses-updated"));
+    }
     return res.data!;
   },
 
@@ -1056,8 +1102,7 @@ export const browseService = {
   async getCoursePlan(courseId: number | string, examType?: string): Promise<PlanResponseData> {
     const qs = examType ? `?examType=${encodeURIComponent(examType)}` : "";
     const res = await fetchApi<PlanResponseData>(`/api/v1/courses/${courseId}/plan${qs}`);
-
-    return res.data!;
+    return res.data ?? createEmptyPlanResponse(examType);
   },
 
   async togglePlanTaskCompletion(

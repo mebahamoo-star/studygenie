@@ -82,13 +82,13 @@ public class JpaUserAccountStore implements UserAccountStore {
     @Override
     @Transactional(readOnly = true)
     public Optional<UserAccount> findByEmail(String normalizedEmail) {
-        return studentRepository.findByEmail(normalizedEmail).map(this::mapToRecord);
+        return studentRepository.findByEmailWithAffiliation(normalizedEmail).map(this::mapToRecord);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<UserAccount> findById(Long id) {
-        return studentRepository.findById(id).map(this::mapToRecord);
+        return studentRepository.findByIdWithAffiliation(id).map(this::mapToRecord);
     }
 
     @Override

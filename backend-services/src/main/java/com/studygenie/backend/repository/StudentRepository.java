@@ -18,6 +18,9 @@ import java.util.Optional;
 @Repository
 public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpecificationExecutor<Student> {
     Optional<Student> findByEmail(String email);
+
+    @Query("SELECT s FROM Student s LEFT JOIN FETCH s.university LEFT JOIN FETCH s.collegeRef WHERE s.email = :email")
+    Optional<Student> findByEmailWithAffiliation(@Param("email") String email);
     Optional<Student> findByEmailIgnoreCase(String email);
     Optional<Student> findFirstByFullNameIgnoreCase(String fullName);
     Optional<Student> findFirstByFullNameContainingIgnoreCaseOrderByIdAsc(String fullNamePart);
@@ -74,7 +77,7 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
         String getAvatarUrl();
         java.time.LocalDateTime getLastActiveAt();
         java.time.LocalDate getLastStudyDate();
-        boolean getShowInCommunityLists();
+        Boolean getShowInCommunityLists();
     }
 
     @Query("""

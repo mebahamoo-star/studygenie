@@ -34,7 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { adminService, authService } from "@/lib/api/services";
 import type { AdminChatReportDto, AdminReportDto } from "@/lib/api/types";
-import { useApp } from "@/lib/app-state";
+import { AUTH_ME_STALE_TIME_MS, CURRENT_USER_QUERY_KEY, useApp } from "@/lib/app-state";
 import { cn } from "@/lib/utils";
 
 type ReportTab = "courses" | "chat" | "genie";
@@ -51,9 +51,9 @@ export default function AdminReportsPage() {
   const queryClient = useQueryClient();
 
   const { data: verifiedUser } = useQuery({
-    queryKey: ["admin", "auth", "me"],
+    queryKey: CURRENT_USER_QUERY_KEY,
     queryFn: () => authService.getMe(),
-    staleTime: 15_000,
+    staleTime: AUTH_ME_STALE_TIME_MS,
   });
 
   const activeRole = verifiedUser?.role ?? user?.role;

@@ -115,7 +115,7 @@ public class AuthController {
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserSummary summary = authService.getMe(user.id());
+        UserSummary summary = authService.getMeFromCurrentRequest(user.id());
         return ResponseEntity.ok(ApiResponse.ok(summary));
     }
 
