@@ -3,8 +3,12 @@ import { useEffect, useState } from "react";
 import {
   Award,
   CheckCircle2,
+  ChevronRight,
   Flame,
   Lock,
+  LogOut,
+  Settings,
+  ShieldCheck,
   Star,
   Target,
   Trophy,
@@ -15,8 +19,22 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 import { useApp } from "@/lib/app-state";
 import { getUserAcademicProfile, getQuizScores, type SavedQuizScore } from "@/lib/courses-util";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { useIsNative } from "@/hooks/useIsNative";
+import appI18n from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 import { pageHead } from "@/lib/head";
 import { gamificationService } from "@/lib/api/services";
 import type { GamificationProfile } from "@/lib/api/types";
@@ -33,7 +51,12 @@ export const Route = createFileRoute("/_shell/profile")({
 });
 
 function Profile() {
-  const { user, points, streak } = useApp();
+  const { user, points, streak, lang, logout } = useApp();
+  const isNative = useIsNative();
+  const navigate = useNavigate();
+  const { t } = useTranslation("translation", { i18n: appI18n });
+  const isAr = lang === "ar";
+  const isAdminOrMod = user?.role === "ADMIN" || user?.role === "MODERATOR";
   const [profileData, setProfileData] = useState<GamificationProfile | null>(null);
   const [uniName, setUniName] = useState<string>("");
   const [majorName, setMajorName] = useState<string>("");
@@ -319,6 +342,99 @@ function Profile() {
           </div>
         )}
       </Card>
+      {isNative && (
+        <div
+          dir={isAr ? "rtl" : "ltr"}
+          className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-soft divide-y divide-border/70"
+        >
+          <Link
+            to="/settings"
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                <Settings className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-foreground">
+                  {t("nav.settings")}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {isAr ? "الحساب، المظهر، اللغة وتفضيلات الدراسة" : "Account, theme, language & study preferences"}
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
+          </Link>
+
+          {isAdminOrMod && (
+            <Link
+              to={user?.role === "MODERATOR" ? "/admin/reports" : "/admin/overview"}
+              data-testid="profile-admin-link"
+              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-foreground">
+                    {t("nav.adminPanel")}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {isAr ? "إدارة المحتوى والبلاغات والمستخدمين" : "Manage content, reports & users"}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
+            </Link>
+          )}
+
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button
+                type="button"
+                className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-destructive/5 active:bg-destructive/10"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-destructive/10 text-destructive">
+                    <LogOut className="h-4 w-4" />
+                  </span>
+                  <span className="truncate text-sm font-semibold text-destructive">
+                    {t("nav.logout")}
+                  </span>
+                </span>
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent dir={isAr ? "rtl" : "ltr"} className="max-w-[calc(100vw-2rem)] rounded-2xl">
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {isAr ? "هل تريد تسجيل الخروج؟" : "Log out of StudyGenie?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {isAr
+                    ? "سيتم حفظ تقدمك ونقاطك، ويمكنك تسجيل الدخول مجدداً في أي وقت."
+                    : "Your progress and XP are safely saved. You can sign back in anytime."}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="min-h-[44px] rounded-xl">
+                  {t("common.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  className="min-h-[44px] rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  onClick={async () => {
+                    await logout();
+                    navigate({ to: "/login" });
+                  }}
+                >
+                  {t("nav.logout")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      )}
     </div>
   );
 }
