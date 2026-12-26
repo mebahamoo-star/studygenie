@@ -3,6 +3,7 @@ package com.studygenie.backend.controller.v1;
 import com.studygenie.backend.dto.ApiResponse;
 import com.studygenie.backend.dto.feedback.CourseFeedbackSummary;
 import com.studygenie.backend.dto.feedback.ExamFeedbackPayload;
+import com.studygenie.backend.exception.UnauthorizedException;
 import com.studygenie.backend.security.AuthenticatedUser;
 import com.studygenie.backend.service.feedback.ExamFeedbackService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,8 +31,10 @@ public class EnrollmentFeedbackController {
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> markCelebrationSeen(
             @PathVariable("id") String enrollmentId,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        Long userId = (user != null) ? user.id() : null;
-        feedbackService.markCelebrationSeen(enrollmentId, userId);
+        if (user == null) {
+            throw new UnauthorizedException("Authentication required.");
+        }
+        feedbackService.markCelebrationSeen(enrollmentId, user.id());
         return ResponseEntity.ok(ApiResponse.ok("Celebration marked as seen", Map.of("success", true)));
     }
 
@@ -42,8 +45,10 @@ public class EnrollmentFeedbackController {
             @PathVariable("id") String enrollmentId,
             @RequestBody ExamFeedbackPayload payload,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        Long userId = (user != null) ? user.id() : null;
-        feedbackService.saveFeedback(enrollmentId, userId, payload);
+        if (user == null) {
+            throw new UnauthorizedException("Authentication required.");
+        }
+        feedbackService.saveFeedback(enrollmentId, user.id(), payload);
         return ResponseEntity.ok(ApiResponse.ok("Feedback submitted successfully", Map.of("success", true)));
     }
 

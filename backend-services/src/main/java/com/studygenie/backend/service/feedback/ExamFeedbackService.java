@@ -11,13 +11,18 @@ import com.studygenie.backend.dto.feedback.ExamFeedbackPayload;
 import com.studygenie.backend.entity.Course;
 import com.studygenie.backend.entity.Exam;
 import com.studygenie.backend.entity.ExamFeedback;
+import com.studygenie.backend.entity.PostExamCheckin;
 import com.studygenie.backend.entity.StudyPlan;
 import com.studygenie.backend.entity.Syllabus;
 import com.studygenie.backend.entity.Topic;
+import com.studygenie.backend.entity.enums.PostExamCheckinStatus;
 import com.studygenie.backend.exception.BadRequestException;
+import com.studygenie.backend.exception.ResourceNotFoundException;
+import com.studygenie.backend.exception.UnauthorizedException;
 import com.studygenie.backend.repository.CourseRepository;
 import com.studygenie.backend.repository.ExamFeedbackRepository;
 import com.studygenie.backend.repository.ExamRepository;
+import com.studygenie.backend.repository.PostExamCheckinRepository;
 import com.studygenie.backend.repository.StudyPlanRepository;
 import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
@@ -35,6 +40,7 @@ import java.util.stream.Collectors;
 public class ExamFeedbackService {
 
     private static final Logger log = LoggerFactory.getLogger(ExamFeedbackService.class);
+    private static final Set<String> ALLOWED_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
 
     private final ExamFeedbackRepository examFeedbackRepository;
     private final CourseRepository courseRepository;
@@ -42,16 +48,16 @@ public class ExamFeedbackService {
     private final TopicRepository topicRepository;
     private final ExamRepository examRepository;
     private final StudyPlanRepository studyPlanRepository;
+    private final PostExamCheckinRepository postExamCheckinRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // In-memory fallback used only when instantiated without Spring repositories (unit tests)
     private final Map<String, ExamFeedbackPayload> feedbackStore = new ConcurrentHashMap<>();
     private final Map<String, String> enrollmentCourseMap = new ConcurrentHashMap<>();
     private final Map<String, Long> enrollmentCourseIdMap = new ConcurrentHashMap<>();
-    private final Set<String> seenCelebrations = ConcurrentHashMap.newKeySet();
 
     public ExamFeedbackService() {
-        this(null, null, null, null, null, null);
+        this(null, null, null, null, null, null, null);
     }
 
     public ExamFeedbackService(
@@ -59,7 +65,17 @@ public class ExamFeedbackService {
             CourseRepository courseRepository,
             SyllabusRepository syllabusRepository,
             TopicRepository topicRepository) {
-        this(examFeedbackRepository, courseRepository, syllabusRepository, topicRepository, null, null);
+        this(examFeedbackRepository, courseRepository, syllabusRepository, topicRepository, null, null, null);
+    }
+
+    public ExamFeedbackService(
+            ExamFeedbackRepository examFeedbackRepository,
+            CourseRepository courseRepository,
+            SyllabusRepository syllabusRepository,
+            TopicRepository topicRepository,
+            ExamRepository examRepository,
+            StudyPlanRepository studyPlanRepository) {
+        this(examFeedbackRepository, courseRepository, syllabusRepository, topicRepository, examRepository, studyPlanRepository, null);
     }
 
     @Autowired
@@ -69,35 +85,81 @@ public class ExamFeedbackService {
             SyllabusRepository syllabusRepository,
             TopicRepository topicRepository,
             @Autowired(required = false) ExamRepository examRepository,
-            @Autowired(required = false) StudyPlanRepository studyPlanRepository) {
+            @Autowired(required = false) StudyPlanRepository studyPlanRepository,
+            @Autowired(required = false) PostExamCheckinRepository postExamCheckinRepository) {
         this.examFeedbackRepository = examFeedbackRepository;
         this.courseRepository = courseRepository;
         this.syllabusRepository = syllabusRepository;
         this.topicRepository = topicRepository;
         this.examRepository = examRepository;
         this.studyPlanRepository = studyPlanRepository;
+        this.postExamCheckinRepository = postExamCheckinRepository;
     }
 
     @Transactional
     public void markCelebrationSeen(String enrollmentId, Long userId) {
         String key = normalizeKey(enrollmentId);
-        seenCelebrations.add(key);
-        if (examFeedbackRepository != null) {
-            examFeedbackRepository.findFirstByEnrollmentKey(key).ifPresent(fb -> {
-                fb.setCelebrationSeen(true);
-                examFeedbackRepository.save(fb);
-            });
+        if (postExamCheckinRepository != null) {
+            if (userId == null) {
+                throw new UnauthorizedException("Authentication required.");
+            }
+            Long examId = extractExamId(enrollmentId);
+            if (examId != null && examRepository != null) {
+                Exam exam = examRepository.findById(examId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Exam not found."));
+                if (exam.getStudent() == null || !Objects.equals(exam.getStudent().getId(), userId)) {
+                    throw new ResourceNotFoundException("Exam not found.");
+                }
+                PostExamCheckin checkin = postExamCheckinRepository.findByUserIdAndExamId(userId, examId)
+                        .orElseGet(() -> PostExamCheckin.builder()
+                                .userId(userId)
+                                .examId(examId)
+                                .enrollmentKey(key)
+                                .status(PostExamCheckinStatus.DISMISSED)
+                                .build());
+                if (checkin.getStatus() != PostExamCheckinStatus.ANSWERED) {
+                    checkin.setStatus(PostExamCheckinStatus.DISMISSED);
+                }
+                postExamCheckinRepository.save(checkin);
+            } else {
+                PostExamCheckin checkin = postExamCheckinRepository
+                        .findFirstByUserIdAndEnrollmentKeyAndExamIdIsNull(userId, key)
+                        .orElseGet(() -> PostExamCheckin.builder()
+                                .userId(userId)
+                                .enrollmentKey(key)
+                                .status(PostExamCheckinStatus.DISMISSED)
+                                .build());
+                if (checkin.getStatus() != PostExamCheckinStatus.ANSWERED) {
+                    checkin.setStatus(PostExamCheckinStatus.DISMISSED);
+                }
+                postExamCheckinRepository.save(checkin);
+            }
         }
         log.info("Marked celebration seen for enrollmentId={} userId={}", enrollmentId, userId);
     }
 
-    public boolean isCelebrationSeen(String enrollmentId) {
+    @Transactional(readOnly = true)
+    public boolean isCelebrationSeen(String enrollmentId, Long userId) {
+        if (userId == null) {
+            return false;
+        }
         String key = normalizeKey(enrollmentId);
-        if (seenCelebrations.contains(key)) {
-            return true;
+        Long examId = extractExamId(enrollmentId);
+        if (postExamCheckinRepository != null) {
+            if (examId != null && postExamCheckinRepository.findByUserIdAndExamId(userId, examId).isPresent()) {
+                return true;
+            }
+            if (postExamCheckinRepository.findFirstByUserIdAndEnrollmentKeyAndExamIdIsNull(userId, key).isPresent()) {
+                return true;
+            }
         }
         if (examFeedbackRepository != null) {
-            return examFeedbackRepository.findFirstByEnrollmentKey(key)
+            if (examId != null && examFeedbackRepository.findByUserIdAndExamId(userId, examId)
+                    .map(fb -> Boolean.TRUE.equals(fb.getCelebrationSeen()))
+                    .orElse(false)) {
+                return true;
+            }
+            return examFeedbackRepository.findFirstByUserIdAndEnrollmentKey(userId, key)
                     .map(fb -> Boolean.TRUE.equals(fb.getCelebrationSeen()))
                     .orElse(false);
         }
@@ -110,7 +172,9 @@ public class ExamFeedbackService {
             throw new BadRequestException("Feedback payload is required.");
         }
         String key = normalizeKey(enrollmentId);
+        String difficulty = normalizeDifficulty(payload.getDifficulty());
 
+        Long resolvedExamId = null;
         Long resolvedCourseId = payload.getCourseId();
         if (resolvedCourseId == null) {
             resolvedCourseId = enrollmentCourseIdMap.get(key);
@@ -124,18 +188,19 @@ public class ExamFeedbackService {
             resolvedCourseName = enrollmentCourseMap.get(key);
         }
 
-        if (enrollmentId != null && enrollmentId.toLowerCase().startsWith("enroll_exam_") && examRepository != null) {
-            Long examId = tryParseLong(enrollmentId.substring("enroll_exam_".length()));
-            if (examId != null) {
-                Optional<Exam> examOpt = examRepository.findById(examId);
-                if (examOpt.isPresent()) {
-                    if (resolvedCourseId == null && examOpt.get().getCourseId() != null) {
-                        resolvedCourseId = examOpt.get().getCourseId();
-                    }
-                    if ((resolvedCourseName == null || resolvedCourseName.isBlank()) && examOpt.get().getCourse() != null) {
-                        resolvedCourseName = examOpt.get().getCourse();
-                    }
-                }
+        Long parsedExamId = extractExamId(enrollmentId);
+        if (parsedExamId != null && examRepository != null) {
+            Exam exam = examRepository.findById(parsedExamId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Exam not found."));
+            if (userId != null && (exam.getStudent() == null || !Objects.equals(exam.getStudent().getId(), userId))) {
+                throw new ResourceNotFoundException("Exam not found.");
+            }
+            resolvedExamId = exam.getId();
+            if (resolvedCourseId == null && exam.getCourseId() != null) {
+                resolvedCourseId = exam.getCourseId();
+            }
+            if ((resolvedCourseName == null || resolvedCourseName.isBlank()) && exam.getCourse() != null) {
+                resolvedCourseName = exam.getCourse();
             }
         }
 
@@ -189,7 +254,7 @@ public class ExamFeedbackService {
                 }
             }
 
-            if (resolvedCourseId == null) {
+            if (resolvedCourseId == null && resolvedExamId == null) {
                 throw new BadRequestException("Could not resolve a valid course for this feedback submission.");
             }
         } else {
@@ -197,8 +262,6 @@ public class ExamFeedbackService {
                 throw new BadRequestException("Could not resolve a valid course for this feedback submission.");
             }
         }
-
-        seenCelebrations.add(key);
 
         if (resolvedCourseId != null) {
             enrollmentCourseIdMap.put(key, resolvedCourseId);
@@ -208,30 +271,62 @@ public class ExamFeedbackService {
         }
 
         if (examFeedbackRepository != null) {
-            ExamFeedback entity = ExamFeedback.builder()
-                    .courseId(resolvedCourseId)
-                    .courseName(resolvedCourseName)
-                    .enrollmentKey(key)
+            final Long finalExamId = resolvedExamId;
+            Optional<ExamFeedback> existingOpt = Optional.empty();
+            if (userId != null && finalExamId != null) {
+                existingOpt = examFeedbackRepository.findByUserIdAndExamId(userId, finalExamId);
+            } else if (userId != null) {
+                existingOpt = examFeedbackRepository.findFirstByUserIdAndEnrollmentKey(userId, key);
+            }
+            ExamFeedback entity = existingOpt.orElseGet(() -> ExamFeedback.builder()
                     .userId(userId)
-                    .difficulty(payload.getDifficulty() != null ? payload.getDifficulty().toUpperCase() : "MEDIUM")
-                    .hardTopicIdsJson(writeLongList(payload.getHardTopicIds()))
-                    .testedTopicIdsJson(writeLongList(payload.getTestedTopicIds()))
-                    .celebrationSeen(true)
-                    .build();
+                    .examId(finalExamId)
+                    .enrollmentKey(key)
+                    .build());
+            entity.setCourseId(resolvedCourseId);
+            entity.setCourseName(resolvedCourseName);
+            entity.setEnrollmentKey(key);
+            entity.setExamId(finalExamId);
+            entity.setUserId(userId);
+            entity.setDifficulty(difficulty);
+            entity.setHardTopicIdsJson(writeLongList(payload.getHardTopicIds()));
+            entity.setTestedTopicIdsJson(writeLongList(payload.getTestedTopicIds()));
+            entity.setCelebrationSeen(true);
             examFeedbackRepository.save(entity);
+
+            if (postExamCheckinRepository != null && userId != null) {
+                PostExamCheckin checkin;
+                if (finalExamId != null) {
+                    checkin = postExamCheckinRepository.findByUserIdAndExamId(userId, finalExamId)
+                            .orElseGet(() -> PostExamCheckin.builder()
+                                    .userId(userId)
+                                    .examId(finalExamId)
+                                    .enrollmentKey(key)
+                                    .build());
+                } else {
+                    checkin = postExamCheckinRepository
+                            .findFirstByUserIdAndEnrollmentKeyAndExamIdIsNull(userId, key)
+                            .orElseGet(() -> PostExamCheckin.builder()
+                                    .userId(userId)
+                                    .enrollmentKey(key)
+                                    .build());
+                }
+                checkin.setStatus(PostExamCheckinStatus.ANSWERED);
+                postExamCheckinRepository.save(checkin);
+            }
         } else {
             ExamFeedbackPayload stored = ExamFeedbackPayload.builder()
                     .courseId(resolvedCourseId)
                     .courseName(resolvedCourseName)
-                    .difficulty(payload.getDifficulty())
+                    .difficulty(difficulty)
                     .hardTopicIds(payload.getHardTopicIds() != null ? new ArrayList<>(payload.getHardTopicIds()) : new ArrayList<>())
                     .testedTopicIds(payload.getTestedTopicIds() != null ? new ArrayList<>(payload.getTestedTopicIds()) : new ArrayList<>())
                     .build();
             feedbackStore.put(key, stored);
         }
 
-        log.info("Saved post-exam feedback for enrollmentId={}, courseId={}, userId={}, difficulty={}, hardTopics={}, testedTopics={}",
-                enrollmentId, resolvedCourseId, userId, payload.getDifficulty(), payload.getHardTopicIds(), payload.getTestedTopicIds());
+        log.info("Saved post-exam feedback for enrollmentId={}, examId={}, courseId={}, userId={}, difficulty={}, hardTopics={}, testedTopics={}",
+                enrollmentId, resolvedExamId, resolvedCourseId, userId, difficulty, payload.getHardTopicIds(), payload.getTestedTopicIds());
     }
 
     public void registerEnrollmentCourse(String enrollmentId, String courseName) {
@@ -262,9 +357,9 @@ public class ExamFeedbackService {
         }
 
         if (examFeedbackRepository != null) {
-            List<ExamFeedback> rows = new ArrayList<>(examFeedbackRepository.findByCourseId(courseId));
+            List<ExamFeedback> rows = new ArrayList<>(examFeedbackRepository.findByCourseIdAndDifficultyIsNotNull(courseId));
             if (rows.isEmpty() && courseName != null && !courseName.isBlank()) {
-                rows.addAll(examFeedbackRepository.findByCourseNameIgnoreCase(courseName));
+                rows.addAll(examFeedbackRepository.findByCourseNameIgnoreCaseAndDifficultyIsNotNull(courseName));
             }
             return aggregateFromEntities(courseId, courseName, rows);
         }
@@ -301,8 +396,8 @@ public class ExamFeedbackService {
                         .orElse(null);
             }
             List<ExamFeedback> rows = (resolvedId != null)
-                    ? examFeedbackRepository.findByCourseId(resolvedId)
-                    : examFeedbackRepository.findByCourseNameIgnoreCase(courseNameOrId.trim());
+                    ? examFeedbackRepository.findByCourseIdAndDifficultyIsNotNull(resolvedId)
+                    : examFeedbackRepository.findByCourseNameIgnoreCaseAndDifficultyIsNotNull(courseNameOrId.trim());
             return aggregateFromEntities(resolvedId, courseNameOrId, rows);
         }
 
@@ -562,7 +657,29 @@ public class ExamFeedbackService {
     }
 
     private String normalizeKey(String id) {
-        return id != null ? id.trim().toLowerCase() : "";
+        return id != null ? id.trim().toLowerCase(Locale.ROOT) : "";
+    }
+
+    private Long extractExamId(String enrollmentId) {
+        if (enrollmentId == null) {
+            return null;
+        }
+        String trimmed = enrollmentId.trim();
+        if (trimmed.toLowerCase(Locale.ROOT).startsWith("enroll_exam_")) {
+            return tryParseLong(trimmed.substring("enroll_exam_".length()));
+        }
+        return null;
+    }
+
+    private String normalizeDifficulty(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "MEDIUM";
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_DIFFICULTIES.contains(normalized)) {
+            throw new BadRequestException("Invalid difficulty value. Must be EASY, MEDIUM, or HARD.");
+        }
+        return normalized;
     }
 
     private String extractCourseFromEnrollment(String id) {
