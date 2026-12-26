@@ -41,8 +41,10 @@ vi.mock("@/lib/genie-context", () => ({
 }));
 
 vi.mock("@/features/post-exam/api/postExamApi", () => ({
+  USE_POST_EXAM_MOCK_API: true,
   postExamApi: {
     getPending: vi.fn().mockResolvedValue([]),
+    getPendingCheckin: vi.fn().mockResolvedValue(null),
   },
 }));
 

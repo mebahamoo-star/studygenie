@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { postExamApi } from "../api/postExamApi";
-import { mockPostExamApi } from "../api/postExamApi.mock";
 import type {
   EnrollmentStatus,
   PostExamEnrollment,
 } from "../constants/postExamConstants";
 
-export function useEnrollmentStatus(filterStatus?: EnrollmentStatus) {
+export function useEnrollmentStatus(
+  filterStatus?: EnrollmentStatus,
+  options?: { enabled?: boolean }
+) {
+  const enabled = options?.enabled ?? true;
   const [enrollments, setEnrollments] = useState<PostExamEnrollment[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    if (!enabled) {
+      setEnrollments([]);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -22,7 +30,7 @@ export function useEnrollmentStatus(filterStatus?: EnrollmentStatus) {
     } finally {
       setIsLoading(false);
     }
-  }, [filterStatus]);
+  }, [enabled, filterStatus]);
 
   useEffect(() => {
     void refresh();
@@ -61,11 +69,6 @@ export function useEnrollmentStatus(filterStatus?: EnrollmentStatus) {
     return updated;
   }, []);
 
-  const resetDemoCelebration = useCallback(async () => {
-    mockPostExamApi.resetMockPostExamState();
-    await refresh();
-  }, [refresh]);
-
   return {
     enrollments,
     pendingCelebrationEnrollment,
@@ -75,6 +78,5 @@ export function useEnrollmentStatus(filterStatus?: EnrollmentStatus) {
     markCelebrationSeen,
     reopenEnrollment,
     archiveEnrollment,
-    resetDemoCelebration,
   };
 }

@@ -34,6 +34,22 @@ export interface ExamFeedbackPayload {
   testedTopicIds: number[];
 }
 
+export interface PendingExamCheckin {
+  examId: number;
+  courseId: number | null;
+  courseName: string;
+  courseCode: string | null;
+  examType: string;
+  examDate: string;
+  topics: SyllabusTopicItem[];
+}
+
+export interface ExamCheckinPayload {
+  difficulty: ExamDifficulty;
+  hardTopicIds?: number[];
+  testedTopicIds?: number[];
+}
+
 export interface WeeklyHoursPoint {
   weekLabel: string;
   plannedHours: number;

@@ -76,7 +76,20 @@
       "downloadPdf": "تحميل ملخص PDF",
       "downloadingPdf": "جارٍ تجهيز ملف PDF...",
       "pdfNotReady": "سيتم ربط تصدير PDF بالخادم قريباً.",
-      "loadingLabel": "جارٍ تحميل التقرير الدراسي..."
+      "loadingLabel": "جارٍ تحميل التقرير الدراسي...",
+      "unavailableTitle": "التقارير الدراسية قريباً",
+      "unavailableBody": "تقارير ما بعد الامتحان التفصيلية غير متوفرة بعد. تم حفظ تقييمك للامتحان ويساعد في تحسين الخطط الدراسية القادمة."
+    },
+    "checkin": {
+      "eyebrow": "امتحان حديث",
+      "prompt": "كيف كان امتحان {{course}}؟",
+      "promptWithType": "كيف كان {{type}} لمقرر {{course}}؟",
+      "closeLabel": "إغلاق سؤال الامتحان",
+      "saving": "جارٍ الحفظ...",
+      "thankYouTitle": "شكراً لمشاركتك!",
+      "thankYouBody": "تم حفظ تقييمك ({{difficulty}}) لمقرر {{course}}.",
+      "addDetails": "إضافة تفاصيل",
+      "saveError": "تعذر الحفظ الآن. يرجى المحاولة مرة أخرى."
     },
     "nextStep": {
       "eyebrow": "خطوتك القادمة",

@@ -30,7 +30,6 @@ import { fetchAndSyncExams, loadExamsForUser, isCourseEnrolled, type Exam } from
 import { hasUserEnrolledCourses, getUserCourses } from "@/lib/courses-util";
 import { cn } from "@/lib/utils";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
-import { PostExamManager } from "@/features/post-exam/components/PostExamManager";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { MobileHeader } from "./mobile/MobileHeader";
 import { MobileTabBar } from "./mobile/MobileTabBar";
@@ -510,7 +509,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
         {isNative ? <MobileTabBar /> : <MobileBottomNav />}
-        <PostExamManager />
       </SidebarInset>
     </SidebarProvider>
   );

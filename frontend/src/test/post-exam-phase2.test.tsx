@@ -13,6 +13,12 @@ describe("Post-Exam Phase 2: CelebrationModal & FeedbackStepper", () => {
     sessionStorage.clear();
     mockPostExamApi.resetMockPostExamState();
     vi.restoreAllMocks();
+    vi.spyOn(postExamApi, "markCelebrationSeen").mockImplementation(
+      mockPostExamApi.markCelebrationSeen
+    );
+    vi.spyOn(postExamApi, "submitFeedback").mockImplementation(
+      mockPostExamApi.submitFeedback
+    );
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ nm: "genie-celebrate", layers: [{}] }),

@@ -1,10 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
 import settingsI18n from "@/features/settings/i18n";
 import { DEFAULT_ENROLLED_COURSES } from "@/features/settings/constants/settingsConstants";
 import { CoursesSection } from "@/features/settings/sections/CoursesSection";
-import { postExamApi } from "@/features/post-exam/api/postExamApi";
 import { mockPostExamApi } from "@/features/post-exam/api/postExamApi.mock";
 import { syncPostExamLanguage } from "@/features/post-exam/i18n";
 import { CourseReportPage } from "@/features/post-exam/pages/CourseReportPage";
@@ -55,7 +54,7 @@ describe("Post-Exam Phase 4: NextStepCard & My Courses Integration", () => {
     ).toBeInTheDocument();
   });
 
-  it("splits My Courses into Active, Completed, and collapsed Archived accordion", async () => {
+  it("hides mock-backed Completed, Archived, View report, Reopen, and Archive entry points when using mock API", () => {
     render(
       <I18nextProvider i18n={settingsI18n}>
         <CoursesSection
@@ -68,99 +67,18 @@ describe("Post-Exam Phase 4: NextStepCard & My Courses Integration", () => {
     );
 
     expect(screen.getByText("Active Courses")).toBeInTheDocument();
-    expect(screen.getByText("Completed Courses")).toBeInTheDocument();
-
+    expect(screen.queryByText("Completed Courses")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Archived Courses/i)).not.toBeInTheDocument();
     expect(
-      await screen.findByText("Database Management Systems")
-    ).toBeInTheDocument();
-    expect(screen.getByText("Rank #3")).toBeInTheDocument();
-    expect(screen.getByText("24.5 hrs studied")).toBeInTheDocument();
-
-    const reportLinks = screen.getAllByRole("link", { name: "View report" });
-    expect(reportLinks[0]).toHaveAttribute("href", "/courses/enroll_cs305/report");
-
-    const accordionBtn = screen.getByRole("button", {
-      name: /Archived Courses \(1\)/i,
-    });
-    expect(accordionBtn).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("General Physics I")).not.toBeInTheDocument();
-
-    fireEvent.click(accordionBtn);
-    expect(accordionBtn).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("General Physics I")).toBeInTheDocument();
-  });
-
-  it("reopens a completed challenge after confirmation modal", async () => {
-    const reopenSpy = vi.spyOn(postExamApi, "reopenEnrollment");
-    const onShowToast = vi.fn();
-
-    render(
-      <I18nextProvider i18n={settingsI18n}>
-        <CoursesSection
-          courses={DEFAULT_ENROLLED_COURSES}
-          onUpdateExamDate={vi.fn()}
-          onLeaveChallenge={vi.fn()}
-          onShowToast={onShowToast}
-        />
-      </I18nextProvider>
-    );
-
-    await screen.findByText("Database Management Systems");
-
-    const reopenButtons = screen.getAllByRole("button", {
-      name: "Reopen challenge",
-    });
-    fireEvent.click(reopenButtons[0]!);
-
-    const dialog = await screen.findByRole("dialog");
+      screen.queryByRole("link", { name: "View report" })
+    ).not.toBeInTheDocument();
     expect(
-      within(dialog).getByText("Reopen Database Management Systems?")
-    ).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Reopen" }));
-
-    await waitFor(() => {
-      expect(reopenSpy).toHaveBeenCalledWith("enroll_cs305");
-    });
-
-    await waitFor(() => {
-      expect(onShowToast).toHaveBeenCalledWith(
-        "success",
-        "Database Management Systems moved back to Active courses."
-      );
-    });
-  });
-
-  it("archives a completed course and moves it into the Archived accordion", async () => {
-    const archiveSpy = vi.spyOn(postExamApi, "archiveEnrollment");
-    const onShowToast = vi.fn();
-
-    render(
-      <I18nextProvider i18n={settingsI18n}>
-        <CoursesSection
-          courses={DEFAULT_ENROLLED_COURSES}
-          onUpdateExamDate={vi.fn()}
-          onLeaveChallenge={vi.fn()}
-          onShowToast={onShowToast}
-        />
-      </I18nextProvider>
-    );
-
-    await screen.findByText("Database Management Systems");
-
-    const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
-    fireEvent.click(archiveButtons[0]!);
-
-    await waitFor(() => {
-      expect(archiveSpy).toHaveBeenCalledWith("enroll_cs305");
-    });
-
+      screen.queryByRole("button", { name: "Reopen challenge" })
+    ).not.toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: /Archived Courses \(2\)/i })
-    ).toBeInTheDocument();
-    expect(onShowToast).toHaveBeenCalledWith(
-      "success",
-      "Database Management Systems moved to Archived."
-    );
+      screen.queryByRole("button", { name: "Archive" })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Rank #/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/hrs studied/)).not.toBeInTheDocument();
   });
 });
