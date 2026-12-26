@@ -156,12 +156,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [exams, setExams] = useState<Exam[]>([]);
   const { triggerPageWelcome } = useGenie();
 
-  // Auto-greet only on the dashboard; on other pages Genie talks only when the user clicks it
+  // Auto-greet only on the dashboard on web; never auto-open in the native app
   useEffect(() => {
+    if (isNative) return;
     if (path === "/dashboard" || path === "/dashboard/") {
       triggerPageWelcome(path, user?.fullName);
     }
-  }, [path, triggerPageWelcome, user?.fullName]);
+  }, [isNative, path, triggerPageWelcome, user?.fullName]);
 
   useEffect(() => {
     const isDashboard = path === "/dashboard" || path === "/dashboard/";

@@ -7,6 +7,7 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
+import { Capacitor } from "@capacitor/core";
 import type { GeniePose } from "@/components/Genie";
 import { useOptionalApp } from "@/lib/app-state";
 
@@ -624,11 +625,13 @@ export function GenieProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState<GenieMessage | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const welcomeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shownPagesRef = useRef<Set<string>>(new Set());
   const pokeIndexRef = useRef(0);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
   }, []);
 
   const dismiss = useCallback(() => {
@@ -738,6 +741,10 @@ export function GenieProvider({ children }: { children: ReactNode }) {
 
   const triggerPageWelcome = useCallback(
     (page: string, userName?: string) => {
+      // Never auto-open the speech bubble in the native app
+      if (Capacitor.isNativePlatform()) {
+        return;
+      }
       // Don't auto-pop unsolicited welcome dialogs on login/signup to avoid cluttering forms
       if (page.startsWith("/login") || page.startsWith("/signup") || page.startsWith("/forgot-password")) {
         return;
@@ -755,7 +762,8 @@ export function GenieProvider({ children }: { children: ReactNode }) {
       const n = userName ? userName.split(" ")[0] : isAr ? "أيها العالم" : "scholar";
       const guide = guides[guideKey](n);
 
-      setTimeout(() => {
+      if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
+      welcomeTimerRef.current = setTimeout(() => {
         showMessage({
           title: guide.title,
           text: guide.text,

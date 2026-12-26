@@ -7,29 +7,6 @@ import { useOptionalApp } from "@/lib/app-state";
 import { useIsNative } from "@/hooks/useIsNative";
 import { X, Sparkles, Compass, Lightbulb } from "lucide-react";
 
-const READING_FOCUS_ROUTE_RE =
-  /^\/courses\/[^/]+\/chapters\/|^\/quiz(?:\/|$)|^\/flashcards(?:\/|$)|^\/pomodoro(?:\/|$)/;
-
-function useIsFocusScreenActive(): boolean {
-  const [active, setActive] = useState(false);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const sync = () => {
-      setActive(document.documentElement.getAttribute("data-focus-screen") === "true");
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-focus-screen"],
-    });
-    return () => observer.disconnect();
-  }, []);
-
-  return active;
-}
-
 /**
  * GenieAssistant — Interactive Floating Companion.
  * Features:
@@ -71,6 +48,12 @@ export function GenieAssistant() {
 
     return () => clearInterval(interval);
   }, [message?.text]);
+
+  // On native, close any open speech bubble whenever the route changes
+  useEffect(() => {
+    if (!isNative) return;
+    dismiss();
+  }, [isNative, path, dismiss]);
 
   if (path.startsWith("/admin") || !message) return null;
 
@@ -285,11 +268,28 @@ export function GenieAssistant() {
 export function GenieFloatButton() {
   const { message, pokeGenie, explainPage } = useGenie();
   const isNative = useIsNative();
-  const isFocusScreenActive = useIsFocusScreenActive();
   const lang = useOptionalApp()?.lang ?? "en";
   const isAr = lang === "ar";
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // Close the quick menu when navigating away on native
+  useEffect(() => {
+    if (!isNative) return;
+    setMenuOpen(false);
+  }, [isNative, path]);
+
+  // Allow Escape (Android back button via NativeBackHandler) to close quick menu on native
+  useEffect(() => {
+    if (!isNative || !menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isNative, menuOpen]);
 
   // If Genie is currently talking with a full bubble, hide the compact button
   if (message) return null;
@@ -305,9 +305,9 @@ export function GenieFloatButton() {
     return null;
   }
 
-  // On native, hide the floating button on reading & focus screens
-  // (chapter, quiz, flashcards, pomodoro, course chat)
-  if (isNative && (READING_FOCUS_ROUTE_RE.test(path) || isFocusScreenActive)) {
+  // On native, show the floating button on /dashboard only
+  const isDashboard = path === "/dashboard" || path === "/dashboard/";
+  if (isNative && !isDashboard) {
     return null;
   }
 
