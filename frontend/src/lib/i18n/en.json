@@ -68,6 +68,10 @@
     "sessions": "sessions",
     "nextSessionNote": "Changes will apply to your next session."
   },
+  "studyTiles": {
+    "label": "Study tools",
+    "lockedHint": "Enroll in a course to unlock Flashcards and Quiz."
+  },
   "common": {
     "genieGuide": "Genie Guide 🧞‍♂️",
     "loading": "Loading...",
