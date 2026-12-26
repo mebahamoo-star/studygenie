@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
+import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authService, browseService, gamificationService } from "./api/services";
 import { getStoredAccessToken, getStoredUser, fetchApi } from "./api/client";
@@ -227,6 +228,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    if (Capacitor.isNativePlatform()) {
+      void SystemBars.setStyle({
+        style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      }).catch(() => {});
+    }
   }, [dark]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
