@@ -116,35 +116,85 @@ function Profile() {
   ];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-6 sm:pb-14">
-      <Card className="flex items-center gap-8 bg-gradient-magic text-primary-foreground">
-        <div className="relative">
+    <div className={cn("mx-auto max-w-4xl pb-6 sm:pb-14", isNative ? "space-y-4" : "space-y-6")}>
+      <Card
+        className={cn(
+          "bg-gradient-magic text-primary-foreground",
+          isNative
+            ? "flex flex-col items-center gap-3 p-5 text-center"
+            : "flex items-center gap-8"
+        )}
+      >
+        <div className="relative shrink-0">
           {user?.avatarUrl ? (
             <UserAvatar
               avatarUrl={user.avatarUrl}
               name={user?.fullName || profileData?.displayName || "Scholar"}
-              className="h-36 w-36 ring-4 ring-gold text-4xl"
+              className={cn(
+                "ring-4 ring-gold",
+                isNative ? "h-24 w-24 text-2xl" : "h-36 w-36 text-4xl"
+              )}
             />
           ) : (
-            <div className="grid h-36 w-36 place-items-center rounded-full bg-card/20 ring-4 ring-gold">
-              <Genie pose={currentXp > 100 ? "high" : "mid"} className="h-32 w-32" />
+            <div
+              className={cn(
+                "grid place-items-center rounded-full bg-card/20 ring-4 ring-gold",
+                isNative ? "h-24 w-24" : "h-36 w-36"
+              )}
+            >
+              <Genie
+                pose={currentXp > 100 ? "high" : "mid"}
+                className={isNative ? "h-20 w-20" : "h-32 w-32"}
+              />
             </div>
           )}
-          <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-gradient-gold px-3 py-1 text-xs font-bold text-gold-foreground">
+          <span
+            className={cn(
+              "absolute left-1/2 -translate-x-1/2 rounded-full bg-gradient-gold font-bold text-gold-foreground whitespace-nowrap",
+              isNative ? "-bottom-1.5 px-2.5 py-0.5 text-[11px]" : "-bottom-2 px-3 py-1 text-xs"
+            )}
+          >
             LV {currentLevel}
           </span>
         </div>
-        <div className="flex-1">
-          <h1 className="text-3xl font-semibold">
+        <div className={cn("min-w-0", isNative ? "w-full" : "flex-1")}>
+          <h1
+            className={cn(
+              "font-semibold",
+              isNative ? "mt-1 break-words text-2xl leading-tight" : "text-3xl"
+            )}
+          >
             {user?.fullName || profileData?.displayName || "Scholar"}
           </h1>
-          <p className="opacity-80">
-            {user?.email ? `${user.email} · ` : ""}
-            {majorName ? `${majorName} · ` : ""}
-            {uniName ? `${uniName} · ` : ""}
-            <><CountingNumber number={currentStreak} fromNumber={0} className="tabular-nums" />-day streak</>
-          </p>
-          <div className="mt-4 h-3 max-w-md overflow-hidden rounded-full bg-card/25">
+          {isNative ? (
+            <div className="mt-1 w-full min-w-0 space-y-0.5 opacity-85">
+              {user?.email && (
+                <p className="w-full truncate text-sm" dir="ltr">
+                  {user.email}
+                </p>
+              )}
+              <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-xs">
+                {majorName && <span className="truncate max-w-full">{majorName} ·</span>}
+                {uniName && <span className="truncate max-w-full">{uniName} ·</span>}
+                <span>
+                  <CountingNumber number={currentStreak} fromNumber={0} className="tabular-nums" />-day streak
+                </span>
+              </p>
+            </div>
+          ) : (
+            <p className="opacity-80">
+              {user?.email ? `${user.email} · ` : ""}
+              {majorName ? `${majorName} · ` : ""}
+              {uniName ? `${uniName} · ` : ""}
+              <><CountingNumber number={currentStreak} fromNumber={0} className="tabular-nums" />-day streak</>
+            </p>
+          )}
+          <div
+            className={cn(
+              "h-3 overflow-hidden rounded-full bg-card/25",
+              isNative ? "mx-auto mt-3 w-full" : "mt-4 max-w-md"
+            )}
+          >
             <div
               className="h-full rounded-full bg-gradient-gold transition-all"
               style={{ width: `${Math.min(100, (currentXp % 1000) / 10)}%` }}
@@ -155,7 +205,102 @@ function Profile() {
           </p>
         </div>
       </Card>
-      <div className="grid grid-cols-4 gap-4">
+
+      {isNative && (
+        <div
+          dir={isAr ? "rtl" : "ltr"}
+          className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-soft divide-y divide-border/70"
+        >
+          <Link
+            to="/settings"
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                <Settings className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-foreground">
+                  {t("nav.settings")}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {isAr ? "الحساب، المظهر، اللغة وتفضيلات الدراسة" : "Account, theme, language & study preferences"}
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
+          </Link>
+
+          {isAdminOrMod && (
+            <Link
+              to={user?.role === "MODERATOR" ? "/admin/reports" : "/admin/overview"}
+              data-testid="profile-admin-link"
+              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-foreground">
+                    {t("nav.adminPanel")}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {isAr ? "إدارة المحتوى والبلاغات والمستخدمين" : "Manage content, reports & users"}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
+            </Link>
+          )}
+
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button
+                type="button"
+                className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-destructive/5 active:bg-destructive/10"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-destructive/10 text-destructive">
+                    <LogOut className="h-4 w-4" />
+                  </span>
+                  <span className="truncate text-sm font-semibold text-destructive">
+                    {t("nav.logout")}
+                  </span>
+                </span>
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent dir={isAr ? "rtl" : "ltr"} className="max-w-[calc(100vw-2rem)] rounded-2xl">
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {isAr ? "هل تريد تسجيل الخروج؟" : "Log out of StudyGenie?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {isAr
+                    ? "سيتم حفظ تقدمك ونقاطك، ويمكنك تسجيل الدخول مجدداً في أي وقت."
+                    : "Your progress and XP are safely saved. You can sign back in anytime."}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="min-h-[44px] rounded-xl">
+                  {t("common.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  className="min-h-[44px] rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  onClick={async () => {
+                    await logout();
+                    navigate({ to: "/login" });
+                  }}
+                >
+                  {t("nav.logout")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      )}
+
+      <div className={cn("grid", isNative ? "grid-cols-2 gap-3" : "grid-cols-4 gap-4")}>
         {stats.map((s) => (
           <Card key={s.l} className="text-center">
             <s.icon className="mx-auto h-6 w-6 text-gold" />
@@ -342,99 +487,6 @@ function Profile() {
           </div>
         )}
       </Card>
-      {isNative && (
-        <div
-          dir={isAr ? "rtl" : "ltr"}
-          className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-soft divide-y divide-border/70"
-        >
-          <Link
-            to="/settings"
-            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
-                <Settings className="h-4 w-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold text-foreground">
-                  {t("nav.settings")}
-                </span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {isAr ? "الحساب، المظهر، اللغة وتفضيلات الدراسة" : "Account, theme, language & study preferences"}
-                </span>
-              </span>
-            </span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
-          </Link>
-
-          {isAdminOrMod && (
-            <Link
-              to={user?.role === "MODERATOR" ? "/admin/reports" : "/admin/overview"}
-              data-testid="profile-admin-link"
-              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 active:bg-muted"
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                  <ShieldCheck className="h-4 w-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-foreground">
-                    {t("nav.adminPanel")}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {isAr ? "إدارة المحتوى والبلاغات والمستخدمين" : "Manage content, reports & users"}
-                  </span>
-                </span>
-              </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground rtl:rotate-180" />
-            </Link>
-          )}
-
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <button
-                type="button"
-                className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-destructive/5 active:bg-destructive/10"
-              >
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-destructive/10 text-destructive">
-                    <LogOut className="h-4 w-4" />
-                  </span>
-                  <span className="truncate text-sm font-semibold text-destructive">
-                    {t("nav.logout")}
-                  </span>
-                </span>
-              </button>
-            </AlertDialogTrigger>
-            <AlertDialogContent dir={isAr ? "rtl" : "ltr"} className="max-w-[calc(100vw-2rem)] rounded-2xl">
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  {isAr ? "هل تريد تسجيل الخروج؟" : "Log out of StudyGenie?"}
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {isAr
-                    ? "سيتم حفظ تقدمك ونقاطك، ويمكنك تسجيل الدخول مجدداً في أي وقت."
-                    : "Your progress and XP are safely saved. You can sign back in anytime."}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-[44px] rounded-xl">
-                  {t("common.cancel")}
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  className="min-h-[44px] rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                  onClick={async () => {
-                    await logout();
-                    navigate({ to: "/login" });
-                  }}
-                >
-                  {t("nav.logout")}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
-      )}
     </div>
   );
 }
