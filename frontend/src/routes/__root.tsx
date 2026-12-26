@@ -190,6 +190,11 @@ function LocalizedToaster() {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("native", Capacitor.isNativePlatform());
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <AppProvider>
