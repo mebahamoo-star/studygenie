@@ -76,11 +76,24 @@ public class JpaRefreshTokenStore implements RefreshTokenStore {
     @Override
     @Transactional
     public void revokeAllForUser(Long userId) {
+        revokeAllForUserAndCount(userId);
+    }
+
+    @Override
+    @Transactional
+    public int revokeAllForUserAndCount(Long userId) {
         List<RefreshToken> tokens = refreshTokenRepository.findByStudentId(userId);
+        int revokedCount = 0;
         for (RefreshToken t : tokens) {
-            t.setRevoked(true);
+            if (!Boolean.TRUE.equals(t.getRevoked())) {
+                t.setRevoked(true);
+                revokedCount++;
+            }
         }
-        refreshTokenRepository.saveAll(tokens);
+        if (revokedCount > 0) {
+            refreshTokenRepository.saveAll(tokens);
+        }
+        return revokedCount;
     }
 
     @Override

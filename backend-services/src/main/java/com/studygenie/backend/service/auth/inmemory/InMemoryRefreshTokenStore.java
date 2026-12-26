@@ -44,9 +44,19 @@ public class InMemoryRefreshTokenStore implements RefreshTokenStore {
 
     @Override
     public void revokeAllForUser(Long userId) {
+        revokeAllForUserAndCount(userId);
+    }
+
+    @Override
+    public int revokeAllForUserAndCount(Long userId) {
+        int[] count = {0};
         tokensById.values().stream()
                 .filter(t -> t.userId().equals(userId) && !t.revoked())
-                .forEach(t -> revoke(t.id()));
+                .forEach(t -> {
+                    revoke(t.id());
+                    count[0]++;
+                });
+        return count[0];
     }
 
     @Override

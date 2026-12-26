@@ -444,6 +444,11 @@ public class AuthService {
         refreshStore.revokeAllForUser(user.id());
     }
 
+    public int logoutAllDevices(Long userId) {
+        UserAccount user = requireActiveUser(userId);
+        return refreshStore.revokeAllForUserAndCount(user.id());
+    }
+
     private UserAccount requireActiveUser(Long userId) {
         UserAccount user = userStore.findById(userId)
                 .orElseThrow(() -> new UnauthorizedException("Unauthorized"));

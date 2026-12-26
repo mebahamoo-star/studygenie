@@ -108,6 +108,9 @@ public class CourseService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CourseLifecycleService courseLifecycleService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.studygenie.backend.service.settings.UserSettingsService userSettingsService;
+
     private CourseDto toDto(Course c) {
         if (courseLifecycleService != null) {
             return courseLifecycleService.toCourseDto(c);
@@ -1244,8 +1247,17 @@ public class CourseService {
             throw new BadRequestException("Exam date cannot be in the past.");
         }
 
-        List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, null);
-        Map<Integer, Double> weekdayHours = resolveAndValidateWeekdayHours(requestedWeekdayHours, null, null);
+        Map<Integer, Double> savedWeekdayHours = (requestedWeekdayHours == null && dailyHours == null && !Boolean.TRUE.equals(autoDailyTime) && userSettingsService != null)
+                ? userSettingsService.getSavedWeekdayHours(userId).orElse(null)
+                : null;
+        List<Integer> restWeekdays = (requestedRestWeekdays == null && savedWeekdayHours != null)
+                ? deriveRestWeekdaysFromWeekdayHours(savedWeekdayHours)
+                : resolveAndValidateRestWeekdays(requestedRestWeekdays, null);
+        Map<Integer, Double> weekdayHours = resolveAndValidateWeekdayHours(
+                requestedWeekdayHours != null ? requestedWeekdayHours : savedWeekdayHours,
+                null,
+                null
+        );
 
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
@@ -1296,8 +1308,11 @@ public class CourseService {
         }
 
         String effMode = mode != null && !mode.isBlank() ? mode.toUpperCase() : "NORMAL";
+        Double fallbackDailyHours = savedWeekdayHours != null
+                ? com.studygenie.backend.service.settings.UserSettingsService.computeAverageDailyHours(savedWeekdayHours)
+                : null;
         double effDailyHours = resolveAndValidateDailyHours(
-                dailyHours, null, autoDailyTime, courseId, userId, examDate, effectiveToday, selectedTopicIds, restWeekdays, effMode
+                dailyHours, fallbackDailyHours, autoDailyTime, courseId, userId, examDate, effectiveToday, selectedTopicIds, restWeekdays, effMode
         );
         long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(effectiveToday, examDate);
         int bufferDays = daysBetween <= 3 ? 0 : 3;
@@ -1425,11 +1440,30 @@ public class CourseService {
                         .examDate(examDate)
                         .build());
 
-        List<Integer> restWeekdays = resolveAndValidateRestWeekdays(requestedRestWeekdays, studyPlan.getRestWeekdays());
-        Map<Integer, Double> weekdayHours = resolveAndValidateWeekdayHours(requestedWeekdayHours, studyPlan.getWeekdayHoursJson(), clearWeekdayHours);
+        Map<Integer, Double> savedWeekdayHours = (requestedWeekdayHours == null
+                && dailyHours == null
+                && !Boolean.TRUE.equals(autoDailyTime)
+                && !Boolean.TRUE.equals(clearWeekdayHours)
+                && studyPlan.getWeekdayHoursJson() == null
+                && userSettingsService != null)
+                ? userSettingsService.getSavedWeekdayHours(userId).orElse(null)
+                : null;
+        List<Integer> restWeekdays = (requestedRestWeekdays == null && studyPlan.getRestWeekdays() == null && savedWeekdayHours != null)
+                ? deriveRestWeekdaysFromWeekdayHours(savedWeekdayHours)
+                : resolveAndValidateRestWeekdays(requestedRestWeekdays, studyPlan.getRestWeekdays());
+        Map<Integer, Double> weekdayHours = resolveAndValidateWeekdayHours(
+                requestedWeekdayHours != null ? requestedWeekdayHours : savedWeekdayHours,
+                studyPlan.getWeekdayHoursJson(),
+                clearWeekdayHours
+        );
         String effMode = mode != null && !mode.isBlank() ? mode.toUpperCase() : (studyPlan.getMode() != null ? studyPlan.getMode() : "NORMAL");
+        Double fallbackDailyHours = studyPlan.getDailyHours() != null
+                ? studyPlan.getDailyHours()
+                : (savedWeekdayHours != null
+                        ? com.studygenie.backend.service.settings.UserSettingsService.computeAverageDailyHours(savedWeekdayHours)
+                        : null);
         double effDailyHours = resolveAndValidateDailyHours(
-                dailyHours, studyPlan.getDailyHours(), autoDailyTime, courseId, userId, examDate, effectiveToday,
+                dailyHours, fallbackDailyHours, autoDailyTime, courseId, userId, examDate, effectiveToday,
                 selectedTopicIds, restWeekdays, effMode
         );
         long regenDaysBetween = java.time.temporal.ChronoUnit.DAYS.between(effectiveToday, examDate);
@@ -2181,6 +2215,17 @@ public class CourseService {
             validated.put(day, hrs);
         }
         return validated;
+    }
+
+    private List<Integer> deriveRestWeekdaysFromWeekdayHours(Map<Integer, Double> weekdayHours) {
+        List<Integer> rest = new ArrayList<>();
+        for (int day = 0; day < 7; day++) {
+            Double hrs = weekdayHours.get(day);
+            if (hrs == null || hrs <= 0.0) {
+                rest.add(day);
+            }
+        }
+        return rest.size() < 7 ? rest : List.of(4);
     }
 
     private Map<Integer, Double> readWeekdayHours(String json) {

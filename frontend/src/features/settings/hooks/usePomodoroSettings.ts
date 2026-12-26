@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ServerPomodoroSettings } from "../constants/settingsConstants";
 
 export const POMODORO_SETTINGS_STORAGE_KEY = "pomodoroSettings";
 const POMODORO_SETTINGS_EVENT = "sg-pomodoro-settings-updated";
@@ -16,15 +17,7 @@ export const POMODORO_LIMITS = {
   VOLUME_MAX: 100,
 } as const;
 
-export interface PomodoroSettings {
-  focusMinutes: number;
-  shortBreakMinutes: number;
-  longBreakMinutes: number;
-  sessionsBeforeLongBreak: number;
-  autoStartBreaks: boolean;
-  autoStartNextFocus: boolean;
-  soundEnabled: boolean;
-  soundVolume: number;
+export interface PomodoroSettings extends ServerPomodoroSettings {
   browserNotifications: boolean;
 }
 
@@ -40,7 +33,12 @@ export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   browserNotifications: false,
 };
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+function clampInt(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(max, Math.max(min, Math.round(num)));
@@ -99,6 +97,21 @@ export function clampPomodoroSettings(
   };
 }
 
+export function toServerPomodoroPayload(
+  settings: PomodoroSettings
+): ServerPomodoroSettings {
+  return {
+    focusMinutes: settings.focusMinutes,
+    shortBreakMinutes: settings.shortBreakMinutes,
+    longBreakMinutes: settings.longBreakMinutes,
+    sessionsBeforeLongBreak: settings.sessionsBeforeLongBreak,
+    autoStartBreaks: settings.autoStartBreaks,
+    autoStartNextFocus: settings.autoStartNextFocus,
+    soundEnabled: settings.soundEnabled,
+    soundVolume: settings.soundVolume,
+  };
+}
+
 export function readPomodoroSettings(): PomodoroSettings {
   if (typeof window === "undefined") return DEFAULT_POMODORO_SETTINGS;
   try {
@@ -110,7 +123,9 @@ export function readPomodoroSettings(): PomodoroSettings {
   }
 }
 
-export function writePomodoroSettings(next: PomodoroSettings): PomodoroSettings {
+export function writePomodoroSettings(
+  next: PomodoroSettings
+): PomodoroSettings {
   const sanitized = clampPomodoroSettings(next);
   if (typeof window !== "undefined") {
     try {
@@ -130,8 +145,24 @@ export function writePomodoroSettings(next: PomodoroSettings): PomodoroSettings 
   return sanitized;
 }
 
+/**
+ * Updates the localStorage cache with server-persisted Pomodoro settings
+ * while preserving this device's local `browserNotifications` preference.
+ */
+export function cacheServerPomodoroSettings(
+  serverPomodoro: ServerPomodoroSettings
+): PomodoroSettings {
+  const currentLocal = readPomodoroSettings();
+  return writePomodoroSettings({
+    ...serverPomodoro,
+    browserNotifications: currentLocal.browserNotifications,
+  });
+}
+
 export function usePomodoroSettings() {
-  const [settings, setSettings] = useState<PomodoroSettings>(readPomodoroSettings);
+  const [settings, setSettings] = useState<PomodoroSettings>(
+    readPomodoroSettings
+  );
 
   useEffect(() => {
     const handleCustom = (e: Event) => {

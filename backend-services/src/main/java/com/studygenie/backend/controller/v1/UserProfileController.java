@@ -7,6 +7,9 @@ import com.studygenie.backend.dto.auth.UpdateProfileRequest;
 import com.studygenie.backend.dto.auth.UserSummary;
 import com.studygenie.backend.dto.gamification.Badge;
 import com.studygenie.backend.dto.gamification.GamificationProfile;
+import com.studygenie.backend.dto.settings.AvailabilityBlockDto;
+import com.studygenie.backend.dto.settings.UpdateUserSettingsRequest;
+import com.studygenie.backend.dto.settings.UserSettingsResponse;
 import com.studygenie.backend.entity.enums.AccountStatus;
 import com.studygenie.backend.exception.ResourceNotFoundException;
 import com.studygenie.backend.security.AuthenticatedUser;
@@ -16,6 +19,7 @@ import com.studygenie.backend.service.auth.UserAccount;
 import com.studygenie.backend.service.auth.UserAccountStore;
 import com.studygenie.backend.service.gamification.ActivityService;
 import com.studygenie.backend.service.port.GamificationStore;
+import com.studygenie.backend.service.settings.UserSettingsService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -45,6 +49,8 @@ public class UserProfileController {
     private com.studygenie.backend.repository.StudentRepository studentRepository;
     @Autowired(required = false)
     private com.studygenie.backend.repository.CollegeRepository collegeRepository;
+    @Autowired(required = false)
+    private UserSettingsService userSettingsService;
 
     public UserProfileController(AuthService authService, AvatarStorageService avatarStorageService) {
         this(authService, avatarStorageService, null, null, null);
@@ -213,6 +219,19 @@ public class UserProfileController {
         return ResponseEntity.ok(ApiResponse.ok(Map.of("success", true)));
     }
 
+    @PostMapping("/me/logout-all")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> logoutAllDevices(
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        int revoked = authService.logoutAllDevices(user.id());
+        return ResponseEntity.ok(ApiResponse.ok(Map.of(
+                "revokedSessions", revoked,
+                "scope", "refresh_tokens_only"
+        )));
+    }
+
     @PutMapping("/me/timezone")
     public ResponseEntity<ApiResponse<UserSummary>> updateTimezone(
             @AuthenticationPrincipal AuthenticatedUser user,
@@ -223,5 +242,43 @@ public class UserProfileController {
         String timezone = body != null ? body.get("timezone") : null;
         UserSummary updated = authService.updateTimezone(user.id(), timezone);
         return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
+
+    @GetMapping("/me/settings")
+    public ResponseEntity<ApiResponse<UserSettingsResponse>> getSettings(
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (userSettingsService == null) {
+            throw new ResourceNotFoundException("Settings service unavailable");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(userSettingsService.getSettings(user.id())));
+    }
+
+    @PatchMapping("/me/settings")
+    public ResponseEntity<ApiResponse<UserSettingsResponse>> updateSettings(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody UpdateUserSettingsRequest request) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (userSettingsService == null) {
+            throw new ResourceNotFoundException("Settings service unavailable");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(userSettingsService.updateSettings(user.id(), request)));
+    }
+
+    @PutMapping("/me/availability")
+    public ResponseEntity<ApiResponse<List<AvailabilityBlockDto>>> updateAvailability(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody List<AvailabilityBlockDto> blocks) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (userSettingsService == null) {
+            throw new ResourceNotFoundException("Settings service unavailable");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(userSettingsService.replaceAvailability(user.id(), blocks)));
     }
 }

@@ -269,13 +269,19 @@ public class JpaGamificationStore implements GamificationStore {
         );
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public List<LeaderboardEntry> getTop10() {
+    private List<Student> getVisibleRankedStudents() {
         return studentRepository.findAll().stream()
+                .filter(Student::isShowInCommunityLists)
                 .sorted(Comparator.comparing(Student::getGeniePoints).reversed()
                         .thenComparing(Student::getFullName)
                         .thenComparing(Student::getId))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LeaderboardEntry> getTop10() {
+        return getVisibleRankedStudents().stream()
                 .limit(10)
                 .map(s -> new LeaderboardEntry(
                         s.getId(),
@@ -295,11 +301,7 @@ public class JpaGamificationStore implements GamificationStore {
         if (userId == null) {
             return 0;
         }
-        List<Student> ranked = studentRepository.findAll().stream()
-                .sorted(Comparator.comparing(Student::getGeniePoints).reversed()
-                        .thenComparing(Student::getFullName)
-                        .thenComparing(Student::getId))
-                .toList();
+        List<Student> ranked = getVisibleRankedStudents();
         for (int i = 0; i < ranked.size(); i++) {
             if (userId.equals(ranked.get(i).getId())) {
                 return i + 1;

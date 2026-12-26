@@ -37,7 +37,12 @@ import { pageHead } from "@/lib/head";
 import { playCelebrationSound, playPointEarnedSound } from "@/lib/sound";
 import { getActiveCourse, getUserStoragePrefix } from "@/lib/courses-util";
 import { cn } from "@/lib/utils";
-import { usePomodoroSettings } from "@/features/settings/hooks/usePomodoroSettings";
+import {
+  cacheServerPomodoroSettings,
+  toServerPomodoroPayload,
+  usePomodoroSettings,
+} from "@/features/settings/hooks/usePomodoroSettings";
+import { settingsApi } from "@/features/settings/api/settingsApi";
 import appI18n from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 
@@ -113,11 +118,36 @@ export function Pomodoro() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const isFinishingRef = useRef<boolean>(false);
+  const syncedServerRef = useRef<boolean>(false);
+  const serverHasSavedRef = useRef<boolean | null>(null);
   const prevDurationsRef = useRef({
     focusSeconds,
     shortBreakSeconds,
     longBreakSeconds,
   });
+
+  // Sync Pomodoro settings from backend on mount when authenticated so a second
+  // device visiting /pomodoro directly picks up server-saved settings.
+  useEffect(() => {
+    if (syncedServerRef.current || !getStoredAccessToken()) return;
+    syncedServerRef.current = true;
+    let cancelled = false;
+    settingsApi
+      .getSettings()
+      .then((res) => {
+        if (cancelled) return;
+        serverHasSavedRef.current = Boolean(res.hasSavedSettings);
+        if (res.hasSavedSettings && res.pomodoro) {
+          cacheServerPomodoroSettings(res.pomodoro);
+        }
+      })
+      .catch(() => {
+        // Keep localStorage cache if offline or unauthorized.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Apply updated Pomodoro settings cleanly
   useEffect(() => {
@@ -437,12 +467,40 @@ export function Pomodoro() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() =>
-                savePomoSettings({
+              onClick={() => {
+                const next = {
                   ...pomoSettings,
                   soundEnabled: !soundEnabled,
-                })
-              }
+                };
+                savePomoSettings(next);
+                if (getStoredAccessToken()) {
+                  const localLang: "en" | "ar" =
+                    typeof window !== "undefined" &&
+                    localStorage.getItem("sg-lang") === "ar"
+                      ? "ar"
+                      : "en";
+                  const patch =
+                    serverHasSavedRef.current === false
+                      ? {
+                          pomodoro: toServerPomodoroPayload(next),
+                          languageRegion: {
+                            language: localLang,
+                            timezone: "Asia/Amman",
+                            timeFormat: "12h" as const,
+                            firstDayOfWeek: "SUNDAY" as const,
+                          },
+                        }
+                      : { pomodoro: toServerPomodoroPayload(next) };
+                  settingsApi
+                    .updateSettings(patch)
+                    .then((res) => {
+                      serverHasSavedRef.current = Boolean(res.hasSavedSettings);
+                    })
+                    .catch(() => {
+                      // Local cache already updated.
+                    });
+                }
+              }}
               className="text-xs text-muted-foreground hover:text-foreground gap-1.5"
               title={soundEnabled ? "Mute celebration sounds" : "Enable celebration sounds"}
             >
