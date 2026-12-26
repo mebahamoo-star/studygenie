@@ -27,11 +27,13 @@ const FOCUS_PRESETS = [15, 25, 45, 60, 90] as const;
 export interface PomodoroSettingsSectionProps {
   onDirtyChange: (section: SectionId, isDirty: boolean) => void;
   onShowToast: (type: "success" | "error", message: string) => void;
+  onSavePomodoro?: ((settings: PomodoroSettings) => Promise<void>) | undefined;
 }
 
 export function PomodoroSettingsSection({
   onDirtyChange,
   onShowToast,
+  onSavePomodoro,
 }: PomodoroSettingsSectionProps) {
   const { settings, saveSettings } = usePomodoroSettings();
   const [draft, setDraft] = useState<PomodoroSettings>(settings);
@@ -115,12 +117,15 @@ export function PomodoroSettingsSection({
     if (hasErrors || !isDirty || isSaving) return;
     setIsSaving(true);
     try {
+      if (onSavePomodoro) {
+        await onSavePomodoro(draft);
+      }
       const saved = saveSettings(draft);
       setDraft(saved);
       onDirtyChange("pomodoro", false);
       onShowToast("success", "Pomodoro settings saved ✅");
-    } catch {
-      onShowToast("error", "Failed to save Pomodoro settings");
+    } catch (err: any) {
+      onShowToast("error", err?.message || "Failed to save Pomodoro settings");
     } finally {
       setIsSaving(false);
     }

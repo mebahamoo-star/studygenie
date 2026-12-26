@@ -5,6 +5,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import {
   AVAILABILITY_DAYS,
   AVAILABILITY_HOURS,
+  MAX_DAILY_AVAILABILITY_HOURS,
   WEEKDAY_KEYS,
   formatHourSlot,
   type AvailabilityBlock,
@@ -67,6 +68,7 @@ export function AvailabilityGrid({
   const { t } = useTranslation();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [isDragging, setIsDragging] = useState(false);
+  const [limitError, setLimitError] = useState<string | null>(null);
   const dragModeRef = useRef<"paint" | "erase">("paint");
 
   const activeSet = useMemo(() => parseBlocksToSet(value), [value]);
@@ -154,6 +156,17 @@ export function AvailabilityGrid({
       if (mode === "paint" && hasSlot) return;
       if (mode === "erase" && !hasSlot) return;
 
+      if (mode === "paint" && dailyHoursMap[day] >= MAX_DAILY_AVAILABILITY_HOURS) {
+        setLimitError(
+          t("study.maxDailyHoursError", {
+            day: t(`study.days.${day}`),
+            max: MAX_DAILY_AVAILABILITY_HOURS,
+          })
+        );
+        return;
+      }
+
+      setLimitError(null);
       const nextSet = new Set(activeSet);
       if (mode === "paint") {
         nextSet.add(key);
@@ -162,7 +175,7 @@ export function AvailabilityGrid({
       }
       onChange(serializeSetToBlocks(nextSet));
     },
-    [activeSet, onChange]
+    [activeSet, dailyHoursMap, onChange, t]
   );
 
   const handleCellPointerDown = (
@@ -197,11 +210,21 @@ export function AvailabilityGrid({
   };
 
   const handleCopyMondayToWeekdays = () => {
-    const nextSet = new Set(activeSet);
     const mondayHours = AVAILABILITY_HOURS.filter((hour) =>
       activeSet.has(makeSlotKey("MONDAY", hour))
     );
+    if (mondayHours.length > MAX_DAILY_AVAILABILITY_HOURS) {
+      setLimitError(
+        t("study.maxDailyHoursError", {
+          day: t("study.days.MONDAY"),
+          max: MAX_DAILY_AVAILABILITY_HOURS,
+        })
+      );
+      return;
+    }
 
+    setLimitError(null);
+    const nextSet = new Set(activeSet);
     for (const weekday of WEEKDAY_KEYS) {
       if (weekday === "MONDAY") continue;
       for (const hour of AVAILABILITY_HOURS) {
@@ -217,6 +240,7 @@ export function AvailabilityGrid({
   };
 
   const handleClearAll = () => {
+    setLimitError(null);
     onChange([]);
     onClearAllToast?.();
   };
@@ -240,11 +264,22 @@ export function AvailabilityGrid({
   };
 
   const handleApplyCopyToOtherDays = () => {
-    const nextSet = new Set(activeSet);
     const selectedDayHours = AVAILABILITY_HOURS.filter((hour) =>
       activeSet.has(makeSlotKey(mobileSelectedDay, hour))
     );
+    if (selectedDayHours.length > MAX_DAILY_AVAILABILITY_HOURS) {
+      setLimitError(
+        t("study.maxDailyHoursError", {
+          day: t(`study.days.${mobileSelectedDay}`),
+          max: MAX_DAILY_AVAILABILITY_HOURS,
+        })
+      );
+      setIsCopyModalOpen(false);
+      return;
+    }
 
+    setLimitError(null);
+    const nextSet = new Set(activeSet);
     for (const targetDay of copyTargetDays) {
       for (const hour of AVAILABILITY_HOURS) {
         nextSet.delete(makeSlotKey(targetDay, hour));
@@ -263,6 +298,14 @@ export function AvailabilityGrid({
     const selectedDayHours = dailyHoursMap[mobileSelectedDay];
     return (
       <div className="space-y-4 py-2">
+        {limitError && (
+          <div
+            role="alert"
+            className="rounded-[12px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+          >
+            {limitError}
+          </div>
+        )}
         {/* Top Summary Bar */}
         <div className="flex items-center justify-between gap-3 rounded-[12px] border border-slate-200/80 bg-slate-50/70 p-3">
           <div className="flex items-center gap-2.5">
@@ -568,6 +611,16 @@ export function AvailabilityGrid({
           </button>
         </div>
       </div>
+
+      {/* Max 8h/day inline error */}
+      {limitError && (
+        <div
+          role="alert"
+          className="rounded-[12px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+        >
+          {limitError}
+        </div>
+      )}
 
       {/* Full-Width Heatmap Grid Container */}
       <div className="w-full overflow-x-auto rounded-[12px] border border-slate-200/80 bg-white p-3.5 select-none">

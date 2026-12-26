@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
-import { useNavigate } from "@tanstack/react-router";
 import settingsI18n, { setSettingsLanguage } from "./i18n";
 import { SettingsLayout } from "./components/SettingsLayout";
 import { SettingsSkeletonLoader } from "./components/SkeletonLoader";
@@ -9,47 +8,61 @@ import { ToastContainer, type ToastMessage } from "./components/Toast";
 import { ProfileSection } from "./sections/ProfileSection";
 import { SecuritySection } from "./sections/SecuritySection";
 import { StudyPreferencesSection } from "./sections/StudyPreferencesSection";
-import { NotificationsSection } from "./sections/NotificationsSection";
 import { PrivacySection } from "./sections/PrivacySection";
 import { CoursesSection } from "./sections/CoursesSection";
 import { LanguageSection } from "./sections/LanguageSection";
-import { DataSection } from "./sections/DataSection";
 import { PomodoroSettingsSection } from "./sections/PomodoroSettingsSection";
 import { useSettings } from "./hooks/useSettings";
 import { settingsApi } from "./api/settingsApi";
+import {
+  cacheServerPomodoroSettings,
+  readPomodoroSettings,
+  toServerPomodoroPayload,
+  type PomodoroSettings,
+} from "./hooks/usePomodoroSettings";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useUnsavedChanges } from "./hooks/useUnsavedChanges";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { useApp, resolveDarkFromThemeMode, type ThemeMode } from "@/lib/app-state";
+import {
+  useApp,
+  resolveDarkFromThemeMode,
+  type ThemeMode,
+} from "@/lib/app-state";
 import {
   parseSettingsTabFromUrl,
   VALID_SETTINGS_TABS,
   type AvailabilityBlock,
   type LanguageRegionSettings,
-  type NotificationSettings,
   type PrivacyGamificationSettings,
   type ProfileSettings,
   type SectionId,
   type SettingsTabId,
   type StudyPreferencesSettings,
+  type UserSettingsPayload,
 } from "./constants/settingsConstants";
 
 const TAB_SECTIONS_MAP: Record<SettingsTabId, SectionId[]> = {
   profile: ["profile", "security"],
   study: ["studyPreferences", "courses"],
   pomodoro: ["pomodoro"],
-  notifications: ["notifications"],
   privacy: ["privacy", "language"],
-  data: ["data"],
 };
 
 export interface SettingsPageProps {
   initialTab?: SettingsTabId | undefined;
 }
 
+function getLocalLanguage(): "en" | "ar" {
+  if (typeof window === "undefined") return "en";
+  try {
+    return localStorage.getItem("sg-lang") === "ar" ? "ar" : "en";
+  } catch {
+    return "en";
+  }
+}
+
 function SettingsPageContent({ initialTab }: SettingsPageProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const isMobile = useMediaQuery("(max-width: 767px)");
 
   let appCtx: ReturnType<typeof useApp> | null = null;
@@ -84,14 +97,27 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     try {
       const saved = localStorage.getItem("sg-theme");
       if (saved === "dark" || saved === "auto" || saved === "light") return saved;
-      return document.documentElement.classList.contains("dark") ? "dark" : "light";
+      return document.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light";
     } catch {
       return "light";
     }
   });
 
   const activeThemeMode = appCtx ? appCtx.themeMode : localThemeMode;
-  const isDarkMode = appCtx ? appCtx.dark : resolveDarkFromThemeMode(localThemeMode);
+  const isDarkMode = appCtx
+    ? appCtx.dark
+    : resolveDarkFromThemeMode(localThemeMode);
+
+  const pushToast = useCallback((type: "success" | "error", message: string) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const handleChangeThemeMode = useCallback(
     (nextMode: ThemeMode) => {
@@ -110,7 +136,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
       }
       pushToast("success", t("toasts.autoSaved"));
     },
-    [appCtx, t]
+    [appCtx, t, pushToast]
   );
 
   const handleToggleDarkMode = useCallback(() => {
@@ -128,12 +154,82 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     saveAvailability,
     updateCourseExamDate,
     leaveCourseChallenge,
-    deleteUploadedPdf,
   } = useSettings();
+
+  // Track initial server hydration so server defaults never overwrite local values
+  // for a user who has never saved settings yet.
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (!settings || hydratedRef.current) return;
+    hydratedRef.current = true;
+
+    if (settings.hasSavedSettings) {
+      if (settings.pomodoro) {
+        cacheServerPomodoroSettings(settings.pomodoro);
+      }
+      const serverLang = settings.languageRegion.language;
+      setSettingsLanguage(serverLang);
+      if (appCtx?.setLang && appCtx.lang !== serverLang) {
+        appCtx.setLang(serverLang);
+      }
+    } else {
+      // Preserve local language and Pomodoro values until the user's first save.
+      const localLang = appCtx?.lang ?? getLocalLanguage();
+      setSettingsLanguage(localLang);
+      const localPomo = toServerPomodoroPayload(readPomodoroSettings());
+      setOptimisticSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              pomodoro: localPomo,
+              languageRegion: {
+                ...prev.languageRegion,
+                language: localLang,
+              },
+            }
+          : prev
+      );
+    }
+  }, [settings, appCtx, setOptimisticSettings]);
+
+  const saveWithFirstTimeDefaults = useCallback(
+    async (
+      partial: Partial<UserSettingsPayload>
+    ): Promise<UserSettingsPayload> => {
+      if (settings && !settings.hasSavedSettings) {
+        const localPomo = toServerPomodoroPayload(readPomodoroSettings());
+        const localLang = appCtx?.lang ?? getLocalLanguage();
+        const seededPatch: Partial<UserSettingsPayload> = {
+          pomodoro: partial.pomodoro ?? localPomo,
+          languageRegion: {
+            timezone: settings.languageRegion.timezone,
+            timeFormat: settings.languageRegion.timeFormat,
+            firstDayOfWeek: settings.languageRegion.firstDayOfWeek,
+            language: localLang,
+            ...partial.languageRegion,
+          },
+          ...(partial.privacy ? { privacy: partial.privacy } : {}),
+          ...(partial.availability !== undefined
+            ? { availability: partial.availability }
+            : {}),
+        };
+        const updated = await savePartialSettings(seededPatch);
+        if (updated.pomodoro) {
+          cacheServerPomodoroSettings(updated.pomodoro);
+        }
+        return updated;
+      }
+      const updated = await savePartialSettings(partial);
+      if (updated.pomodoro && partial.pomodoro) {
+        cacheServerPomodoroSettings(updated.pomodoro);
+      }
+      return updated;
+    },
+    [settings, appCtx?.lang, savePartialSettings]
+  );
 
   const { dirtySections, setSectionDirty } = useUnsavedChanges();
 
-  // Compute dirty state per top-level tab
   const dirtyTabs = useMemo<Partial<Record<SettingsTabId, boolean>>>(() => {
     const result: Partial<Record<SettingsTabId, boolean>> = {};
     for (const tabId of VALID_SETTINGS_TABS) {
@@ -143,7 +239,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     return result;
   }, [dirtySections]);
 
-  // Sync URL with activeTab and mobile list vs detail view
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -224,7 +319,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     }
   }, [dirtyTabs, activeTab]);
 
-  // Intercept Android native back button on /settings/:section to preserve unsaved-changes guard
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onNativeBack = (event: Event) => {
@@ -256,24 +350,14 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     setPendingBackModal(false);
   };
 
-  const pushToast = useCallback((type: "success" | "error", message: string) => {
-    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
   const { triggerAutoSave } = useAutoSave({
     settings,
     setOptimisticSettings,
-    savePartialSettings,
+    savePartialSettings: saveWithFirstTimeDefaults,
     onSuccessToast: (msg) => pushToast("success", msg || t("toasts.autoSaved")),
     onErrorToast: (msg) => pushToast("error", msg || t("toasts.saveError")),
   });
 
-  // Synchronize initial language between StudyGenie AppContext and settings i18n
   useEffect(() => {
     if (appCtx?.lang) {
       setSettingsLanguage(appCtx.lang);
@@ -309,11 +393,15 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     if (appCtx?.user && typeof window !== "undefined") {
       const nextUser = {
         ...appCtx.user,
-        ...(partial.fullName !== undefined ? { fullName: partial.fullName } : {}),
+        ...(partial.fullName !== undefined
+          ? { fullName: partial.fullName }
+          : {}),
         ...(partial.fullNameUpdatedAt !== undefined
           ? { fullNameUpdatedAt: partial.fullNameUpdatedAt }
           : {}),
-        ...(partial.avatarUrl !== undefined ? { avatarUrl: partial.avatarUrl } : {}),
+        ...(partial.avatarUrl !== undefined
+          ? { avatarUrl: partial.avatarUrl }
+          : {}),
         ...(partial.college !== undefined ? { college: partial.college } : {}),
       };
       window.dispatchEvent(new CustomEvent("sg-user-sync", { detail: nextUser }));
@@ -326,7 +414,9 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
       avatarUrl: updatedProfile.avatarUrl,
       college: updatedProfile.collegeId,
     });
-    await savePartialSettings({ profile: updatedProfile });
+    setOptimisticSettings((prev) =>
+      prev ? { ...prev, profile: updatedProfile } : prev
+    );
     syncGlobalUser({
       fullName: saved?.fullName ?? updatedProfile.displayName,
       ...(saved && "college" in saved
@@ -335,14 +425,16 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
       ...(saved && "fullNameUpdatedAt" in saved
         ? { fullNameUpdatedAt: saved.fullNameUpdatedAt ?? null }
         : {}),
-      ...(saved && "avatarUrl" in saved ? { avatarUrl: saved.avatarUrl ?? null } : {}),
+      ...(saved && "avatarUrl" in saved
+        ? { avatarUrl: saved.avatarUrl ?? null }
+        : {}),
     });
     await appCtx?.refreshUser?.();
   };
 
   const handleUploadAvatar = async (
     blob: Blob,
-    fallbackDataUrl: string,
+    fallbackDataUrl: string
   ): Promise<string | null> => {
     const result = await settingsApi.uploadAvatar(blob, fallbackDataUrl);
     const nextUrl = result?.avatarUrl ?? fallbackDataUrl;
@@ -356,7 +448,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
                 avatarUrl: nextUrl,
               },
             }
-          : prev,
+          : prev
       );
     }
     syncGlobalUser({ avatarUrl: nextUrl });
@@ -376,7 +468,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
                 avatarUrl: null,
               },
             }
-          : prev,
+          : prev
       );
     }
     syncGlobalUser({ avatarUrl: null });
@@ -391,20 +483,16 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
   };
 
   const handleSaveStudyPreferences = async (
-    prefs: StudyPreferencesSettings,
+    _prefs: StudyPreferencesSettings,
     slots: AvailabilityBlock[]
   ) => {
-    await Promise.all([
-      savePartialSettings({ studyPreferences: prefs }),
-      saveAvailability(slots),
-    ]);
+    await saveAvailability(slots);
   };
 
-  const handleAutoSaveNotification = (
-    partial: Partial<NotificationSettings>,
-    fieldKey: string
-  ) => {
-    triggerAutoSave("notifications", partial, fieldKey);
+  const handleSavePomodoro = async (next: PomodoroSettings) => {
+    await saveWithFirstTimeDefaults({
+      pomodoro: toServerPomodoroPayload(next),
+    });
   };
 
   const handleAutoSavePrivacy = (
@@ -429,14 +517,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     triggerAutoSave("languageRegion", { language: nextLang }, "language");
   };
 
-  const handleAccountDeleted = async () => {
-    if (appCtx?.logout) {
-      await appCtx.logout();
-    }
-    navigate({ to: "/login" });
-  };
-
-  // Calculate live weekly availability hours for section summary
   const totalWeeklyHours = useMemo(() => {
     if (!settings?.availability) return 0;
     let count = 0;
@@ -452,11 +532,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     return count;
   }, [settings?.availability]);
 
-  const activeChannelsCount = useMemo(() => {
-    if (!settings?.notifications?.channels) return 0;
-    return Object.values(settings.notifications.channels).filter(Boolean).length;
-  }, [settings?.notifications?.channels]);
-
   const sectionSummaries = useMemo<Record<SettingsTabId, string>>(() => {
     return {
       profile: settings?.profile?.displayName
@@ -464,21 +539,13 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         : t("profile.cardDescription"),
       study: `${totalWeeklyHours} hrs/week available`,
       pomodoro: "Focus, breaks, auto-start & sound alerts",
-      notifications: `${activeChannelsCount} channels active • Quiet hours ${
-        settings?.notifications?.quietHours?.enabled ? "on" : "off"
-      }`,
       privacy: `${activeLanguage === "ar" ? "العربية" : "English"} • ${
-        settings?.privacy?.publicProfile ? "Public on leaderboard" : "Private mode"
+        settings?.privacy?.showOnLeaderboards
+          ? "Visible on leaderboard"
+          : "Hidden from leaderboard"
       }`,
-      data: `${settings?.pdfs?.length ?? 0} uploaded files • Export & reset`,
     };
-  }, [
-    settings,
-    totalWeeklyHours,
-    activeChannelsCount,
-    activeLanguage,
-    t,
-  ]);
+  }, [settings, totalWeeklyHours, activeLanguage, t]);
 
   const activeFormId = useMemo(() => {
     if (activeTab === "profile") return "profile-form";
@@ -558,14 +625,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
           <PomodoroSettingsSection
             onDirtyChange={setSectionDirty}
             onShowToast={pushToast}
-          />
-        );
-
-      case "notifications":
-        return (
-          <NotificationsSection
-            notifications={settings.notifications}
-            onAutoSaveNotification={handleAutoSaveNotification}
+            onSavePomodoro={handleSavePomodoro}
           />
         );
 
@@ -592,16 +652,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
           </div>
         );
 
-      case "data":
-        return (
-          <DataSection
-            pdfs={settings.pdfs}
-            onDeletePdf={deleteUploadedPdf}
-            onAccountDeleted={handleAccountDeleted}
-            onShowToast={pushToast}
-          />
-        );
-
       default:
         return null;
     }
@@ -623,7 +673,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         {renderActiveTabContent()}
       </SettingsLayout>
 
-      {/* Unsaved Changes Navigation Guard Modal (Desktop tab change) */}
       <ConfirmModal
         isOpen={pendingTabTarget !== null}
         title={t("unsavedModal.title")}
@@ -635,7 +684,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         onCancel={() => setPendingTabTarget(null)}
       />
 
-      {/* Unsaved Changes Navigation Guard Modal (Mobile Back button) */}
       <ConfirmModal
         isOpen={pendingBackModal}
         title={t("unsavedModal.title")}
@@ -647,7 +695,6 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         onCancel={() => setPendingBackModal(false)}
       />
 
-      {/* Accessible Auto-Dismissing Toasts */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

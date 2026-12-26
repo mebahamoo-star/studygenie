@@ -2,17 +2,13 @@ export type SettingsTabId =
   | "profile"
   | "study"
   | "pomodoro"
-  | "notifications"
-  | "privacy"
-  | "data";
+  | "privacy";
 
 export const VALID_SETTINGS_TABS: SettingsTabId[] = [
   "profile",
   "study",
   "pomodoro",
-  "notifications",
   "privacy",
-  "data",
 ];
 
 export const DEFAULT_SETTINGS_TAB: SettingsTabId = "profile";
@@ -121,15 +117,31 @@ export interface UploadedPdfItem {
   uploadedAt: string; // YYYY-MM-DD
 }
 
+export interface ServerPomodoroSettings {
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  sessionsBeforeLongBreak: number;
+  autoStartBreaks: boolean;
+  autoStartNextFocus: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;
+}
+
 export interface UserSettingsPayload {
+  hasSavedSettings?: boolean;
+  hasSavedAvailability?: boolean;
   profile: ProfileSettings;
   studyPreferences: StudyPreferencesSettings;
+  pomodoro?: ServerPomodoroSettings;
   availability: AvailabilityBlock[];
   notifications: NotificationSettings;
   privacy: PrivacyGamificationSettings;
   languageRegion: LanguageRegionSettings;
   pdfs: UploadedPdfItem[];
 }
+
+export const MAX_DAILY_AVAILABILITY_HOURS = 8;
 
 export const AVAILABILITY_DAYS: DayOfWeekKey[] = [
   "MONDAY",
