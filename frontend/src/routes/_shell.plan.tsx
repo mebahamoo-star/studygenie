@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Siren,
   Sparkles,
+  Timer,
   AlertTriangle,
   Upload,
 } from "lucide-react";
@@ -956,9 +957,17 @@ function Plan() {
           title="Study Plan"
           sub="Select a subject to view your day-by-day revision schedule."
           right={
-            <Button variant="outline" asChild className="rounded-xl">
-              <Link to="/courses">Manage Courses</Link>
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="magic" asChild className="hidden native:inline-flex gap-1.5 rounded-xl min-h-[44px]">
+                <Link to="/pomodoro">
+                  <Timer className="h-4 w-4" />
+                  <span>Pomodoro</span>
+                </Link>
+              </Button>
+              <Button variant="outline" asChild className="rounded-xl">
+                <Link to="/courses">Manage Courses</Link>
+              </Button>
+            </div>
           }
         />
 
@@ -1159,9 +1168,20 @@ function Plan() {
           </div>
         </div>
 
-        {/* Header Actions: Survival Toggle + Single Reschedule + "⋯" Refresh */}
+        {/* Header Actions: Pomodoro (native) + Survival Toggle + Single Reschedule + "⋯" Refresh */}
         {(planDays.length > 0 || fullPlanDays.length > 0) && (
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              asChild
+              className="hidden native:inline-flex h-9 gap-1.5 rounded-xl border-primary/40 text-xs font-bold text-primary hover:bg-primary/10"
+            >
+              <Link to="/pomodoro">
+                <Timer className="h-3.5 w-3.5" />
+                <span>Pomodoro</span>
+              </Link>
+            </Button>
             <Button
               variant={survival ? "survival" : "outline"}
               size="sm"

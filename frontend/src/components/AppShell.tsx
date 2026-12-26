@@ -32,6 +32,9 @@ import { cn } from "@/lib/utils";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 import { PostExamManager } from "@/features/post-exam/components/PostExamManager";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { MobileHeader } from "./mobile/MobileHeader";
+import { MobileTabBar } from "./mobile/MobileTabBar";
+import { useIsNative } from "@/hooks/useIsNative";
 import {
   Sidebar,
   SidebarContent,
@@ -127,6 +130,7 @@ export function ThemeToggle({ className }: { className?: string }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const isNative = useIsNative();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const { points, streak, studiedToday, streakState, expiresAt, lang, user, isBackendOnline, logout } = useApp();
   const [countdownLabel, setCountdownLabel] = useState<string>("");
@@ -361,6 +365,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Sidebar>
 
       <SidebarInset className="min-w-0 max-w-full overflow-x-clip">
+        {isNative ? (
+          <MobileHeader />
+        ) : (
         <header className="sticky top-0 z-30 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/85 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-clip">
           {/* Start Header Area: Mobile Brand Logo / Static Urgent Exam Alert (<= 3 days) */}
           <div className="flex min-w-0 flex-1 items-center gap-3 me-4">
@@ -489,9 +496,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           </div>
         </header>
+        )}
 
-        <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-clip">{children}</main>
-        <MobileBottomNav />
+        <main
+          className={cn(
+            "w-full max-w-full min-w-0 flex-1 overflow-x-clip",
+            isNative
+              ? "p-3 pb-[calc(var(--mobile-tabbar-total)+16px)] ps-[max(0.75rem,var(--safe-area-left))] pe-[max(0.75rem,var(--safe-area-right))]"
+              : "p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8"
+          )}
+        >
+          {children}
+        </main>
+        {isNative ? <MobileTabBar /> : <MobileBottomNav />}
         <PostExamManager />
       </SidebarInset>
     </SidebarProvider>
