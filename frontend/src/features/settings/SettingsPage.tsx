@@ -213,7 +213,7 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
     }
   };
 
-  const handleMobileNavigateBack = () => {
+  const handleMobileNavigateBack = useCallback(() => {
     if (dirtyTabs[activeTab]) {
       setPendingBackModal(true);
     } else {
@@ -222,7 +222,20 @@ function SettingsPageContent({ initialTab }: SettingsPageProps) {
         window.history.pushState(null, "", "/settings");
       }
     }
-  };
+  }, [dirtyTabs, activeTab]);
+
+  // Intercept Android native back button on /settings/:section to preserve unsaved-changes guard
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onNativeBack = (event: Event) => {
+      if (isMobile && !isMobileListView) {
+        event.preventDefault();
+        handleMobileNavigateBack();
+      }
+    };
+    window.addEventListener("sg-native-back", onNativeBack);
+    return () => window.removeEventListener("sg-native-back", onNativeBack);
+  }, [isMobile, isMobileListView, handleMobileNavigateBack]);
 
   const handleConfirmDiscardTabChanges = () => {
     const sectionsToClear = TAB_SECTIONS_MAP[activeTab];

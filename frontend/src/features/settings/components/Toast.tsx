@@ -90,7 +90,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-label="Notifications"
-      className="pointer-events-none fixed bottom-5 end-5 z-50 flex max-w-sm flex-col gap-2 ps-4"
+      className="pointer-events-none fixed bottom-5 end-5 native:bottom-[calc(var(--mobile-tabbar-total)+12px)] z-50 flex max-w-sm flex-col gap-2 ps-4"
     >
       {toasts.map((item) => (
         <ToastItem key={item.id} toast={item} onDismiss={onDismiss} />
