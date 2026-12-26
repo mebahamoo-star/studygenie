@@ -136,6 +136,14 @@ export function CourseChatTab({
 }: CourseChatTabProps) {
   const nav = useNavigate();
   const currentUser = getStoredUser();
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.setAttribute("data-focus-screen", "true");
+    return () => {
+      document.documentElement.removeAttribute("data-focus-screen");
+    };
+  }, []);
   const currentUserId = currentUser?.id ? Number(currentUser.id) : null;
   const courseId = Number(course.id);
   const hasServerCourseId = Number.isFinite(courseId) && courseId > 0;

@@ -4,7 +4,31 @@ import { cn } from "@/lib/utils";
 import { Genie } from "@/components/Genie";
 import { useGenie } from "@/lib/genie-context";
 import { useOptionalApp } from "@/lib/app-state";
+import { useIsNative } from "@/hooks/useIsNative";
 import { X, Sparkles, Compass, Lightbulb } from "lucide-react";
+
+const READING_FOCUS_ROUTE_RE =
+  /^\/courses\/[^/]+\/chapters\/|^\/quiz(?:\/|$)|^\/flashcards(?:\/|$)|^\/pomodoro(?:\/|$)/;
+
+function useIsFocusScreenActive(): boolean {
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const sync = () => {
+      setActive(document.documentElement.getAttribute("data-focus-screen") === "true");
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-focus-screen"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return active;
+}
 
 /**
  * GenieAssistant — Interactive Floating Companion.
@@ -16,6 +40,7 @@ import { X, Sparkles, Compass, Lightbulb } from "lucide-react";
  */
 export function GenieAssistant() {
   const { message, isVisible, dismiss, pokeGenie, explainPage } = useGenie();
+  const isNative = useIsNative();
   const lang = useOptionalApp()?.lang ?? "en";
   const isAr = lang === "ar";
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -118,9 +143,13 @@ export function GenieAssistant() {
       ref={bubbleRef}
       aria-label="Genie Assistant Bubble"
       className={cn(
-        // Placement: fixed bottom-right, clears mobile navigation bar and landing PagerNav
+        // Placement: fixed bottom-end, clears mobile navigation bar and landing PagerNav
         "fixed z-50 flex items-end gap-3 pointer-events-auto",
-        path === "/" ? "bottom-20 end-4 sm:bottom-20 sm:end-6" : "bottom-20 end-4 sm:bottom-8 sm:end-6",
+        isNative
+          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)] end-4"
+          : path === "/"
+            ? "bottom-20 end-4 sm:bottom-20 sm:end-6"
+            : "bottom-20 end-4 sm:bottom-8 sm:end-6",
         "max-w-[min(calc(100vw-2rem),380px)]",
         "transition-all duration-300 ease-out",
         isVisible
@@ -221,8 +250,8 @@ export function GenieAssistant() {
           </div>
         )}
 
-        {/* Speech Bubble Arrow pointing towards the Genie on the right */}
-        <div className="absolute -right-2 bottom-6 h-0 w-0 border-y-[7px] border-l-[8px] border-y-transparent border-l-card" />
+        {/* Speech Bubble Arrow pointing towards the Genie */}
+        <div className="absolute -end-2 bottom-6 h-0 w-0 border-y-[7px] border-s-[8px] border-y-transparent border-s-card" />
       </div>
 
       {/* 2. Interactive Character Figure */}
@@ -251,6 +280,8 @@ export function GenieAssistant() {
  */
 export function GenieFloatButton() {
   const { message, pokeGenie, explainPage } = useGenie();
+  const isNative = useIsNative();
+  const isFocusScreenActive = useIsFocusScreenActive();
   const lang = useOptionalApp()?.lang ?? "en";
   const isAr = lang === "ar";
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -270,11 +301,21 @@ export function GenieFloatButton() {
     return null;
   }
 
+  // On native, hide the floating button on reading & focus screens
+  // (chapter, quiz, flashcards, pomodoro, course chat)
+  if (isNative && (READING_FOCUS_ROUTE_RE.test(path) || isFocusScreenActive)) {
+    return null;
+  }
+
   return (
     <div
       className={cn(
-        "fixed z-40 end-4 sm:end-6 flex flex-col items-end gap-2",
-        path === "/" ? "bottom-20" : "bottom-20 sm:bottom-8"
+        "fixed z-40 end-4 flex flex-col items-end gap-2",
+        isNative
+          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)]"
+          : path === "/"
+            ? "bottom-20 sm:end-6"
+            : "bottom-20 sm:bottom-8 sm:end-6"
       )}
     >
       {/* Quick Menu Popover on Tap */}
@@ -333,19 +374,30 @@ export function GenieFloatButton() {
         onClick={() => setMenuOpen((o) => !o)}
         className={cn(
           "relative flex items-center justify-center",
-          "h-15 w-15 rounded-full shadow-2xl",
+          isNative ? "h-12 w-12" : "h-15 w-15",
+          "rounded-full shadow-2xl",
           "bg-gradient-to-tr from-blue-600 via-indigo-600 to-amber-500 p-0.5",
           "transition-all duration-300 hover:scale-110 active:scale-95 group"
         )}
         aria-label="Open Genie Guide"
       >
         <div className="relative flex h-full w-full items-center justify-center rounded-full bg-card/90 backdrop-blur-sm">
-          <Genie pose="idle" className="h-12 w-12" showAura={false} />
+          <Genie pose="idle" className={isNative ? "h-9 w-9" : "h-12 w-12"} showAura={false} />
 
           {/* Pulsing magical ring */}
-          <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5">
+          <span
+            className={cn(
+              "absolute -top-0.5 -end-0.5 flex",
+              isNative ? "h-3 w-3" : "h-3.5 w-3.5"
+            )}
+          >
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
-            <span className="relative inline-flex h-3.5 w-3.5 rounded-full bg-amber-400 border-2 border-background" />
+            <span
+              className={cn(
+                "relative inline-flex rounded-full bg-amber-400 border-2 border-background",
+                isNative ? "h-3 w-3" : "h-3.5 w-3.5"
+              )}
+            />
           </span>
         </div>
       </button>
