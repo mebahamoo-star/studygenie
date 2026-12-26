@@ -219,6 +219,19 @@ public class UserProfileController {
         return ResponseEntity.ok(ApiResponse.ok(Map.of("success", true)));
     }
 
+    @PostMapping("/me/logout-all")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> logoutAllDevices(
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        int revoked = authService.logoutAllDevices(user.id());
+        return ResponseEntity.ok(ApiResponse.ok(Map.of(
+                "revokedSessions", revoked,
+                "scope", "refresh_tokens_only"
+        )));
+    }
+
     @PutMapping("/me/timezone")
     public ResponseEntity<ApiResponse<UserSummary>> updateTimezone(
             @AuthenticationPrincipal AuthenticatedUser user,

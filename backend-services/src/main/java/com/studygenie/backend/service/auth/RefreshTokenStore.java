@@ -8,5 +8,9 @@ public interface RefreshTokenStore {
     Optional<RefreshTokenRecord> findByTokenHash(String hash);
     void revoke(Long id);
     void revokeAllForUser(Long userId);
+    default int revokeAllForUserAndCount(Long userId) {
+        revokeAllForUser(userId);
+        return 0;
+    }
     int deleteExpired(Instant now);
 }
