@@ -144,12 +144,12 @@ export function GenieAssistant() {
       aria-label="Genie Assistant Bubble"
       className={cn(
         // Placement: fixed bottom-end, clears mobile navigation bar and landing PagerNav
-        "fixed z-50 flex items-end gap-3 pointer-events-auto",
+        "fixed z-50 flex items-end pointer-events-auto",
         isNative
-          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)] end-4"
+          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)] end-4 gap-2"
           : path === "/"
-            ? "bottom-20 end-4 sm:bottom-20 sm:end-6"
-            : "bottom-20 end-4 sm:bottom-8 sm:end-6",
+            ? "bottom-20 end-4 sm:bottom-20 sm:end-6 gap-3"
+            : "bottom-20 end-4 sm:bottom-8 sm:end-6 gap-3",
         "max-w-[min(calc(100vw-2rem),380px)]",
         "transition-all duration-300 ease-out",
         isVisible
@@ -162,6 +162,7 @@ export function GenieAssistant() {
         dir={isAr ? "rtl" : "ltr"}
         className={cn(
           "relative flex flex-col gap-2 rounded-2xl border bg-card/95 p-4 shadow-2xl backdrop-blur-md",
+          isNative && "min-w-0 flex-1 p-3.5",
           "text-sm text-foreground ring-1 ring-black/5 dark:ring-white/10",
           currentType.border
         )}
@@ -258,7 +259,10 @@ export function GenieAssistant() {
       <div className="flex shrink-0 flex-col items-center gap-1 group">
         <Genie
           pose={message.pose}
-          className="h-20 w-20 cursor-pointer transition-transform group-hover:scale-105 active:scale-95"
+          className={cn(
+            isNative ? "h-16 w-16" : "h-20 w-20",
+            "cursor-pointer transition-transform group-hover:scale-105 active:scale-95"
+          )}
           onClick={() => pokeGenie(path)}
         />
         <button
