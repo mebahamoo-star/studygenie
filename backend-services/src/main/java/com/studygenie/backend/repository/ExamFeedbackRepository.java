@@ -10,7 +10,10 @@ import java.util.Optional;
 @Repository
 public interface ExamFeedbackRepository extends JpaRepository<ExamFeedback, Long> {
     List<ExamFeedback> findByCourseId(Long courseId);
+    List<ExamFeedback> findByCourseIdAndDifficultyIsNotNull(Long courseId);
     List<ExamFeedback> findByCourseNameIgnoreCase(String courseName);
-    Optional<ExamFeedback> findFirstByEnrollmentKey(String enrollmentKey);
+    List<ExamFeedback> findByCourseNameIgnoreCaseAndDifficultyIsNotNull(String courseName);
+    Optional<ExamFeedback> findByUserIdAndExamId(Long userId, Long examId);
+    Optional<ExamFeedback> findFirstByUserIdAndEnrollmentKey(Long userId, String enrollmentKey);
     List<ExamFeedback> findByEnrollmentKey(String enrollmentKey);
 }

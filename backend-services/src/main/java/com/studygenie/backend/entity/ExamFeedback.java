@@ -3,13 +3,15 @@ package com.studygenie.backend.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "exam_feedbacks", indexes = {
     @Index(name = "idx_exam_feedback_course_id", columnList = "course_id"),
-    @Index(name = "idx_exam_feedback_enrollment_key", columnList = "enrollment_key")
+    @Index(name = "idx_exam_feedback_enrollment_key", columnList = "enrollment_key"),
+    @Index(name = "idx_exam_feedback_user_exam", columnList = "user_id, exam_id")
 })
 @Getter
 @Setter
@@ -24,6 +26,9 @@ public class ExamFeedback {
 
     @Column(name = "course_id")
     private Long courseId;
+
+    @Column(name = "exam_id")
+    private Long examId;
 
     @Column(name = "course_name", length = 255)
     private String courseName;
@@ -50,4 +55,8 @@ public class ExamFeedback {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at")
+    private LocalDateTime updatedAt;
 }
