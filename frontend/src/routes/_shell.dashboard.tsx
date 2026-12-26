@@ -55,6 +55,7 @@ import { toast } from "sonner";
 
 import { daysUntil, fetchAndSyncExams, loadExamsForUser, mergeRemoteExams, saveExam, type Exam } from "@/lib/exam";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
+import { PostExamCheckinCard } from "@/features/post-exam/components/PostExamCheckinCard";
 
 import { ExamsSection, UpcomingExamsCard } from "@/components/ExamHub";
 
@@ -1829,6 +1830,8 @@ function Dashboard() {
 
   return (
     <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-12 pb-24 sm:pb-12">
+      <PostExamCheckinCard />
+
       {/* 1. Merged Welcome + Next Up Card */}
       <Card className="lg:col-span-12 min-w-0 max-w-full p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">

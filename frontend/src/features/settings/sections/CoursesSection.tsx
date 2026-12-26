@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import "@/features/post-exam/i18n";
+import { USE_POST_EXAM_MOCK_API } from "@/features/post-exam/api/postExamApi";
 import { useEnrollmentStatus } from "@/features/post-exam/hooks/useEnrollmentStatus";
 import type { PostExamEnrollment } from "@/features/post-exam/constants/postExamConstants";
 import { SettingsCard } from "../components/SettingsCard";
@@ -41,11 +42,13 @@ export function CoursesSection({
   );
   const [isLeaving, setIsLeaving] = useState<boolean>(false);
 
+  const showRealLifecycleSections = !USE_POST_EXAM_MOCK_API;
+
   const {
     enrollments,
     reopenEnrollment,
     archiveEnrollment,
-  } = useEnrollmentStatus();
+  } = useEnrollmentStatus(undefined, { enabled: showRealLifecycleSections });
 
   const [enrollmentToReopen, setEnrollmentToReopen] =
     useState<PostExamEnrollment | null>(null);
@@ -259,7 +262,8 @@ export function CoursesSection({
             )}
           </section>
 
-          {/* Completed Courses Group */}
+          {/* Completed Courses Group (hidden while backed only by mock data) */}
+          {showRealLifecycleSections && (
           <section
             aria-labelledby="settings-completed-courses-heading"
             className="border-t border-slate-100 pt-6"
@@ -354,9 +358,10 @@ export function CoursesSection({
               </div>
             )}
           </section>
+          )}
 
-          {/* Collapsed Archived Courses Accordion */}
-          {archivedEnrollments.length > 0 && (
+          {/* Collapsed Archived Courses Accordion (hidden while backed only by mock data) */}
+          {showRealLifecycleSections && archivedEnrollments.length > 0 && (
             <section className="border-t border-slate-100 pt-5">
               <button
                 type="button"

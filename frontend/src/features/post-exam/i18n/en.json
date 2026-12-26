@@ -76,7 +76,20 @@
       "downloadPdf": "Download PDF summary",
       "downloadingPdf": "Preparing PDF summary...",
       "pdfNotReady": "PDF export preview will connect to the backend generator soon.",
-      "loadingLabel": "Loading study report..."
+      "loadingLabel": "Loading study report...",
+      "unavailableTitle": "Study reports are coming soon",
+      "unavailableBody": "Detailed post-exam study reports are not available yet. Your exam feedback is saved and helps improve future study plans."
+    },
+    "checkin": {
+      "eyebrow": "Recent exam",
+      "prompt": "How did {{course}} go?",
+      "promptWithType": "How did your {{course}} {{type}} go?",
+      "closeLabel": "Dismiss exam check-in",
+      "saving": "Saving...",
+      "thankYouTitle": "Thanks for sharing!",
+      "thankYouBody": "Saved your {{difficulty}} rating for {{course}}.",
+      "addDetails": "Add details",
+      "saveError": "Could not save right now. Please try again."
     },
     "nextStep": {
       "eyebrow": "Your Next Step",
