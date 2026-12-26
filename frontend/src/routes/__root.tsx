@@ -15,6 +15,7 @@ import appCss from "../styles.css?url";
 import { AppProvider, themeInitScript, useApp } from "../lib/app-state";
 import { GenieProvider } from "../lib/genie-context";
 import { GenieAssistant, GenieFloatButton } from "../components/GenieAssistant";
+import { NativeBackHandler } from "../components/mobile/NativeBackHandler";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -200,6 +201,7 @@ function RootComponent() {
       <AppProvider>
         <GenieProvider>
           <RoutePreloader />
+          <NativeBackHandler />
           <Outlet />
           <GenieAssistant />
           <GenieFloatButton />
