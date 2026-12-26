@@ -1225,7 +1225,7 @@ export function CourseChatTab({
           {/* Fixed Mobile-friendly Composer */}
           <form
             onSubmit={handleSend}
-            className="relative sticky bottom-0 z-20 border-t border-border/60 bg-background/95 p-2.5 backdrop-blur sm:rounded-b-2xl sm:p-3"
+            className="relative sticky bottom-0 native:bottom-[var(--mobile-tabbar-total)] z-20 border-t border-border/60 bg-background/95 p-2.5 backdrop-blur sm:rounded-b-2xl sm:p-3"
           >
             {isMuted ? (
               <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

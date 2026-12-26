@@ -2223,7 +2223,7 @@ function Dashboard() {
 
       {/* Mobile sticky bottom Start button */}
       {nextUpTask && (
-        <div className="sm:hidden fixed bottom-4 left-4 right-20 z-30">
+        <div className="sm:hidden fixed bottom-4 left-4 right-20 z-30 native:bottom-[calc(var(--mobile-tabbar-total)+12px)] native:left-auto native:right-auto native:start-4 native:end-20">
           <Button variant="magic" asChild className="w-full gap-2 rounded-2xl shadow-lg font-bold">
             <Link to="/pomodoro">
               <Play className="h-4 w-4" />

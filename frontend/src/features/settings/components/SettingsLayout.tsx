@@ -76,7 +76,7 @@ export function SettingsLayout({
       <div
         dir={isRtl ? "rtl" : "ltr"}
         style={{ fontFamily }}
-        className="sg-settings-root min-h-screen w-full bg-[#F7F8FA] dark:bg-background px-4 py-6 text-slate-900 dark:text-foreground pb-[max(2rem,env(safe-area-inset-bottom))]"
+        className="sg-settings-root min-h-screen w-full bg-[#F7F8FA] dark:bg-background px-4 py-6 text-slate-900 dark:text-foreground pb-[max(2rem,env(safe-area-inset-bottom))] native:pb-4"
       >
         {/* Header */}
         <header className="mb-6 flex flex-col justify-between gap-3">
@@ -154,10 +154,10 @@ export function SettingsLayout({
       <div
         dir={isRtl ? "rtl" : "ltr"}
         style={{ fontFamily }}
-        className="sg-settings-root min-h-screen w-full bg-[#F7F8FA] dark:bg-background text-slate-900 dark:text-foreground pb-[max(5rem,env(safe-area-inset-bottom))]"
+        className="sg-settings-root min-h-screen w-full bg-[#F7F8FA] dark:bg-background text-slate-900 dark:text-foreground pb-[max(5rem,env(safe-area-inset-bottom))] native:pb-20"
       >
         {/* Sticky Top Bar: Back button, Section Title, Save button when dirty */}
-        <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between border-b border-slate-200/90 dark:border-border bg-white/95 dark:bg-card/95 px-3 py-2 shadow-2xs backdrop-blur-md">
+        <header className="sticky top-0 native:top-[calc(var(--mobile-header-height)+var(--safe-area-top))] z-30 native:z-20 flex min-h-[56px] items-center justify-between border-b border-slate-200/90 dark:border-border bg-white/95 dark:bg-card/95 px-3 py-2 shadow-2xs backdrop-blur-md">
           <button
             type="button"
             onClick={onNavigateBack}
@@ -223,7 +223,7 @@ export function SettingsLayout({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 80, opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 dark:border-border bg-white/95 dark:bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_20px_rgba(0,0,0,0.08)] backdrop-blur-md"
+            className="fixed inset-x-0 bottom-0 native:bottom-[var(--mobile-tabbar-total)] z-40 border-t border-slate-200/90 dark:border-border bg-white/95 dark:bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] native:pb-3 shadow-[0_-8px_20px_rgba(0,0,0,0.08)] backdrop-blur-md"
           >
             <div className="mx-auto flex max-w-[800px] items-center justify-between gap-3">
               <div className="flex items-center gap-2">

@@ -123,6 +123,11 @@
   --mobile-tabbar-total: calc(var(--mobile-tabbar-height) + var(--safe-area-bottom));
 }
 
+.native [data-sonner-toaster][data-y-position="bottom"] {
+  --mobile-offset-bottom: calc(var(--mobile-tabbar-total) + 12px);
+  bottom: calc(var(--mobile-tabbar-total) + 12px) !important;
+}
+
 .dark {
   --background: oklch(0.17 0.05 285);
   --foreground: oklch(0.96 0.01 280);

@@ -502,7 +502,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           className={cn(
             "w-full max-w-full min-w-0 flex-1 overflow-x-clip",
             isNative
-              ? "p-3 pb-[calc(var(--mobile-tabbar-total)+16px)] ps-[max(0.75rem,var(--safe-area-left))] pe-[max(0.75rem,var(--safe-area-right))]"
+              ? "p-3 pb-[calc(var(--mobile-tabbar-total)+16px)] pl-[max(0.75rem,var(--safe-area-left))] pr-[max(0.75rem,var(--safe-area-right))]"
               : "p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8"
           )}
         >

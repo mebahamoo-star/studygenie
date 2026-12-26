@@ -3391,7 +3391,7 @@ function JoinChallenge({
 
       {/* Bottom Selection Action Bar (appears only when >= 1 chapter is selected) */}
       {selectedChapterIds.size > 0 && (
-        <div className="sticky bottom-20 md:bottom-4 z-30 mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-primary/30 bg-background/95 p-3 shadow-lg backdrop-blur-md">
+        <div className="sticky bottom-20 md:bottom-4 native:bottom-[calc(var(--mobile-tabbar-total)+8px)] z-30 mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-primary/30 bg-background/95 p-3 shadow-lg backdrop-blur-md">
           <div className="flex items-center gap-3">
             <span className="rounded-full bg-primary/15 px-2.5 py-1 text-xs font-bold text-primary tabular-nums">
               {selectedChapterIds.size} selected
