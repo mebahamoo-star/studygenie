@@ -2095,6 +2095,9 @@ export interface DashboardPlanSummaryDto {
   mode?: string | null;
   dailyHours?: number | null;
   tasks: any[];
+  totalTasks?: number;
+  completedTasks?: number;
+  overdueTasks?: number;
 }
 
 export interface DashboardSummaryData {
