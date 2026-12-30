@@ -154,7 +154,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
-  const [devLateGeniePreviewOpen, setDevLateGeniePreviewOpen] = useState(false);
   const { triggerPageWelcome } = useGenie();
 
   // Auto-greet only on the dashboard on web; never auto-open in the native app
@@ -408,18 +407,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* End Controls */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            {import.meta.env.DEV && (
-              <button
-                type="button"
-                data-testid="dev-preview-late-genie"
-                onClick={() => setDevLateGeniePreviewOpen(true)}
-                title="DEV-only preview of the Late Genie alert"
-                className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-900 shadow-2xs transition hover:bg-amber-100 cursor-pointer"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                <span>Preview Genie</span>
-              </button>
-            )}
             {isBackendOnline !== null && (
               <span
                 className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -528,8 +515,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           userId={user?.id}
           fallbackExams={exams}
           onNavigateToPlan={() => navigate({ to: "/plan" })}
-          devPreviewOpen={devLateGeniePreviewOpen}
-          onDevPreviewOpenChange={setDevLateGeniePreviewOpen}
         />
       </SidebarInset>
     </SidebarProvider>

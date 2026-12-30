@@ -21,8 +21,6 @@ export interface LateGenieManagerProps {
   userId?: number | string | null;
   fallbackExams?: readonly Exam[];
   onNavigateToPlan?: () => void;
-  devPreviewOpen?: boolean;
-  onDevPreviewOpenChange?: (open: boolean) => void;
 }
 
 export function hasOtherOpenModalInDom(): boolean {
@@ -49,8 +47,6 @@ export function LateGenieManager({
   userId,
   fallbackExams = [],
   onNavigateToPlan,
-  devPreviewOpen = false,
-  onDevPreviewOpenChange,
 }: LateGenieManagerProps) {
   const queryClient = useQueryClient();
 
@@ -139,7 +135,7 @@ export function LateGenieManager({
 
   // Open only after the 3s route delay and when no other modal is open
   useEffect(() => {
-    if (!routeReady || !candidate || activeAlert || devPreviewOpen) return;
+    if (!routeReady || !candidate || activeAlert) return;
 
     const tryOpen = () => {
       if (hasOtherOpenModalInDom()) return false;
@@ -169,10 +165,7 @@ export function LateGenieManager({
     });
 
     return () => observer.disconnect();
-  }, [routeReady, candidate, activeAlert, devPreviewOpen]);
-
-  const isPreviewShowing = devPreviewOpen && !activeAlert;
-  const isOpen = Boolean(activeAlert) || devPreviewOpen;
+  }, [routeReady, candidate, activeAlert]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) return;
@@ -181,29 +174,14 @@ export function LateGenieManager({
       setActiveAlert(null);
       setDismissVersion((v) => v + 1);
     }
-    if (devPreviewOpen) {
-      onDevPreviewOpenChange?.(false);
-    }
   };
 
   return (
     <ExamWarningMascotModal
-      open={isOpen}
+      open={Boolean(activeAlert)}
       onOpenChange={handleOpenChange}
-      courseName={
-        activeAlert
-          ? activeAlert.courseName
-          : isPreviewShowing
-            ? "Algorithms"
-            : undefined
-      }
-      daysRemaining={
-        activeAlert
-          ? activeAlert.daysRemaining
-          : isPreviewShowing
-            ? 2
-            : undefined
-      }
+      courseName={activeAlert?.courseName}
+      daysRemaining={activeAlert?.daysRemaining}
       onCourseClick={onNavigateToPlan}
     />
   );
