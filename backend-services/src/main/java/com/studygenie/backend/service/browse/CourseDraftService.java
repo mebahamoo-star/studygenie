@@ -18,6 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -246,7 +248,11 @@ public class CourseDraftService {
         job.setErrorMessage(null);
         job = jobRepository.saveAndFlush(job);
 
-        asyncRunner.processDraftFileAsync(job.getId(), courseId, draft.getName(), bytes, originalName, contentType);
+        final Long jobId = job.getId();
+        final String draftName = draft.getName();
+        dispatchAfterCommit(() -> asyncRunner.processDraftFileAsync(
+                jobId, courseId, draftName, bytes, originalName, contentType
+        ));
         return toJobDto(job);
     }
 
@@ -274,15 +280,33 @@ public class CourseDraftService {
         job.setErrorMessage(null);
         job = jobRepository.saveAndFlush(job);
 
-        asyncRunner.processDraftFileAsync(
-                job.getId(),
+        final Long savedJobId = job.getId();
+        final String draftName = draft.getName();
+        final byte[] storedBytes = sf.getContent();
+        final String storedFileName = sf.getFileName();
+        final String storedContentType = sf.getContentType() != null ? sf.getContentType() : "application/pdf";
+        dispatchAfterCommit(() -> asyncRunner.processDraftFileAsync(
+                savedJobId,
                 courseId,
-                draft.getName(),
-                sf.getContent(),
-                sf.getFileName(),
-                sf.getContentType() != null ? sf.getContentType() : "application/pdf"
-        );
+                draftName,
+                storedBytes,
+                storedFileName,
+                storedContentType
+        ));
         return toJobDto(job);
+    }
+
+    private void dispatchAfterCommit(Runnable task) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 
     @Transactional
