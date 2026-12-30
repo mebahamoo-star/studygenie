@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -125,4 +126,24 @@ public interface PlanTaskRepository extends JpaRepository<PlanTask, Long> {
             @Param("studentId") Long studentId,
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate);
+
+    interface StudyPlanTaskCountsProjection {
+        Long getStudyPlanId();
+        Long getTotalTasks();
+        Long getCompletedTasks();
+        Long getOverdueTasks();
+    }
+
+    @Query("""
+        SELECT pt.studyPlan.id AS studyPlanId,
+               COUNT(pt.id) AS totalTasks,
+               COALESCE(SUM(CASE WHEN COALESCE(pt.isCompleted, false) = true THEN 1L ELSE 0L END), 0L) AS completedTasks,
+               COALESCE(SUM(CASE WHEN COALESCE(pt.isCompleted, false) = false AND pt.scheduledDate < :today THEN 1L ELSE 0L END), 0L) AS overdueTasks
+        FROM PlanTask pt
+        WHERE pt.studyPlan.id IN :studyPlanIds
+        GROUP BY pt.studyPlan.id
+        """)
+    List<StudyPlanTaskCountsProjection> aggregateTaskCountsByStudyPlanIds(
+            @Param("studyPlanIds") Collection<Long> studyPlanIds,
+            @Param("today") LocalDate today);
 }

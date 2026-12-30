@@ -76,7 +76,10 @@ public class DashboardController {
             String examType,
             String mode,
             Double dailyHours,
-            List<Task> tasks
+            List<Task> tasks,
+            int totalTasks,
+            int completedTasks,
+            int overdueTasks
     ) {}
 
     public record DashboardSummaryDto(
@@ -145,10 +148,34 @@ public class DashboardController {
             tasksByPlanId.computeIfAbsent(row.getStudyPlanId(), k -> new ArrayList<>()).add(toTaskDto(row));
         }
 
-        List<DashboardPlanSummaryDto> planSummaries = new ArrayList<>();
+        List<StudyPlan> eligiblePlans = new ArrayList<>();
+        List<Long> eligiblePlanIds = new ArrayList<>();
         for (StudyPlan sp : activePlans) {
             Course c = sp.getCourse();
             if (c == null || c.getDeletedAt() != null || c.getStatus() == CourseStatus.DRAFT) continue;
+            eligiblePlans.add(sp);
+            if (sp.getId() != null) {
+                eligiblePlanIds.add(sp.getId());
+            }
+        }
+
+        Map<Long, PlanTaskRepository.StudyPlanTaskCountsProjection> countsByPlanId = new HashMap<>();
+        if (!eligiblePlanIds.isEmpty()) {
+            for (PlanTaskRepository.StudyPlanTaskCountsProjection row :
+                    planTaskRepository.aggregateTaskCountsByStudyPlanIds(eligiblePlanIds, today)) {
+                if (row.getStudyPlanId() != null) {
+                    countsByPlanId.put(row.getStudyPlanId(), row);
+                }
+            }
+        }
+
+        List<DashboardPlanSummaryDto> planSummaries = new ArrayList<>();
+        for (StudyPlan sp : eligiblePlans) {
+            Course c = sp.getCourse();
+            PlanTaskRepository.StudyPlanTaskCountsProjection counts = countsByPlanId.get(sp.getId());
+            int totalTasks = counts != null && counts.getTotalTasks() != null ? counts.getTotalTasks().intValue() : 0;
+            int completedTasks = counts != null && counts.getCompletedTasks() != null ? counts.getCompletedTasks().intValue() : 0;
+            int overdueTasks = counts != null && counts.getOverdueTasks() != null ? counts.getOverdueTasks().intValue() : 0;
             planSummaries.add(new DashboardPlanSummaryDto(
                     sp.getId(),
                     c.getId(),
@@ -157,7 +184,10 @@ public class DashboardController {
                     sp.getExamType(),
                     sp.getMode(),
                     sp.getDailyHours(),
-                    tasksByPlanId.getOrDefault(sp.getId(), List.of())
+                    tasksByPlanId.getOrDefault(sp.getId(), List.of()),
+                    totalTasks,
+                    completedTasks,
+                    overdueTasks
             ));
         }
 
