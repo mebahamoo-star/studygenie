@@ -1515,7 +1515,7 @@ function EmptyUpload({
 
           <span className="font-semibold text-primary">Click to upload</span> or drag and drop
 
-          <span className="block text-xs text-muted-foreground">PDF (.pdf) or PowerPoint (.ppt, .pptx) files up to 80MB</span>
+          <span className="block text-xs text-muted-foreground">PDF (.pdf) or PowerPoint (.ppt, .pptx, .pptm — macros removed) files up to 80MB</span>
 
         </label>
 
