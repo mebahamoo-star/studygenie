@@ -2,10 +2,12 @@ import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { useGenie } from "@/lib/genie-context";
 import {
+  AlertTriangle,
   BookOpen,
   Brain,
   Flame,
   Home,
+  Hourglass,
   Lock,
   LogOut,
   Moon,
@@ -19,13 +21,20 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Genie } from "./Genie";
+import { NotificationCenter } from "./NotificationCenter";
+import { UserAvatar } from "./UserAvatar";
 import { useApp, useOptionalApp } from "@/lib/app-state";
+import appI18n from "@/lib/i18n";
+import { useTranslation } from "react-i18next";
 import { fetchAndSyncExams, loadExamsForUser, isCourseEnrolled, type Exam } from "@/lib/exam";
 import { hasUserEnrolledCourses, getUserCourses } from "@/lib/courses-util";
 import { cn } from "@/lib/utils";
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
-import { PostExamManager } from "@/features/post-exam/components/PostExamManager";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { LateGenieManager } from "./LateGenieManager";
+import { MobileHeader } from "./mobile/MobileHeader";
+import { MobileTabBar } from "./mobile/MobileTabBar";
+import { useIsNative } from "@/hooks/useIsNative";
 import {
   Sidebar,
   SidebarContent,
@@ -47,18 +56,18 @@ import {
 import { Separator } from "@/components/ui/separator";
 
 const nav = [
-  { to: "/dashboard", label: "Home", ar: "الرئيسية", icon: Home, match: ["/dashboard"] },
-  { to: "/courses", label: "My Courses", ar: "موادي", icon: BookOpen, match: ["/courses"] },
-  { to: "/plan", label: "Study", ar: "الدراسة", icon: Brain, match: ["/plan", "/pomodoro", "/flashcards", "/quiz"] },
-  { to: "/leaderboard", label: "Leaderboard", ar: "المتصدرون", icon: Trophy, match: ["/leaderboard"] },
-  { to: "/profile", label: "Profile", ar: "الملف", icon: User, match: ["/profile"] },
+  { to: "/dashboard", key: "nav.home", icon: Home, match: ["/dashboard"] },
+  { to: "/courses", key: "nav.courses", icon: BookOpen, match: ["/courses"] },
+  { to: "/plan", key: "nav.study", icon: Brain, match: ["/plan", "/pomodoro", "/flashcards", "/quiz"] },
+  { to: "/leaderboard", key: "nav.leaderboard", icon: Trophy, match: ["/leaderboard"] },
+  { to: "/profile", key: "nav.profile", icon: User, match: ["/profile"] },
 ] as const;
 
 const studySub = [
-  { to: "/plan", label: "Study plan" },
-  { to: "/pomodoro", label: "Pomodoro" },
-  { to: "/flashcards", label: "Flashcards" },
-  { to: "/quiz", label: "Quiz" },
+  { to: "/plan", key: "nav.studyPlan" },
+  { to: "/pomodoro", key: "nav.pomodoro" },
+  { to: "/flashcards", key: "nav.flashcards" },
+  { to: "/quiz", key: "nav.quiz" },
 ] as const;
 
 export function ThemeToggle({ className }: { className?: string }) {
@@ -76,9 +85,13 @@ export function ThemeToggle({ className }: { className?: string }) {
   });
 
   const dark = appState ? appState.dark : localDark;
+  const isAuto = appState?.themeMode === "auto";
   const toggleDark = () => {
     if (appState) {
-      appState.toggleDark();
+      // Cycle: light -> dark -> auto -> light
+      const cur = appState.themeMode;
+      const next = cur === "light" ? "dark" : cur === "dark" ? "auto" : "light";
+      appState.setThemeMode(next);
     } else {
       const next = !localDark;
       setLocalDark(next);
@@ -92,34 +105,73 @@ export function ThemeToggle({ className }: { className?: string }) {
   return (
     <button
       onClick={toggleDark}
-      aria-label="Toggle Focus Mode"
+      aria-label="Toggle Theme Mode"
+      title={
+        isAuto
+          ? `Auto (${dark ? "Night" : "Day"}) — click to switch to Light`
+          : dark
+            ? "Night Mode — click for Auto"
+            : "Light Mode — click for Night"
+      }
       className={cn(
-        "grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-foreground shadow-soft transition hover:scale-105",
+        "relative grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-foreground shadow-soft transition hover:scale-105",
         className
       )}
     >
       {dark ? <Sun className="h-4 w-4 sm:h-5 sm:w-5 text-gold" /> : <Moon className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />}
+      {isAuto && (
+        <span className="absolute -bottom-1 -right-1 rounded-full bg-primary px-1 text-[9px] font-bold leading-tight text-primary-foreground shadow-xs">
+          A
+        </span>
+      )}
     </button>
   );
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const isNative = useIsNative();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const { points, streak, lang, user, isBackendOnline, logout } = useApp();
+  const { points, streak, studiedToday, streakState, expiresAt, lang, user, isBackendOnline, logout } = useApp();
+  const [countdownLabel, setCountdownLabel] = useState<string>("");
+
+  useEffect(() => {
+    if (streakState !== "HOURGLASS" || !expiresAt) {
+      setCountdownLabel("");
+      return;
+    }
+    const updateCountdown = () => {
+      const diffMs = Math.max(0, new Date(expiresAt).getTime() - Date.now());
+      const totalMins = Math.floor(diffMs / 60_000);
+      const hrs = String(Math.floor(totalMins / 60)).padStart(2, "0");
+      const mins = String(totalMins % 60).padStart(2, "0");
+      setCountdownLabel(`${hrs}:${mins}`);
+    };
+    updateCountdown();
+    const id = setInterval(updateCountdown, 15_000);
+    return () => clearInterval(id);
+  }, [streakState, expiresAt]);
+  const { t } = useTranslation("translation", { i18n: appI18n });
   const inStudy = studySub.some((s) => path.startsWith(s.to));
   const [exams, setExams] = useState<Exam[]>([]);
   const { triggerPageWelcome } = useGenie();
 
-  // Auto-greet only on the dashboard; on other pages Genie talks only when the user clicks it
+  // Auto-greet only on the dashboard on web; never auto-open in the native app
   useEffect(() => {
+    if (isNative) return;
     if (path === "/dashboard" || path === "/dashboard/") {
       triggerPageWelcome(path, user?.fullName);
     }
-  }, [path, triggerPageWelcome, user?.fullName]);
+  }, [isNative, path, triggerPageWelcome, user?.fullName]);
 
   useEffect(() => {
+    const isDashboard = path === "/dashboard" || path === "/dashboard/";
     const updateExams = async () => {
+      if (isDashboard) {
+        // Dashboard loads exams via GET /api/v1/dashboard/summary and fires sg-exams-updated
+        setExams(loadExamsForUser());
+        return;
+      }
       try {
         const userExams = await fetchAndSyncExams();
         setExams(userExams);
@@ -140,53 +192,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, [path]);
 
-  // Determine overall exam ticker urgency:
-  // - green: no exams within 30 days (all > 30 days or no exams)
-  // - orange: any exam within 15 to 30 days
-  // - red: any exam less than 15 days away
-  const upcomingExamDays = exams
-    .map((ex) =>
-      Math.ceil(
+  // Only show a static alert line in the top bar when an exam is within 3 days
+  const urgentExams = exams
+    .map((ex) => ({
+      exam: ex,
+      days: Math.ceil(
         (new Date(ex.date + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) /
           (1000 * 60 * 60 * 24)
-      )
-    )
-    .filter((d) => d >= 0);
+      ),
+    }))
+    .filter((item) => item.days >= 0 && item.days <= 3)
+    .sort((a, b) => a.days - b.days);
 
-  const minDays = upcomingExamDays.length > 0 ? Math.min(...upcomingExamDays) : null;
-
-  const tickerStatus: "green" | "orange" | "red" =
-    minDays === null || minDays > 30
-      ? "green"
-      : minDays >= 15
-        ? "orange"
-        : "red";
-
-  const tickerBadgeStyle =
-    tickerStatus === "red"
-      ? "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400"
-      : tickerStatus === "orange"
-        ? "border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400"
-        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
-
-  const tickerPointConfig =
-    tickerStatus === "red"
-      ? {
-          pingClass: "animate-ping-fast bg-red-400 opacity-75",
-          dotClass: "animate-flash-fast bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]",
-          showPing: true,
-        }
-      : tickerStatus === "orange"
-        ? {
-            pingClass: "animate-ping-slow bg-amber-400 opacity-60",
-            dotClass: "animate-flash-slow bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)]",
-            showPing: true,
-          }
-        : {
-            pingClass: "",
-            dotClass: "bg-emerald-500 shadow-sm",
-            showPing: false,
-          };
+  const nearestUrgentExam = urgentExams[0] ?? null;
 
   const initials = (user?.fullName || "Scholar")
     .split(" ")
@@ -202,7 +220,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <SidebarProvider defaultOpen={true}>
-      <Sidebar collapsible="icon">
+      <Sidebar collapsible="icon" side={lang === "ar" ? "right" : "left"}>
         <SidebarHeader className="border-b border-sidebar-border px-3 py-3">
           <SidebarMenu>
             <SidebarMenuItem>
@@ -216,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       StudyGenie
                     </span>
                     <span className="text-[10px] text-muted-foreground font-medium mt-1">
-                      AI Study Partner
+                      {t("nav.aiPartner")}
                     </span>
                   </div>
                 </Link>
@@ -228,7 +246,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <SidebarContent className="px-2 py-3">
           <SidebarGroup>
             <SidebarGroupLabel className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden">
-              {lang === "ar" ? "التنقل" : "Navigation"}
+              {t("nav.navigation")}
             </SidebarGroupLabel>
             <SidebarMenu className="gap-1.5">
               {nav.map((n) => {
@@ -238,7 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <SidebarMenuButton
                       asChild
                       isActive={active}
-                      tooltip={lang === "ar" ? n.ar : n.label}
+                      tooltip={t(n.key)}
                       className={cn(
                         "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                         active
@@ -248,11 +266,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       <Link to={n.to} preload="intent">
                         <n.icon className="h-5 w-5 shrink-0" />
-                        <span>{lang === "ar" ? n.ar : n.label}</span>
+                        <span>{t(n.key)}</span>
                       </Link>
                     </SidebarMenuButton>
                     {n.to === "/plan" && inStudy && (
-                      <SidebarMenuSub className="my-1.5 ml-5 border-l-2 border-sidebar-border pl-2.5">
+                      <SidebarMenuSub className="my-1.5 ms-5 border-s-2 border-sidebar-border ps-2.5">
                         {studySub.map((s) => {
                           const isLocked =
                             !hasUserEnrolledCourses() && (s.to === "/flashcards" || s.to === "/quiz");
@@ -271,7 +289,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                                     isLocked && "opacity-70"
                                   )}
                                 >
-                                  <span>{s.label}</span>
+                                  <span>{t(s.key)}</span>
                                   {isLocked && <Lock className="h-3 w-3 text-muted-foreground/80 shrink-0" />}
                                 </Link>
                               </SidebarMenuSubButton>
@@ -288,7 +306,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <SidebarMenuButton
                     asChild
                     isActive={path.startsWith("/admin")}
-                    tooltip={lang === "ar" ? "لوحة الإدارة" : "Admin Panel"}
+                    tooltip={t("nav.adminPanel")}
                     className={cn(
                       "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                       path.startsWith("/admin")
@@ -302,7 +320,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       data-testid="sidebar-admin-link"
                     >
                       <ShieldCheck className="h-5 w-5 shrink-0" />
-                      <span>{lang === "ar" ? "لوحة الإدارة" : "Admin"}</span>
+                      <span>{t("nav.admin")}</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -317,7 +335,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <SidebarMenuButton
                 asChild
                 isActive={path.startsWith("/settings")}
-                tooltip={lang === "ar" ? "الإعدادات" : "Settings"}
+                tooltip={t("nav.settings")}
                 className={cn(
                   "rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors",
                   path.startsWith("/settings")
@@ -327,18 +345,18 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Link to="/settings">
                   <Settings className="h-5 w-5 shrink-0" />
-                  <span>{lang === "ar" ? "الإعدادات" : "Settings"}</span>
+                  <span>{t("nav.settings")}</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton
                 onClick={handleLogout}
-                tooltip="Log out"
-                className="rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                tooltip={t("nav.logout")}
+                className="rounded-xl px-3 py-2.5 text-start text-sm font-semibold text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               >
                 <LogOut className="h-5 w-5 shrink-0" />
-                <span>Log out</span>
+                <span>{t("nav.logout")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -347,11 +365,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         <SidebarRail />
       </Sidebar>
 
-      <SidebarInset className="min-w-0 max-w-full overflow-x-hidden">
-        <header className="sticky top-0 z-20 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/80 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-hidden">
-          {/* Left Header Area: Mobile Brand Logo / Desktop Live Exam News Ticker */}
-          <div className="flex min-w-0 flex-1 items-center gap-3 mr-4">
-            <SidebarTrigger className="-ml-1 hidden md:flex" />
+      <SidebarInset className="min-w-0 max-w-full overflow-x-clip">
+        {isNative ? (
+          <MobileHeader />
+        ) : (
+        <header className="sticky top-0 z-30 flex h-16 w-full max-w-full items-center justify-between gap-2 sm:gap-3 border-b bg-background/85 px-3 sm:px-4 md:px-6 backdrop-blur min-w-0 overflow-x-clip">
+          {/* Start Header Area: Mobile Brand Logo / Static Urgent Exam Alert (<= 3 days) */}
+          <div className="flex min-w-0 flex-1 items-center gap-3 me-4">
+            <SidebarTrigger className="-ms-1 hidden md:flex" />
             <Link to="/dashboard" className="flex md:hidden items-center gap-2 shrink-0">
               <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-accent shadow-xs">
                 <Genie className="h-7 w-7" />
@@ -360,88 +381,31 @@ export function AppShell({ children }: { children: ReactNode }) {
                 StudyGenie
               </span>
             </Link>
-            <Separator orientation="vertical" className="mr-1 h-5 hidden md:block" />
 
-            {/* Desktop-only Exam News Bar (hidden on mobile) */}
-            <div className={cn("hidden md:flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold shadow-sm transition-colors", tickerBadgeStyle)}>
-              <span className="relative flex h-2 w-2 items-center justify-center">
-                {tickerPointConfig.showPing && (
-                  <span className={cn("absolute inline-flex h-full w-full rounded-full", tickerPointConfig.pingClass)}></span>
-                )}
-                <span className={cn("relative inline-flex h-2 w-2 rounded-full", tickerPointConfig.dotClass)}></span>
-              </span>
-              <span className="tracking-wider uppercase text-[10px]">
-                {tickerStatus === "red" ? "EXAM TICKER · DANGER" : tickerStatus === "orange" ? "EXAM TICKER · MODERATE" : "EXAM TICKER · SAFE"}
-              </span>
-            </div>
-
-            {exams.length > 0 ? (
-              <div className="hidden md:flex relative flex-1 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_16px,black_calc(100%-16px),transparent)]">
-                <div className="animate-ticker flex items-center gap-6 py-1 whitespace-nowrap">
-                  {(exams.length === 1
-                    ? [...exams, ...exams, ...exams, ...exams]
-                    : exams.length === 2
-                      ? [...exams, ...exams, ...exams]
-                      : [...exams, ...exams]
-                  ).map((ex, idx) => {
-                    const days = Math.ceil(
-                      (new Date(ex.date + "T00:00:00").getTime() - new Date().setHours(0, 0, 0, 0)) /
-                        (1000 * 60 * 60 * 24)
-                    );
-                    return (
-                      <Link
-                        key={`${ex.id || ex.course}-${idx}`}
-                        to="/dashboard"
-                        className="group inline-flex items-center gap-2 text-xs font-medium text-foreground/90 transition hover:text-primary cursor-pointer"
-                        title={`${ex.course} · ${ex.type} on ${ex.date}`}
-                      >
-                        <span className="font-bold text-foreground group-hover:text-primary transition">
-                          {ex.course}
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          {ex.type}
-                        </span>
-                        <span
-                          className={cn(
-                            "rounded-full px-2 py-0.5 text-[10px] font-bold border",
-                            days < 15
-                              ? "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 animate-pulse-soft"
-                              : days <= 30
-                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
-                                : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                          )}
-                        >
-                          {days === 0
-                            ? "TODAY! 🚨"
-                            : days === 1
-                              ? "Tomorrow! ⚠️"
-                              : days < 0
-                                ? "Passed"
-                                : `${days}d left`}
-                        </span>
-                        <span className="ml-3 text-muted-foreground/30 font-bold">✦</span>
-                      </Link>
-                    );
-                  })}
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary/80">
-                    <Sparkles className="h-3 w-3 text-gold" /> Study Tip: Consistent 25-minute sprints beat all-night cramming!
-                    <span className="ml-3 text-muted-foreground/30 font-bold">✦</span>
+            {nearestUrgentExam && (
+              <>
+                <Separator orientation="vertical" className="me-1 h-5 hidden md:block" />
+                <Link
+                  to="/dashboard"
+                  className="hidden md:inline-flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-600 dark:text-red-400 transition hover:bg-red-500/15"
+                  title={`${nearestUrgentExam.exam.course} (${nearestUrgentExam.exam.type}) · ${nearestUrgentExam.exam.date}`}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    <bdi>{nearestUrgentExam.exam.course}</bdi> ({nearestUrgentExam.exam.type}) —{" "}
+                    {nearestUrgentExam.days === 0
+                      ? t("topbar.todayUrgent")
+                      : nearestUrgentExam.days === 1
+                        ? t("topbar.tomorrowUrgent")
+                        : t("topbar.daysLeft", { count: nearestUrgentExam.days })}
+                    {urgentExams.length > 1 ? ` (+${urgentExams.length - 1})` : ""}
                   </span>
-                </div>
-              </div>
-            ) : (
-              <div className="hidden md:flex items-center gap-2 text-xs text-muted-foreground truncate">
-                <span className="flex h-2 w-2 rounded-full bg-emerald-500 shadow-sm" />
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">All clear</span>
-                <span className="text-muted-foreground/50">•</span>
-                <span className="truncate">
-                  No exams within 30 days. Add exams from Dashboard to show your live ticker!
-                </span>
-              </div>
+                </Link>
+              </>
             )}
           </div>
 
-          {/* Right Controls */}
+          {/* End Controls */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {isBackendOnline !== null && (
               <span
@@ -450,12 +414,50 @@ export function AppShell({ children }: { children: ReactNode }) {
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${isBackendOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
-                {isBackendOnline ? "API Online" : "Offline Demo"}
+                {isBackendOnline ? t("topbar.apiOnline") : t("topbar.offlineDemo")}
               </span>
             )}
-            <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-card px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
-              <Flame className="h-4 w-4 text-gold" /> <CountingNumber number={streak} fromNumber={0} className="tabular-nums" />
-              <span className="hidden md:inline font-normal text-muted-foreground">day streak</span>
+            <NotificationCenter />
+            <div
+              title={
+                streakState === "HOURGLASS"
+                  ? "Study today to keep your streak"
+                  : studiedToday
+                    ? "Today's study goal completed!"
+                    : "Complete a study activity to start your streak"
+              }
+              className={`hidden sm:flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft ${
+                streakState === "HOURGLASS"
+                  ? "bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/40 dark:text-amber-300"
+                  : "bg-card"
+              }`}
+            >
+              {streakState === "HOURGLASS" ? (
+                <Hourglass className="h-4 w-4 text-amber-500 animate-pulse" />
+              ) : (
+                <Flame
+                  className={`h-4 w-4 ${
+                    streakState === "NORMAL" && streak > 0
+                      ? "text-gold"
+                      : "text-muted-foreground"
+                  }`}
+                />
+              )}{" "}
+              <CountingNumber
+                number={streakState === "LOST" || streakState === "NONE" ? 0 : streak}
+                fromNumber={0}
+                className="tabular-nums"
+              />
+              <span className="hidden md:inline font-normal text-muted-foreground">
+                {t("topbar.dayStreak", {
+                  count: streakState === "LOST" || streakState === "NONE" ? 0 : streak,
+                })}
+              </span>
+              {streakState === "HOURGLASS" && (
+                <span className="hidden lg:inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  {countdownLabel ? `${countdownLabel} · ` : ""}Study now to keep your streak
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 rounded-xl bg-card px-2 sm:px-2.5 py-1.5 text-xs sm:text-sm font-bold shadow-soft">
               <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-gold text-gold" /> <CountingNumber number={points} fromNumber={0} className="tabular-nums" thousandSeparator="," />
@@ -465,35 +467,55 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Settings button on mobile upper panel only (desktop uses main sidebar) */}
             <Link
               to="/settings"
-              aria-label="Settings"
-              title="Settings"
+              aria-label={t("nav.settings")}
+              title={t("nav.settings")}
               className="grid md:hidden h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-muted-foreground shadow-soft transition hover:scale-105 hover:text-primary"
             >
               <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
             </Link>
             <Link
               to="/profile"
-              aria-label="Profile"
-              title="Profile"
-              className="grid h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-gradient-magic text-xs sm:text-sm font-bold text-primary-foreground shadow-soft transition hover:scale-105"
+              aria-label={t("nav.profile")}
+              title={t("nav.profile")}
+              className="rounded-xl shadow-soft transition hover:scale-105"
             >
-              {initials}
+              <UserAvatar
+                avatarUrl={user?.avatarUrl}
+                name={user?.fullName || "Scholar"}
+                alt={user?.fullName || t("nav.profile")}
+                className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl text-xs sm:text-sm"
+              />
             </Link>
             {/* Log out button on mobile upper panel only (desktop uses main sidebar) */}
             <button
               onClick={handleLogout}
-              aria-label="Sign out"
-              title="Sign out"
+              aria-label={t("nav.signOut")}
+              title={t("nav.signOut")}
               className="grid md:hidden h-9 w-9 sm:h-10 sm:w-10 place-items-center rounded-xl bg-card text-muted-foreground shadow-soft transition hover:scale-105 hover:bg-destructive/10 hover:text-destructive"
             >
               <LogOut className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
           </div>
         </header>
+        )}
 
-        <main className="w-full max-w-full min-w-0 flex-1 p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8 overflow-x-hidden">{children}</main>
-        <MobileBottomNav />
-        <PostExamManager />
+        <main
+          className={cn(
+            "w-full max-w-full min-w-0 flex-1 overflow-x-clip",
+            isNative
+              ? "p-3 pb-[calc(var(--mobile-tabbar-total)+16px)] pl-[max(0.75rem,var(--safe-area-left))] pr-[max(0.75rem,var(--safe-area-right))]"
+              : "p-3 pb-28 sm:p-6 sm:pb-8 lg:p-8"
+          )}
+        >
+          {children}
+        </main>
+        {isNative ? <MobileTabBar /> : <MobileBottomNav />}
+        <LateGenieManager
+          path={path}
+          userId={user?.id}
+          fallbackExams={exams}
+          onNavigateToPlan={() => navigate({ to: "/plan" })}
+        />
       </SidebarInset>
     </SidebarProvider>
   );

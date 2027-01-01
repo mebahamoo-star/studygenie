@@ -67,8 +67,8 @@ public class GamificationServiceTest {
         GamificationProfile p = store.getProfile(1L);
         assertEquals(2, p.currentStreakDays());
 
-        // Gap of > 1 day resets streak
-        clock.setInstant(Instant.parse("2026-10-04T12:00:00Z"));
+        // Gap of > 2 days (Oct 2 -> Oct 5) resets streak under Snapchat-style tolerance
+        clock.setInstant(Instant.parse("2026-10-05T12:00:00Z"));
         service.handleUserAction(UserActionCompletedEvent.create(1L, "Test", ActionType.QUIZ_PASSED, 1));
         GamificationProfile p2 = store.getProfile(1L);
         assertEquals(1, p2.currentStreakDays());

@@ -1,8 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+
+  AlertCircle,
 
   AlertTriangle,
 
@@ -15,7 +18,7 @@ import {
   Calendar,
 
   Check,
-
+  ChevronDown,
   ChevronLeft,
 
   ChevronRight,
@@ -29,8 +32,6 @@ import {
   GraduationCap,
 
   LoaderCircle,
-
-  Pencil,
 
   Play,
 
@@ -52,10 +53,11 @@ import {
 
 import { toast } from "sonner";
 
-import { daysUntil, fetchAndSyncExams, loadExamsForUser, saveExam, type Exam } from "@/lib/exam";
+import { daysUntil, fetchAndSyncExams, loadExamsForUser, mergeRemoteExams, saveExam, type Exam } from "@/lib/exam";
 import { postExamApi } from "@/features/post-exam/api/postExamApi";
+import { PostExamCheckinCard } from "@/features/post-exam/components/PostExamCheckinCard";
 
-import { ExamHub } from "@/components/ExamHub";
+import { ExamsSection, UpcomingExamsCard } from "@/components/ExamHub";
 
 import { CountingNumber } from "@/components/animate-ui/texts/counting-number";
 
@@ -69,12 +71,6 @@ import { Button } from "@/components/ui/button";
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-import { Label } from "@/components/ui/label";
-
-import { Slider } from "@/components/ui/slider";
-
-import { Switch } from "@/components/ui/switch";
-
 import { useApp } from "@/lib/app-state";
 
 import { useGenie } from "@/lib/genie-context";
@@ -82,8 +78,9 @@ import { useGenie } from "@/lib/genie-context";
 import { pageHead } from "@/lib/head";
 
 import { deduplicateTopics, getUserCourses, getUserStoragePrefix, getUserTaskKits, saveUserCourses, saveUserTaskKits, getActiveCourse, saveActiveCourse, getActivePlan, saveActivePlan, getUserAcademicProfile, isCourseMaterialUploaded, hasUserUploadedMaterial } from "@/lib/courses-util";
+import { groupTopicsIntoChapters } from "@/lib/chapter-utils";
 
-import { browseService, examService, type CommunityChallenge } from "@/lib/api/services";
+import { browseService, dashboardService, examService, type CommunityChallenge } from "@/lib/api/services";
 
 import { fetchApi } from "@/lib/api/client";
 
@@ -92,6 +89,12 @@ import type { Course, Topic } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
 import { ReportCourseDialog } from "@/components/ReportCourseDialog";
+import { UserHoverLink } from "@/components/UserHoverLink";
+import { ClassmateChallengesSection } from "@/components/challenges/ClassmateChallengesSection";
+import { ChallengeTeaserCard } from "@/components/challenges/ChallengeTeaserCard";
+import type { ChallengeJoinSubmit } from "@/components/challenges/ChallengeJoinDialog";
+import { getChallengesQueryKey, useChallenges } from "@/hooks/useChallenges";
+import { getDaysLeftInTimezone } from "@/lib/challenge-date";
 
 
 
@@ -106,23 +109,47 @@ export const Route = createFileRoute("/_shell/dashboard")({
 
 
 interface TaskItem {
-
   id: string;
-
   label: string;
-
   course: string;
-
   min: number;
-
   tag: string;
-
+  taskType?: string | undefined;
   description?: string;
-
   date: string;
-
   courseId?: string | number;
+  topicRef?: string;
+}
 
+function mapPlanTaskToChecklistItem(
+  t: any,
+  plan: DiscoveredPlan,
+  fallbackDate: string,
+  idx: number
+): TaskItem {
+  const rawType = String(t.task_type || t.taskType || "").toUpperCase();
+  const isCheatSheet = rawType === "CHEAT_SHEET_REVIEW";
+  const taskId = String(
+    t.id || `${plan.courseName}-${fallbackDate}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`
+  );
+  return {
+    id: taskId,
+    label: isCheatSheet
+      ? "Review cheat sheets"
+      : t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
+    course: plan.courseName,
+    min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || (isCheatSheet ? 10 : 45),
+    tag: isCheatSheet
+      ? "Cheat Sheets"
+      : t.is_review || rawType === "REVIEW"
+        ? "Review"
+        : "Core Topic",
+    taskType: rawType || undefined,
+    description: t.description || "",
+    date: t.date || fallbackDate,
+    courseId: plan.courseId,
+    topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
+  };
 }
 
 
@@ -247,7 +274,8 @@ function Dashboard() {
 
   const nav = useNavigate();
 
-  const { user, points, streak, lang } = useApp();
+  const { user, isAuthenticated, points, streak, lang, addPoints, refreshGamification } = useApp();
+  const queryClient = useQueryClient();
   const { triggerCelebration, triggerEncourage } = useGenie();
 
   const todayStr = toLocalDateStr(new Date());
@@ -276,19 +304,90 @@ function Dashboard() {
 
   const [enrolledCount, setEnrolledCount] = useState<number>(0);
 
-  const [open, setOpen] = useState(false);
+  const [enrolledCourses, setEnrolledCourses] = useState<Course[]>([]);
 
   const [exams, setExams] = useState<Exam[]>([]);
 
-  const [currentExamIndex, setCurrentExamIndex] = useState(0);
 
 
+  const initialWeek = getWeekDays();
+  const weekFrom = initialWeek[0]?.dateStr ?? todayStr;
+  const weekTo = initialWeek[initialWeek.length - 1]?.dateStr ?? todayStr;
 
-  // Community challenges state
+  const summaryQueryKey = ["dashboard-summary", user?.id ?? "anon", weekFrom, weekTo] as const;
+  const summaryQuery = useQuery({
+    queryKey: summaryQueryKey,
+    enabled: isAuthenticated,
+    staleTime: 3 * 60 * 1000,
+    queryFn: () => dashboardService.getSummary(weekFrom, weekTo),
+  });
 
-  const [challenges, setChallenges] = useState<CommunityChallenge[]>([]);
+  // Shared challenges query key helper (disabled on authenticated dashboard since summary supplies challenges)
+  const {
+    challenges: hookChallenges,
+    loading: hookLoadingChallenges,
+    error: hookChallengesError,
+    isProfileIncomplete: hookProfileIncomplete,
+    refetch: refetchHookChallenges,
+    invalidateChallenges: invalidateHookChallenges,
+  } = useChallenges({ scope: "discover", enabled: false });
 
-  const [loadingChallenges, setLoadingChallenges] = useState<boolean>(true);
+  const challenges = useMemo(() => {
+    const raw = isAuthenticated ? (summaryQuery.data?.challenges ?? hookChallenges) : hookChallenges;
+    return raw.filter((item) => !item.examDate || getDaysLeftInTimezone(item.examDate, user?.timezone) >= 0);
+  }, [isAuthenticated, summaryQuery.data?.challenges, hookChallenges, user?.timezone]);
+
+  const loadingChallenges = isAuthenticated
+    ? summaryQuery.isLoading && !summaryQuery.data
+    : hookLoadingChallenges;
+  const challengesError = isAuthenticated
+    ? ((summaryQuery.error as any)?.message || null)
+    : hookChallengesError;
+  const challengesProfileIncomplete = isAuthenticated
+    ? Boolean(summaryQuery.data?.challengesProfileIncomplete)
+    : hookProfileIncomplete;
+
+  const invalidateChallenges = async () => {
+    await Promise.all([
+      invalidateHookChallenges(),
+      queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] }),
+    ]);
+  };
+  const refetchChallenges = () =>
+    isAuthenticated ? summaryQuery.refetch() : refetchHookChallenges();
+
+  const [highlightExamId, setHighlightExamId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("highlightExamId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+  const [highlightCourseId, setHighlightCourseId] = useState<number | null>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const id = Number(sp.get("courseId"));
+      return Number.isFinite(id) && id > 0 ? id : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onOpenExamNotif = (e: Event) => {
+      const detail = (e as CustomEvent<{ highlightExamId?: string; courseId?: string }>).detail;
+      const exId = Number(detail?.highlightExamId);
+      const cId = Number(detail?.courseId);
+      setHighlightExamId(Number.isFinite(exId) && exId > 0 ? exId : null);
+      setHighlightCourseId(Number.isFinite(cId) && cId > 0 ? cId : null);
+      void invalidateChallenges();
+      void refetchChallenges();
+    };
+    window.addEventListener("sg-open-exam-notification", onOpenExamNotif);
+    return () => window.removeEventListener("sg-open-exam-notification", onOpenExamNotif);
+  }, [invalidateChallenges, refetchChallenges]);
 
   const [reportDialogOpen, setReportDialogOpen] = useState<boolean>(false);
 
@@ -338,111 +437,103 @@ function Dashboard() {
 
   });
 
-
-
-  const loadChallenges = async (currentEnrolledCourses: Course[], currentExams: Exam[]) => {
-
-    setLoadingChallenges(true);
-
-    let uniName = "";
-
-    let colName = "";
-
-    let majorName = "";
-
-    let collegeId: number | string | undefined = undefined;
-
-
-
-    try {
-
-      const profile = getUserAcademicProfile();
-
-      if (profile.uni?.name) uniName = profile.uni.name;
-
-      if (profile.col?.name) colName = profile.col.name;
-
-      if (profile.col?.id) collegeId = profile.col.id;
-
-      if (profile.major?.name) majorName = profile.major.name;
-
-    } catch {}
-
-
-
-    setCampusInfo({
-
-      uni: uniName || "Your University",
-
-      col: colName || "Your College",
-
-      major: majorName || "Your Major",
-
-      colId: collegeId,
-
-    });
-
-
-
-    const enrolledNames = new Set(currentEnrolledCourses.map((c) => c.name.toLowerCase().trim()));
-
-    currentExams.forEach((e) => enrolledNames.add(e.course.toLowerCase().trim()));
-
-
-
-    try {
-
-      // Fetch authentic community challenges from backend
-
-      const remote = await examService.getCommunityChallenges(collegeId);
-
-      const list = (remote || [])
-        .filter((item) => !item.examDate || daysUntil(item.examDate) >= 0)
-        .map((item) => {
-
-        const key = item.courseName.toLowerCase().trim();
-
-        const isJoined = enrolledNames.has(key);
-
-        return { ...item, isJoined };
-
-      });
-
-
-
-      // Sort: unjoined challenges first, then by date
-
-      list.sort((a, b) => {
-
-        if (a.isJoined !== b.isJoined) {
-
-          return a.isJoined ? 1 : -1;
-
-        }
-
-        return new Date(a.examDate).getTime() - new Date(b.examDate).getTime();
-
-      });
-
-
-
-      setChallenges(list);
-
-    } catch (err) {
-
-      console.warn("Could not load community challenges:", err);
-
-      setChallenges([]);
-
-    } finally {
-
-      setLoadingChallenges(false);
-
+  useEffect(() => {
+    if (user?.universityName) {
+      setCampusInfo((prev) =>
+        prev.uni === user.universityName ? prev : { ...prev, uni: user.universityName! }
+      );
     }
+  }, [user?.universityName]);
 
+
+
+  const updateCampusInfo = () => {
+    let uniName = "";
+    let colName = "";
+    let majorName = "";
+    let collegeId: number | string | undefined = undefined;
+    try {
+      const profile = getUserAcademicProfile();
+      if (user?.universityName) {
+        uniName = user.universityName;
+      } else if (profile.uni?.name) {
+        uniName = profile.uni.name;
+      }
+      if (profile.col?.name) colName = profile.col.name;
+      if (profile.col?.id) collegeId = profile.col.id;
+      if (profile.major?.name) majorName = profile.major.name;
+    } catch {}
+    setCampusInfo((prev) => ({
+      uni: user?.universityName || prev.uni || uniName || "Your University",
+      col: colName || "Your College",
+      major: majorName || "Your Major",
+      colId: collegeId,
+    }));
   };
 
 
+
+  const handleJoinChallengeWithOptions = async (ch: CommunityChallenge, params: ChallengeJoinSubmit) => {
+    const courseId = ch.courseId;
+    if (!courseId) return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    try {
+      const planRes = await browseService.joinCourse(courseId, {
+        examDate: params.examDate,
+        dailyHours: params.dailyHours,
+        mode: params.mode,
+        examType: params.examType,
+        autoDailyTime: params.autoDailyTime,
+        clientToday: todayStr,
+        joinOnly: params.joinOnly,
+      });
+
+      const nextCourse: Course = {
+        id: courseId,
+        name: ch.courseName,
+        code: `C-${courseId}`,
+        status: "ready",
+        topics: [],
+      };
+      const updatedCourses = [...enrolledCourses.filter((c) => String(c.id) !== String(courseId)), nextCourse];
+      setEnrolledCourses(updatedCourses);
+      saveUserCourses(updatedCourses);
+
+      const newExam: Exam = {
+        course: ch.courseName,
+        courseId: Number(courseId),
+        type: params.examType,
+        date: params.examDate,
+        professor: ch.professor,
+        uploaderName: ch.uploaderName,
+      };
+      saveExam(newExam);
+      const nextExams = loadExams();
+      setExams(nextExams);
+
+      if (!params.joinOnly && planRes?.tasks?.length) {
+        const prefix = getUserStoragePrefix();
+        localStorage.setItem(`sg-${prefix}-plan-${courseId}`, JSON.stringify(planRes));
+        saveActivePlan(planRes);
+      }
+
+      await invalidateChallenges();
+
+      toast.success(
+        params.joinOnly
+          ? `Joined ${ch.courseName}! You can generate a plan anytime.`
+          : `Joined ${ch.courseName} and generated your study plan!`,
+      );
+
+      if (!params.joinOnly) {
+        nav({ to: "/plan" });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not join challenge. Please try again.");
+      throw err;
+    }
+  };
 
   const handleJoinChallenge = async (ch: CommunityChallenge) => {
 
@@ -592,27 +683,13 @@ function Dashboard() {
 
       setExams(updatedExams);
 
-      setCurrentExamIndex(0);
-
 
 
       // If course has NO syllabus topics, strictly prevent plan/quiz/card generation and warn user
 
       if (topics.length === 0) {
 
-        setChallenges((prev) =>
-
-          prev.map((item) =>
-
-            item.courseName.toLowerCase().trim() === ch.courseName.toLowerCase().trim()
-
-              ? { ...item, isJoined: true }
-
-              : item
-
-          )
-
-        );
+        void invalidateChallenges();
 
         toast.warning(
 
@@ -648,7 +725,7 @@ function Dashboard() {
 
       let courseFeedback = { dominantDifficulty: "MEDIUM", heavilyTestedTopicIds: [] as number[], hardTopicIds: [] as number[] };
       try {
-        courseFeedback = await postExamApi.getCourseFeedbackSummary(course?.name || course?.id);
+        courseFeedback = await postExamApi.getCourseFeedbackSummary(courseObj?.id || courseObj?.name);
       } catch {}
 
       const testedSet = new Set((courseFeedback?.heavilyTestedTopicIds || []).map(Number));
@@ -688,6 +765,10 @@ function Dashboard() {
 
           body: JSON.stringify({
 
+            courseId: courseObj?.id,
+
+            course_id: courseObj?.id,
+
             startDate: todayStr,
 
             start_date: todayStr,
@@ -702,9 +783,9 @@ function Dashboard() {
 
             daily_hours: 2.5,
 
-            restDays: [6],
+            restDays: [4],
 
-            rest_weekdays: [6],
+            rest_weekdays: [4],
 
             mode: "NORMAL",
 
@@ -788,19 +869,7 @@ function Dashboard() {
 
       // 6. Update dashboard state
 
-      setChallenges((prev) =>
-
-        prev.map((item) =>
-
-          item.courseName.toLowerCase().trim() === ch.courseName.toLowerCase().trim()
-
-            ? { ...item, isJoined: true }
-
-            : item
-
-        )
-
-      );
+      void invalidateChallenges();
 
 
 
@@ -837,6 +906,7 @@ function Dashboard() {
 
 
       // 7. Show success celebration modal
+      const courseKit = kits[ch.courseName.toLowerCase().trim()];
 
       setJoinedResult({
 
@@ -850,9 +920,9 @@ function Dashboard() {
 
         planDays: daysUntilExam,
 
-        cardsCount: flashcards.length,
+        cardsCount: courseKit?.flashcards?.length ?? 0,
 
-        quizCount: quizQuestions.length,
+        quizCount: courseKit?.quiz?.length ?? 0,
 
       });
 
@@ -913,77 +983,51 @@ function Dashboard() {
 
 
 
-      // 1. Concurrently fetch remote courses and sync exams
-
       let enrolled: Course[] = getUserCourses();
+      const summaryData = summaryQuery.data;
 
-      const [remoteCoursesRes, validExamsRes] = await Promise.allSettled([
-
-        browseService.getEnrolledCourses(),
-
-        fetchAndSyncExams(enrolled),
-
-      ]);
-
-
-
-      if (remoteCoursesRes.status === "fulfilled" && Array.isArray(remoteCoursesRes.value)) {
-
-        const remote = remoteCoursesRes.value;
-
+      if (summaryData) {
+        const remote = summaryData.courses || [];
         const localCourses = getUserCourses();
-
         const localMap = new Map<string, Course>();
-
         localCourses.forEach((c) => localMap.set(c.name.toLowerCase().trim(), c));
 
-
-
         enrolled = remote.map((c) => {
-
           const loc = localMap.get(c.name.toLowerCase().trim());
-
           const hasLocalTopics = loc?.topics && loc.topics.length > 0;
-
           return {
-
             ...c,
-
             topics: hasLocalTopics ? loc.topics : c.topics || [],
-
             status: hasLocalTopics || c.status === "ready" ? "ready" : c.status,
-
           };
-
         });
-
         saveUserCourses(enrolled);
-
+        queryClient.setQueryData(["courses", "enrolled"], enrolled);
+        queryClient.setQueryData(
+          getChallengesQueryKey(user?.id, "discover", 0, 20),
+          summaryData.challenges || [],
+        );
+      } else if (isAuthenticated) {
+        // Wait for summaryQuery to resolve when authenticated, avoiding duplicate requests
+        enrolled = getUserCourses();
       }
 
-
-
-      const validExams = validExamsRes.status === "fulfilled" && Array.isArray(validExamsRes.value)
-
-        ? validExamsRes.value
-
-        : loadExamsForUser();
-
-
+      const validExams = summaryData
+        ? mergeRemoteExams(summaryData.exams || [], enrolled)
+        : loadExamsForUser(enrolled);
 
       if (!isMounted) return;
 
       setEnrolledCount(enrolled.length);
 
+      setEnrolledCourses(enrolled);
+
       setExams(validExams);
 
-      setCurrentExamIndex(0);
 
 
-
-      // Refresh community challenges concurrently in background
-
-      loadChallenges(enrolled, validExams);
+      // Update campus display metadata
+      updateCampusInfo();
 
 
 
@@ -1059,29 +1103,7 @@ function Dashboard() {
 
 
 
-      if (activeCourse && validExams.length > 0) {
-
-        const matchingIdx = validExams.findIndex(
-
-          (e) => e.course.toLowerCase().trim() === activeCourse!.name.toLowerCase().trim()
-
-        );
-
-        if (matchingIdx >= 0) {
-
-          setCurrentExamIndex(matchingIdx);
-
-        }
-
-      }
-
-
-
-      const displayName = activeCourse.code && activeCourse.code.toUpperCase() !== "CUSTOM"
-
-        ? `${activeCourse.code} · ${activeCourse.name}`
-
-        : activeCourse.name;
+      const displayName = activeCourse.name;
 
       setCourseName(displayName);
 
@@ -1111,138 +1133,40 @@ function Dashboard() {
 
 
 
-      // Pre-fetch any missing plans in parallel
-
-      const missingPlanCourses = enrolled.filter((c) => {
-
-        const raw =
-
-          localStorage.getItem(`sg-${prefix}-plan-${c.name}`) || localStorage.getItem(`sg-${prefix}-plan-${c.id}`) || (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
-
-        return c.id && !String(c.id).startsWith("c-") && !String(c.id).startsWith("course-");
-
-      });
-
-
-
-      if (missingPlanCourses.length > 0) {
-
-        await Promise.allSettled(
-
-          missingPlanCourses.map(async (c) => {
-
-            try {
-
-              const remotePlan = await browseService.getCoursePlan(c.id);
-
-              if (remotePlan?.tasks && remotePlan.tasks.length > 0) {
-
-                localStorage.setItem(`sg-${prefix}-plan-${c.id}`, JSON.stringify(remotePlan));
-
-            localStorage.setItem(`sg-${prefix}-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            if (prefix === "guest") {
-
-              localStorage.setItem(`sg-plan-${c.id}`, JSON.stringify(remotePlan));
-
-              localStorage.setItem(`sg-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            }
-
-              }
-
-            } catch {}
-
-          })
-
-        );
-
+      // 5. Build plans from batched dashboard summary (no per-course /plan loop or load-time reschedule)
+      const allPlans: DiscoveredPlan[] = [];
+      const summaryPlanByCourseId = new Map<string, any>();
+      if (summaryData?.plans) {
+        summaryData.plans.forEach((p) => {
+          summaryPlanByCourseId.set(String(p.courseId), p);
+        });
       }
 
-
-
-      // 5. Discover plans across all enrolled courses and local storage
-
-      const allPlans: DiscoveredPlan[] = [];
-
-
-
       for (const c of enrolled) {
+        const remoteSummaryPlan = summaryPlanByCourseId.get(String(c.id));
+        let planData: any = remoteSummaryPlan?.tasks?.length ? remoteSummaryPlan : null;
 
-        let planData: any = null;
-
-        const raw =
-
-          localStorage.getItem(`sg-${prefix}-plan-${c.name}`) || localStorage.getItem(`sg-${prefix}-plan-${c.id}`) || (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
-
-
-
-        if (raw) {
-
-          try {
-
-            planData = JSON.parse(raw);
-
-          } catch {}
-
+        if (!planData) {
+          const raw =
+            localStorage.getItem(`sg-${prefix}-plan-${c.name}`) ||
+            localStorage.getItem(`sg-${prefix}-plan-${c.id}`) ||
+            (prefix === "guest" ? (localStorage.getItem(`sg-plan-${c.name}`) || localStorage.getItem(`sg-plan-${c.id}`)) : null);
+          if (raw) {
+            try {
+              planData = JSON.parse(raw);
+            } catch {}
+          }
         }
-
-
-
-        // If not in localStorage, fetch from backend API
-
-        if ((!planData || !planData.tasks || planData.tasks.length === 0) && c.id && !String(c.id).startsWith("c-") && !String(c.id).startsWith("course-")) {
-
-          try {
-
-            const remotePlan = await browseService.getCoursePlan(c.id);
-
-            if (remotePlan?.tasks && remotePlan.tasks.length > 0) {
-
-              planData = remotePlan;
-
-              try {
-
-                localStorage.setItem(`sg-${prefix}-plan-${c.id}`, JSON.stringify(remotePlan));
-
-            localStorage.setItem(`sg-${prefix}-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            if (prefix === "guest") {
-
-              localStorage.setItem(`sg-plan-${c.id}`, JSON.stringify(remotePlan));
-
-              localStorage.setItem(`sg-plan-${c.name}`, JSON.stringify(remotePlan));
-
-            }
-
-              } catch {}
-
-            }
-
-          } catch {}
-
-        }
-
-
 
         if (planData?.tasks && planData.tasks.length > 0) {
-
           allPlans.push({
-
             courseName: c.name,
-
             courseCode: c.code && c.code.toUpperCase() !== "CUSTOM" ? c.code : undefined,
-
             courseId: c.id,
-
             topics: c.topics,
-
             tasks: planData.tasks,
-
           });
-
         }
-
       }
 
 
@@ -1285,43 +1209,66 @@ function Dashboard() {
 
 
 
-      // Load done IDs for all 7 days of this week
-
+      // Load done IDs for all 7 days of this week with server state as source of truth
       const currentWeekDays = getWeekDays();
-
       const loadedDoneMap: Record<string, string[]> = {};
 
       currentWeekDays.forEach((w) => {
-
+        const setForDay = new Set<string>();
         const raw = localStorage.getItem(`sg-${prefix}-checklist-done-${w.dateStr}`);
-
         if (raw) {
-
           try {
-
-            loadedDoneMap[w.dateStr] = JSON.parse(raw);
-
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) parsed.forEach((id) => setForDay.add(String(id)));
           } catch {}
-
         } else if (w.today) {
-
           const legacy = localStorage.getItem(`sg-${prefix}-checklist-done`);
-
           if (legacy) {
-
             try {
-
-              loadedDoneMap[w.dateStr] = JSON.parse(legacy);
-
+              const parsed = JSON.parse(legacy);
+              if (Array.isArray(parsed)) parsed.forEach((id) => setForDay.add(String(id)));
             } catch {}
-
           }
-
         }
 
+        allPlans.forEach((plan) => {
+          plan.tasks.forEach((t: any, idx: number) => {
+            const d = t.date || t.scheduledDate || t.scheduled_date;
+            if (d !== w.dateStr) return;
+
+            const tid = String(t.id || `${plan.courseName}-${w.dateStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
+            const legacyKey = `${plan.courseName}-${w.dateStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || ""}`;
+            const titleKey = `${plan.courseName}-${w.dateStr}-${t.topic_title || t.title || ""}`;
+            const refStr = String(t.topic_ref || t.topicRef || "");
+            const rawTitle = String(t.topic_title || t.title || "");
+
+            const hasServerFlag = typeof t.is_completed === "boolean" || typeof t.isCompleted === "boolean";
+            if (hasServerFlag) {
+              const serverDone = Boolean(t.is_completed ?? t.isCompleted);
+              setForDay.delete(tid);
+              setForDay.delete(legacyKey);
+              setForDay.delete(titleKey);
+              if (refStr) setForDay.delete(refStr);
+              if (rawTitle) setForDay.delete(rawTitle);
+              if (serverDone) {
+                setForDay.add(tid);
+              }
+            }
+          });
+        });
+
+        const reconciled = Array.from(setForDay);
+        loadedDoneMap[w.dateStr] = reconciled;
+        try {
+          localStorage.setItem(`sg-${prefix}-checklist-done-${w.dateStr}`, JSON.stringify(reconciled));
+          if (w.today) {
+            localStorage.setItem(`sg-${prefix}-checklist-done`, JSON.stringify(reconciled));
+          }
+        } catch {}
       });
 
       setDoneMap(loadedDoneMap);
+      setDone(loadedDoneMap[todayStr] || []);
 
 
 
@@ -1362,29 +1309,7 @@ function Dashboard() {
         });
 
         todayTasks.forEach((t: any, idx: number) => {
-
-          const taskId = String(t.id || `${plan.courseName}-${todayStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-          aggregatedTasks.push({
-
-            id: taskId,
-
-            label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-            course: plan.courseName,
-
-            min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-            tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-            description: t.description || "",
-
-            date: t.date || todayStr,
-
-            courseId: plan.courseId,
-
-          });
-
+          aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, todayStr, idx));
         });
 
       });
@@ -1428,29 +1353,7 @@ function Dashboard() {
             const nearTasks = plan.tasks.filter((t: any) => (t.date || t.scheduledDate || t.scheduled_date) === nearestFutureDate);
 
             nearTasks.forEach((t: any, idx: number) => {
-
-              const taskId = String(t.id || `${plan.courseName}-${nearestFutureDate}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-              aggregatedTasks.push({
-
-                id: taskId,
-
-                label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-                course: plan.courseName,
-
-                min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-                tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-                description: t.description || "",
-
-                date: t.date || nearestFutureDate,
-
-                courseId: plan.courseId,
-
-              });
-
+              aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, nearestFutureDate!, idx));
             });
 
           });
@@ -1464,29 +1367,7 @@ function Dashboard() {
           allPlans.forEach((plan) => {
 
             plan.tasks.slice(0, 3).forEach((t: any, idx: number) => {
-
-              const taskId = String(t.id || `${plan.courseName}-${todayStr}-${t.topic_ref || t.topicRef || t.topic_title || t.title || idx}`);
-
-              aggregatedTasks.push({
-
-                id: taskId,
-
-                label: t.title || t.name || t.topic_title || t.topicTitle || t.chapter_title || t.chapterTitle || "Study Task",
-
-                course: plan.courseName,
-
-                min: t.estimated_minutes || t.estimatedMinutes || t.durationMinutes || t.minutes || t.min || 45,
-
-                tag: t.is_review || t.task_type === "REVIEW" || t.taskType === "REVIEW" ? "Review" : "Core Topic",
-
-                description: t.description || "",
-
-                date: t.date || todayStr,
-
-                courseId: plan.courseId,
-
-              });
-
+              aggregatedTasks.push(mapPlanTaskToChecklistItem(t, plan, todayStr, idx));
             });
 
           });
@@ -1503,35 +1384,34 @@ function Dashboard() {
 
 
 
-      // Compute progress
-
+      // Compute progress using reconciled server state
       if (aggregatedTasks.length > 0) {
-
-        const completedCount = aggregatedTasks.filter((t) => savedDone.includes(t.id)).length;
-
+        const targetDayKey = aggregatedTasks[0]?.date || todayStr;
+        const reconciledDone = loadedDoneMap[targetDayKey] || loadedDoneMap[todayStr] || [];
+        const completedCount = aggregatedTasks.filter((t) => reconciledDone.includes(t.id)).length;
         setProgress(Math.round((completedCount / aggregatedTasks.length) * 100));
-
       } else {
-
         setProgress(0);
-
       }
-
     };
-
-
 
     loadDashboardData();
 
+    const handleChecklistSync = (e: any) => {
+      if (!isMounted || !e?.detail?.date || !Array.isArray(e.detail.list)) return;
+      setDoneMap((prev) => ({ ...prev, [e.detail.date]: e.detail.list }));
+      if (e.detail.date === todayStr) {
+        setDone(e.detail.list);
+      }
+    };
+    window.addEventListener("sg-checklist-updated", handleChecklistSync);
 
-
-    return () => {
-
+  return () => {
       isMounted = false;
-
+      window.removeEventListener("sg-checklist-updated", handleChecklistSync);
     };
 
-  }, []);
+  }, [summaryQuery.data, isAuthenticated, user?.id]);
 
 
 
@@ -1570,6 +1450,8 @@ function Dashboard() {
           date: targetDateStr,
 
           courseId: plan.courseId,
+
+          topicRef: t.topic_ref || t.topicRef ? String(t.topic_ref || t.topicRef) : undefined,
 
         });
 
@@ -1645,20 +1527,14 @@ function Dashboard() {
 
 
 
-  const toggleTask = (taskId: string, targetDateStr?: string) => {
-
+  const toggleTask = async (taskId: string, targetDateStr?: string) => {
     const prefix = getUserStoragePrefix();
-
     const dateToUse = targetDateStr || selectedDateStr;
-
     const doneKey = `sg-${prefix}-checklist-done-${dateToUse}`;
 
-
-
     const currentList = doneMap[dateToUse] || (dateToUse === todayStr ? done : []);
-
     const isDone = currentList.includes(taskId);
-
+    const nextCompleted = !isDone;
     const nextList = isDone ? currentList.filter((id) => id !== taskId) : [...currentList, taskId];
 
     // Genie reactions on task completion
@@ -1687,39 +1563,105 @@ function Dashboard() {
       }
     }
 
-
-
     setDoneMap((prev) => ({
-
       ...prev,
-
       [dateToUse]: nextList,
-
     }));
 
-
-
     if (dateToUse === todayStr) {
-
       setDone(nextList);
-
     }
 
+    const matchedTask =
+      tasks.find((t) => t.id === taskId) ||
+      getTasksForDate(dateToUse).find((t) => t.id === taskId);
+    const cid = matchedTask?.courseId;
 
+    // Synchronize discoveredPlans & cached plan in localStorage
+    setDiscoveredPlans((prev) =>
+      prev.map((plan) => ({
+        ...plan,
+        tasks: (plan.tasks || []).map((t: any) =>
+          String(t.id) === taskId
+            ? { ...t, is_completed: nextCompleted, isCompleted: nextCompleted }
+            : t
+        ),
+      }))
+    );
 
     try {
-
       localStorage.setItem(doneKey, JSON.stringify(nextList));
-
       if (dateToUse === todayStr) {
-
         localStorage.setItem(`sg-${prefix}-checklist-done`, JSON.stringify(nextList));
+      }
+      if (cid) {
+        const planKey = `sg-${prefix}-plan-${cid}`;
+        const rawPlan = localStorage.getItem(planKey);
+        if (rawPlan) {
+          try {
+            const parsedPlan = JSON.parse(rawPlan);
+            if (Array.isArray(parsedPlan?.tasks)) {
+              parsedPlan.tasks = parsedPlan.tasks.map((t: any) =>
+                String(t.id) === taskId
+                  ? { ...t, is_completed: nextCompleted, isCompleted: nextCompleted }
+                  : t
+              );
+              localStorage.setItem(planKey, JSON.stringify(parsedPlan));
+            }
+          } catch {}
+        }
+      }
       window.dispatchEvent(new CustomEvent("sg-checklist-updated", { detail: { date: dateToUse, list: nextList } }));
 
+      // Sync topic completion with Review Mode / chapter progress
+      if (nextCompleted && cid && matchedTask?.topicRef) {
+        const readingKey = `sg-${prefix}-reading-done-${cid}`;
+        let doneTopics: string[] = [];
+        try {
+          doneTopics = JSON.parse(localStorage.getItem(readingKey) || "[]");
+        } catch {}
+        if (!doneTopics.includes(matchedTask.topicRef)) {
+          localStorage.setItem(readingKey, JSON.stringify([...doneTopics, matchedTask.topicRef]));
+        }
       }
-
     } catch {}
 
+    // Persist to server if this task has a numeric database ID and real courseId
+    const isRealCourse =
+      cid && !String(cid).startsWith("c-") && !String(cid).startsWith("course-");
+
+    if (/^\d+$/.test(taskId) && isRealCourse) {
+      try {
+        const res = await browseService.togglePlanTaskCompletion(cid, taskId, nextCompleted);
+        void queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
+        if (res.xpGranted) {
+          await refreshGamification();
+          toast.success("+15 XP! Task marked as completed 🎉");
+        }
+      } catch (err: any) {
+        // Revert optimistic update on failure
+        setDoneMap((prev) => ({ ...prev, [dateToUse]: currentList }));
+        if (dateToUse === todayStr) setDone(currentList);
+        toast.error(err?.message || "Could not update task completion on server.");
+      }
+      return;
+    }
+
+    // Offline/guest anti-double-XP tracking
+    if (nextCompleted) {
+      const xpKey = `sg-${prefix}-xp-awarded`;
+      let awardedIds: string[] = [];
+      try {
+        awardedIds = JSON.parse(localStorage.getItem(xpKey) || "[]");
+      } catch {}
+      if (!awardedIds.includes(taskId)) {
+        try {
+          localStorage.setItem(xpKey, JSON.stringify([...awardedIds, taskId]));
+        } catch {}
+        addPoints(15);
+        toast.success("+15 XP! Task marked as completed 🎉");
+      }
+    }
   };
 
 
@@ -1758,1576 +1700,541 @@ function Dashboard() {
 
   const displayProgress = selectedDayInfo.today ? todayStats.percent : selectedDayStats.percent;
 
-
-
   const pose: GeniePose = displayProgress < 34 ? "low" : displayProgress < 67 ? "mid" : "high";
 
-  const line =
+  const hasAnyCourseOrExam = enrolledCount > 0 || exams.length > 0;
 
-    displayProgress === 0
-
-      ? "Welcome! Add your courses or exams to start your learning journey."
-
+  const line = !hasAnyCourseOrExam
+    ? "Add your courses or exams to start your learning journey."
+    : displayProgress === 0
+      ? "Ready to tackle today's study goals? Let's get started!"
       : {
-
           low: "Let's get going — one step at a time!",
-
           mid: "Nice pace! Keep that streak alive.",
-
           high: "Incredible! Your wish is almost granted.",
-
         }[pose];
-
-
 
   const firstName = user?.fullName ? user.fullName.split(" ")[0] : "Scholar";
 
-  const upcomingExams = exams.filter((ex) => daysUntil(ex.date) >= 0);
-
-  const activeExam = upcomingExams.length > 0 ? upcomingExams[Math.min(currentExamIndex, upcomingExams.length - 1)] : null;
-
   const todayDateStr = new Date().toLocaleDateString(undefined, {
-
     weekday: "short",
-
     month: "short",
-
     day: "numeric",
-
   });
 
+  const resolveCourseDisplayName = (rawName?: string, courseId?: string | number): string => {
+    if (courseId !== undefined && courseId !== null) {
+      const byId = enrolledCourses.find((c) => String(c.id) === String(courseId));
+      if (byId?.name) return byId.name;
+    }
+    const trimmed = (rawName || "").trim();
+    if (!trimmed) return "Course";
+    const byNameOrCode = enrolledCourses.find(
+      (c) =>
+        c.name.toLowerCase().trim() === trimmed.toLowerCase() ||
+        (c.code && c.code.toLowerCase().trim() === trimmed.toLowerCase())
+    );
+    if (byNameOrCode?.name) return byNameOrCode.name;
+    const codeMatch = trimmed.match(/^C-(\d+)$/i);
+    if (codeMatch) {
+      const byNumericId = enrolledCourses.find((c) => String(c.id) === codeMatch[1]);
+      if (byNumericId?.name) return byNumericId.name;
+      return "Course";
+    }
+    return trimmed;
+  };
 
+  const formatMinutes = (mins: number): string => {
+    if (mins <= 0) return "0m";
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+  };
+
+  const activeTaskCourses = Array.from(
+    new Set(
+      activeChecklistTasks
+        .map((t) => resolveCourseDisplayName(t.course, t.courseId))
+        .filter(Boolean)
+    )
+  );
+
+  const openTaskInReviewMode = (task: TaskItem) => {
+    const matchedCourse = enrolledCourses.find(
+      (c) =>
+        (task.courseId && String(c.id) === String(task.courseId)) ||
+        c.name.toLowerCase().trim() === task.course.toLowerCase().trim()
+    );
+    const cid = matchedCourse?.id || task.courseId || task.course;
+    if (matchedCourse) {
+      saveActiveCourse(matchedCourse);
+    }
+    if (
+      task.taskType === "CHEAT_SHEET_REVIEW" ||
+      task.label.toLowerCase().trim() === "review cheat sheets"
+    ) {
+      try {
+        sessionStorage.setItem(
+          "sg-open-course-tab",
+          JSON.stringify({ courseId: String(cid), tab: "cheatsheets" })
+        );
+      } catch {}
+      nav({ to: "/courses" });
+      return;
+    }
+    const chaps = matchedCourse?.topics ? groupTopicsIntoChapters(matchedCourse.topics, matchedCourse.name) : [];
+    const targetChap = chaps.find((ch) =>
+      ch.topics.some(
+        (tp) =>
+          (task.topicRef && String(tp.id) === String(task.topicRef)) ||
+          tp.name.toLowerCase().trim() === task.label.toLowerCase().trim()
+      )
+    );
+    const chapterNum = targetChap?.chapterNumber || 1;
+    nav({
+      to: "/courses/$courseId/chapters/$chapterId",
+      params: { courseId: String(cid), chapterId: String(chapterNum) },
+      search: { topicId: task.topicRef || task.label },
+    } as any);
+  };
+
+  const [showAllTasks, setShowAllTasks] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
+
+  const todayTasks = getTasksForDate(todayStr);
+  const todayDoneList = doneMap[todayStr] ?? done;
+  const nextUpTask = todayTasks.find((t) => !todayDoneList.includes(t.id)) ?? null;
+
+  const nearestUpcomingExam = exams
+    .filter((e) => e.date && daysUntil(e.date) >= 0)
+    .sort((a, b) => daysUntil(a.date) - daysUntil(b.date))[0];
+  const nearestExamDays = nearestUpcomingExam ? daysUntil(nearestUpcomingExam.date) : null;
+
+  const contextualGenieLine =
+    nearestExamDays === 0 && nearestUpcomingExam
+      ? `${resolveCourseDisplayName(nearestUpcomingExam.course)} exam is today — stay focused!`
+      : nearestExamDays === 1 && nearestUpcomingExam
+        ? `${resolveCourseDisplayName(nearestUpcomingExam.course)} exam is tomorrow.`
+        : todayStats.total > 0 && todayStats.completed === todayStats.total
+          ? "All of today's tasks are complete!"
+          : todayStats.total > 0
+            ? `${todayStats.total - todayStats.completed} ${todayStats.total - todayStats.completed === 1 ? "task" : "tasks"} left today.`
+            : line;
+
+  const unfinishedTasks = activeChecklistTasks.filter((t) => !activeChecklistDone.includes(t.id));
+  const completedTasks = activeChecklistTasks.filter((t) => activeChecklistDone.includes(t.id));
+  const visibleUnfinishedTasks = showAllTasks ? unfinishedTasks : unfinishedTasks.slice(0, 3);
 
   return (
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-12 pb-24 sm:pb-12">
+      <PostExamCheckinCard />
 
-    <div className="w-full max-w-full min-w-0 overflow-x-hidden grid gap-4 sm:gap-6 lg:grid-cols-3">
-
-      {upcomingExams.length > 0 && activeExam ? (
-
-        <div className="lg:col-span-3 min-w-0 max-w-full flex flex-col gap-3">
-
-          {/* Header controls for scrolling between exams and adding more */}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-
-            <div className="flex items-center gap-2">
-
-              <span className="text-xs font-bold tracking-wider text-primary uppercase">
-
-                Upcoming Exams
-
-              </span>
-
-              <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-bold text-primary">
-
-                {upcomingExams.length} {upcomingExams.length === 1 ? "exam" : "exams"}
-
-              </span>
-
+      {/* 1. Merged Welcome + Next Up Card */}
+      <Card className="lg:col-span-12 min-w-0 max-w-full p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+            <Genie pose={pose} className="h-14 w-14 sm:h-16 sm:w-16 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                {todayDateStr}
+              </div>
+              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight truncate">
+                Welcome back, {firstName}
+              </h1>
+              <p className="mt-0.5 text-xs sm:text-sm text-muted-foreground line-clamp-1">
+                {contextualGenieLine}
+              </p>
             </div>
+          </div>
 
-
-
-            <div className="flex items-center gap-2">
-
-              {upcomingExams.length > 1 && (
-
-                <div className="flex items-center gap-1.5 rounded-xl border bg-card p-1 shadow-soft">
-
-                  <Button
-
-                    variant="ghost"
-
-                    size="sm"
-
-                    className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
-
-                    onClick={() =>
-
-                      setCurrentExamIndex((prev) => (prev > 0 ? prev - 1 : upcomingExams.length - 1))
-
-                    }
-
-                    title="Previous exam"
-
-                  >
-
-                    <ChevronLeft className="h-4 w-4" />
-
-                  </Button>
-
-                  <span className="text-xs font-semibold px-1 min-w-[3.5rem] text-center">
-
-                    {Math.min(currentExamIndex, upcomingExams.length - 1) + 1} of {upcomingExams.length}
-
-                  </span>
-
-                  <Button
-
-                    variant="ghost"
-
-                    size="sm"
-
-                    className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-foreground"
-
-                    onClick={() =>
-
-                      setCurrentExamIndex((prev) => (prev < upcomingExams.length - 1 ? prev + 1 : 0))
-
-                    }
-
-                    title="Next exam"
-
-                  >
-
-                    <ChevronRight className="h-4 w-4" />
-
-                  </Button>
-
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-border/70 bg-muted/35 px-3 py-2">
+              <ProgressRing value={todayStats.percent} size={38} stroke={4}>
+                <span className="text-[10px] font-bold tabular-nums">{todayStats.percent}%</span>
+              </ProgressRing>
+              <div className="text-xs">
+                <div className="font-bold text-foreground tabular-nums">
+                  {todayStats.completed}/{todayStats.total} tasks
                 </div>
-
-              )}
-
-
-
-              <Button variant="outline" size="sm" asChild className="gap-1.5 h-8 rounded-xl">
-
-                <Link to="/exam-checkin">
-
-                  <Plus className="h-3.5 w-3.5" /> Add Exam
-
-                </Link>
-
-              </Button>
-
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {formatMinutes(todayStats.completedMinutes)} / {formatMinutes(todayStats.totalMinutes)}
+                </div>
+              </div>
             </div>
 
+            {nextUpTask ? (
+              <div
+                data-testid="next-up-card"
+                className="flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-3.5 py-2"
+              >
+                <div className="min-w-0 max-w-[200px]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                    Next up
+                  </div>
+                  <div className="truncate text-xs font-bold text-foreground">
+                    {nextUpTask.label}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                    {nextUpTask.min}m
+                  </div>
+                </div>
+                <Button variant="magic" size="sm" asChild className="shrink-0 gap-1.5 rounded-xl font-bold">
+                  <Link to="/pomodoro">
+                    <Play className="h-3.5 w-3.5" /> Start
+                  </Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-border/70 bg-muted/35 px-3 py-2 text-xs font-semibold text-muted-foreground">
+                <Check className="h-4 w-4 text-emerald-500" />
+                <span>{todayStats.total > 0 ? "All caught up for today" : "No tasks scheduled today"}</span>
+              </div>
+            )}
           </div>
-
-
-
-          {/* Quick horizontal scrollable exam selector tabs */}
-
-          {upcomingExams.length > 1 && (
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none w-full max-w-full min-w-0">
-
-              {upcomingExams.map((ex, idx) => {
-
-                const rawDays = daysUntil(ex.date);
-
-                const isToday = rawDays === 0;
-
-                const days = Math.abs(rawDays);
-
-                const active = idx === Math.min(currentExamIndex, upcomingExams.length - 1);
-
-                return (
-
-                  <button
-
-                    key={ex.id || idx}
-
-                    type="button"
-
-                    onClick={() => setCurrentExamIndex(idx)}
-
-                    className={cn(
-
-                      "flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition",
-
-                      active
-
-                        ? "border-primary bg-primary text-primary-foreground shadow-soft"
-
-                        : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-
-                    )}
-
-                  >
-
-                    <span className="font-bold">{ex.course}</span>
-
-                    <span className="opacity-80">({ex.type})</span>
-
-                    <span
-
-                      className={cn(
-
-                        "rounded-md px-1.5 py-0.5 text-[10px] font-bold",
-
-                        active
-
-                          ? "bg-primary-foreground/20 text-primary-foreground"
-
-                          : "bg-muted text-muted-foreground"
-
-                      )}
-
-                    >
-
-                      {days > 0 ? (
-                        <><CountingNumber number={days} fromNumber={0} className="tabular-nums" />d</>
-                      ) : isToday ? (
-                        "Today"
-                      ) : (
-                        `${days}d ago`
-                      )}
-
-                    </span>
-
-                  </button>
-
-                );
-
-              })}
-
-            </div>
-
-          )}
-
-
-
-          <ExamHub
-
-            key={activeExam.id || activeExam.course}
-
-            exam={activeExam}
-
-            onRemove={async () => {
-
-              const fresh = await fetchAndSyncExams();
-
-              setExams(fresh);
-
-              setCurrentExamIndex(0);
-
-            }}
-
-          />
-
         </div>
-
-      ) : (
-
-        <Card className="lg:col-span-3 border-dashed bg-card/60 p-6">
-
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-
-            <div className="flex items-center gap-3">
-
-              <div className="rounded-xl bg-primary/10 p-3 text-primary">
-
-                <Calendar className="h-6 w-6" />
-
-              </div>
-
-              <div>
-
-                <h3 className="font-display text-lg font-bold">No upcoming exams scheduled</h3>
-
-                <p className="text-xs text-muted-foreground">
-
-                  Add your exam dates to get automated day-by-day countdowns, study plans, and spaced review kits.
-
-                </p>
-
-              </div>
-
-            </div>
-
-            <Button variant="magic" size="sm" asChild className="gap-1.5 rounded-xl shrink-0">
-
-              <Link to="/exam-checkin">
-
-                <Plus className="h-4 w-4" /> Add Exam Date
-
-              </Link>
-
-            </Button>
-
-          </div>
-
-        </Card>
-
-      )}
-
-
+      </Card>
 
       {!hasMaterials && (
-
-        <Card className="lg:col-span-3 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent p-5 shadow-soft">
-
+        <Card className="lg:col-span-12 border-amber-500/40 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent p-5 shadow-soft">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-
             <div className="flex items-start sm:items-center gap-3.5">
-
               <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
-
                 <AlertTriangle className="h-6 w-6" />
-
               </div>
-
               <div>
-
                 <div className="flex items-center gap-2">
-
                   <h3 className="font-display text-base font-bold text-foreground">
-
                     Action Required: Upload Course Material
-
                   </h3>
-
                   <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
-
                     Notice
-
                   </span>
-
                 </div>
-
                 <p className="mt-1 text-xs text-muted-foreground leading-relaxed max-w-2xl">
-
                   Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are currently locked. Upload your course syllabus, lecture slides, or PDF notes to activate them.
-
                 </p>
-
               </div>
-
             </div>
-
             <Button variant="magic" size="default" asChild className="shrink-0 gap-2 font-bold shadow-soft">
-
               <Link to="/courses">
-
                 <Upload className="h-4 w-4" /> Upload Material
-
               </Link>
-
             </Button>
-
           </div>
-
         </Card>
-
       )}
 
-
-
-      <Card className="lg:col-span-2 min-w-0 max-w-full">
-
-        <div className="flex flex-col sm:flex-row items-start justify-between gap-4 min-w-0 max-w-full">
-
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
-
-            <Genie pose={pose} className="h-16 w-16 sm:h-20 sm:w-20 shrink-0" />
-
-            <div className="min-w-0 flex-1">
-
-              <div className="text-xs font-bold uppercase tracking-wider text-primary">
-
-                {todayDateStr}
-
-              </div>
-
-              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight truncate">
-
-                Welcome back, {firstName}
-
-              </h1>
-
-              <p className="mt-1 text-xs sm:text-sm text-muted-foreground line-clamp-2">{line}</p>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-
-                <span className="text-xs font-semibold text-muted-foreground">Current Progress:</span>
-
-                <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary border border-primary/20">
-
-                  {displayProgress}% Complete
-
-                </span>
-
-                {courseName && (
-
-                  <span className="text-xs text-muted-foreground truncate max-w-[150px]">
-
-                    • {courseName}
-
-                  </span>
-
-                )}
-
-              </div>
-
-            </div>
-
-          </div>
-
-          <div className="flex items-center gap-4 shrink-0">
-
-            <ProgressRing value={displayProgress} size={84} stroke={8}>
-
-              <div className="flex flex-col items-center justify-center leading-none">
-
-                <span className="font-display text-base font-bold text-foreground">{displayProgress}%</span>
-
-                <span className="text-[8px] font-bold text-muted-foreground uppercase tracking-tight">Today</span>
-
-              </div>
-
-            </ProgressRing>
-
-          </div>
-
-        </div>
-
-      </Card>
-
-
-
-      <Card className="flex flex-col items-center justify-between p-5 text-center">
-
-        <div className="flex w-full items-center justify-between text-xs">
-
-          <span className="font-bold uppercase tracking-wider text-muted-foreground">
-
-            {selectedDayInfo.today ? "Daily Progress" : `${selectedDayInfo.d} Progress`}
-
-          </span>
-
-          <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary border border-primary/20">
-
-            {displayProgress}%
-
-          </span>
-
-        </div>
-
-
-
-        <div className="my-2 flex flex-col items-center justify-center">
-
-          <ProgressRing value={displayProgress} size={130} stroke={10}>
-
-            <div className="flex flex-col items-center justify-center">
-
-              <span className="font-display text-3xl font-bold tracking-tight text-foreground">
-
-                {displayProgress}%
-
+      {/* 2. Left Column (~65%): My Study Plan */}
+      <Card className="lg:col-span-8 min-w-0 max-w-full">
+        {/* Card Header */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-xl font-semibold">My Study Plan</h2>
+              <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-bold border border-primary/20">
+                {selectedDayInfo.today ? "Today" : selectedDayInfo.formattedLabel}
               </span>
-
-              <span className="text-[11px] font-semibold text-muted-foreground truncate max-w-[110px] mt-0.5">
-
-                {courseName || "Daily Goal"}
-
-              </span>
-
             </div>
-
-          </ProgressRing>
-
-          <p className="mt-2 text-xs font-medium text-muted-foreground">
-
-            {displayProgress === 100 && selectedDayStats.total > 0
-
-              ? "🎉 Daily goals achieved!"
-
-              : displayProgress > 0
-
-                ? `${selectedDayStats.completed} of ${selectedDayStats.total} tasks completed`
-
-                : "No tasks completed yet"}
-
-          </p>
-
-        </div>
-
-
-
-        <div className="flex w-full items-center justify-between border-t pt-2.5 text-xs">
-
-          <div className="flex items-center gap-1 font-semibold text-foreground">
-
-            <span>🔥</span>
-
-            <span><CountingNumber number={streak || (user as any)?.streakCount || 1} fromNumber={0} className="tabular-nums" />d streak</span>
-
-          </div>
-
-          <div className="flex items-center gap-1 font-display font-semibold text-gold">
-
-            <span>⭐</span>
-
-            <span><CountingNumber number={points || (user as any)?.geniePoints || 0} fromNumber={0} className="tabular-nums" /> pts</span>
-
-          </div>
-
-        </div>
-
-      </Card>
-
-
-
-      <Card className="lg:col-span-2">
-
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-
-          <div>
-
-            <div className="flex items-center gap-2">
-
-              <h2 className="text-xl font-semibold">
-
-                {selectedDayInfo.today ? "Today's Checklist" : `${selectedDayInfo.formattedLabel} Checklist`}
-
-              </h2>
-
-              {selectedDayInfo.today && checklistDateLabel !== "Today" && (
-
-                <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
-
-                  Scheduled for {checklistDateLabel}
-
-                </span>
-
-              )}
-
-              {!selectedDayInfo.today && (
-
-                <span className="rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-bold border border-primary/20">
-
-                  {selectedDayInfo.d} Schedule
-
-                </span>
-
-              )}
-
-            </div>
-
-            <p className="text-xs text-muted-foreground">
-
+            <p className="mt-0.5 text-xs text-muted-foreground truncate">
               {!hasMaterials
-
                 ? "Upload your course material to generate your daily plan, flashcards, and quizzes."
-
-                : hasPlans && activeChecklistTasks.length > 0
-
-                  ? `Active courses: ${courseName}`
-
+                : activeTaskCourses.length > 0
+                  ? `Active courses: ${activeTaskCourses.join(", ")}`
                   : "Personalized tasks appear here once you generate a study plan."}
-
             </p>
-
           </div>
 
-          <div className="flex items-center gap-2">
-
+          <div className="flex flex-wrap items-center gap-2">
             {!selectedDayInfo.today && (
-
               <Button
-
                 variant="outline"
-
                 size="sm"
-
                 onClick={() => setSelectedDateStr(todayStr)}
-
-                className="gap-1 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10"
-
+                className="gap-1 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10 rounded-xl"
               >
-
                 Today ↩
-
               </Button>
-
             )}
-
-            <Button
-
-              variant="outline"
-
-              size="sm"
-
-              onClick={() => setOpen(true)}
-
-              className="gap-1 text-xs font-semibold"
-
-            >
-
-              <Pencil className="h-3.5 w-3.5" /> Adjust
-
-            </Button>
-
             {hasPlans && hasMaterials && (
-
-              <Button size="sm" variant="secondary" asChild className="text-xs font-semibold">
-
+              <Button size="sm" variant="secondary" asChild className="text-xs font-semibold rounded-xl">
                 <Link to="/plan">View Full Plan</Link>
-
               </Button>
-
             )}
-
-          </div>
-
-        </div>
-
-
-
-        {!hasMaterials ? (
-
-          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 py-12 px-6 text-center">
-
-            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
-
-              <UploadCloud className="h-7 w-7" />
-
-            </div>
-
-            <h3 className="font-display text-lg font-bold text-foreground">
-
-              {courseName && courseName !== "No active course"
-
-                ? `Course Material Not Uploaded for ${courseName}`
-
-                : "Course Material Not Uploaded Yet"}
-
-            </h3>
-
-            <p className="mt-2 max-w-md text-xs text-muted-foreground leading-relaxed">
-
-              Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are locked until you upload the course material. Upload your syllabus or lecture slides to automatically extract chapters and activate your study workflow.
-
-            </p>
-
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-
-              <Button variant="magic" size="default" asChild className="gap-2 font-bold shadow-soft">
-
-                <Link to="/courses">
-
-                  <Upload className="h-4 w-4" />
-
-                  Upload Course Material
-
+            {selectedDayInfo.today && hasPlans && hasMaterials && activeChecklistTasks.length > 0 && (
+              <Button variant="magic" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                <Link to="/pomodoro">
+                  <Timer className="mr-1.5 h-3.5 w-3.5" /> Start Focus Session
                 </Link>
-
               </Button>
-
-            </div>
-
-          </div>
-
-        ) : activeChecklistTasks.length > 0 ? (
-
-          <div className="space-y-2">
-
-            {activeChecklistTasks.map((task) => {
-
-              const isDone = activeChecklistDone.includes(task.id);
-
-              return (
-
-                <div
-
-                  key={task.id}
-
-                  onClick={() => toggleTask(task.id, selectedDateStr)}
-
-                  className={cn(
-
-                    "group flex cursor-pointer items-start justify-between rounded-xl border p-3.5 transition",
-
-                    isDone
-
-                      ? "border-transparent bg-muted/40 text-muted-foreground opacity-60"
-
-                      : "border-border/60 bg-card hover:border-primary/50 hover:shadow-soft"
-
-                  )}
-
-                >
-
-                  <div className="flex items-start gap-3">
-
-                    <button
-
-                      type="button"
-
-                      aria-label="Toggle task"
-
-                      className={cn(
-
-                        "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
-
-                        isDone
-
-                          ? "border-emerald-500 bg-emerald-500 text-white"
-
-                          : "border-muted-foreground/30 hover:border-primary"
-
-                      )}
-
-                    >
-
-                      {isDone && <Check className="h-3.5 w-3.5" />}
-
-                    </button>
-
-                    <div>
-
-                      <div className={cn("text-sm font-semibold", isDone && "line-through")}>
-
-                        {task.label}
-
-                      </div>
-
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-
-                        <span className="font-medium text-foreground/80">{task.course}</span>
-
-                        <span>•</span>
-
-                        <span className="flex items-center gap-1">
-
-                          <Clock className="h-3 w-3" />
-
-                          {task.min}m
-
-                        </span>
-
-                        {task.description && (
-
-                          <>
-
-                            <span>•</span>
-
-                            <span className="line-clamp-1 max-w-[200px]">{task.description}</span>
-
-                          </>
-
-                        )}
-
-                      </div>
-
-                    </div>
-
-                  </div>
-
-                  <div className="flex items-center gap-2">
-
-                    <span className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">
-
-                      {task.tag}
-
-                    </span>
-
-                    <Button
-
-                      variant="ghost"
-
-                      size="sm"
-
-                      asChild
-
-                      className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition"
-
-                      onClick={(e) => e.stopPropagation()}
-
-                    >
-
-                      <Link to="/pomodoro">
-
-                        <Play className="h-4 w-4 text-primary" />
-
-                      </Link>
-
-                    </Button>
-
-                  </div>
-
-                </div>
-
-              );
-
-            })}
-
-          </div>
-
-        ) : (
-
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed py-12 text-center text-muted-foreground">
-
-            <BookOpen className="mb-2 h-8 w-8 text-muted-foreground/50" />
-
-            <div className="text-sm font-semibold text-foreground">
-
-              {selectedDayInfo.today ? "No tasks scheduled for today" : `No tasks scheduled for ${selectedDayInfo.formattedLabel}`}
-
-            </div>
-
-            <p className="mt-1 max-w-xs text-xs">
-
-              {enrolledCount === 0
-
-                ? "Add a college course to upload syllabus and generate your personalized daily plan."
-
-                : selectedDayInfo.isPast
-
-                  ? "This was a rest day with no active study tasks recorded."
-
-                  : "Enjoy your rest day or jump into active recall with your flashcards and quizzes."}
-
-            </p>
-
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-
-              {enrolledCount === 0 ? (
-
-                <Button
-
-                  variant="magic"
-
-                  size="sm"
-
-                  asChild
-
-                  className="gap-1.5 rounded-xl font-semibold"
-
-                >
-
-                  <Link to="/courses">
-
-                    Add First Course
-
-                    <ArrowRight className="h-3.5 w-3.5" />
-
-                  </Link>
-
-                </Button>
-
-              ) : (
-
-                <>
-
-                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold">
-
-                    <Link to="/flashcards">⚡ Review Flashcards</Link>
-
-                  </Button>
-
-                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold">
-
-                    <Link to="/quiz">🎯 Practice Quiz</Link>
-
-                  </Button>
-
-                  {!selectedDayInfo.today && (
-
-                    <Button
-
-                      variant="ghost"
-
-                      size="sm"
-
-                      onClick={() => setSelectedDateStr(todayStr)}
-
-                      className="text-xs font-semibold text-primary"
-
-                    >
-
-                      Jump to Today
-
-                    </Button>
-
-                  )}
-
-                </>
-
-              )}
-
-            </div>
-
-          </div>
-
-        )}
-
-
-
-        {hasPlans && hasMaterials && activeChecklistTasks.length > 0 && (
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-
-            <span className="text-xs text-muted-foreground">
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-foreground">
-                  ⏱️ Study Time: {activeChecklistTasks.filter(t => activeChecklistDone.includes(t.id)).reduce((acc, t) => acc + t.min, 0)}m / {activeChecklistTasks.reduce((acc, t) => acc + t.min, 0)}m
-                </span>
-                <span className="text-muted-foreground font-medium">
-                  ({activeChecklistTasks.reduce((acc, t) => acc + t.min, 0) > 0 ? Math.round((activeChecklistTasks.filter(t => activeChecklistDone.includes(t.id)).reduce((acc, t) => acc + t.min, 0) / activeChecklistTasks.reduce((acc, t) => acc + t.min, 0)) * 100) : 0}% done)
-                </span>
-              </div>
-
-            </span>
-
-            <Button variant="magic" size="sm" asChild>
-
-              <Link to="/pomodoro">
-
-                <Timer className="mr-1.5 h-3.5 w-3.5" /> Start Focus Session
-
-              </Link>
-
-            </Button>
-
-          </div>
-
-        )}
-
-      </Card>
-
-
-
-      <Card className="flex flex-col justify-between">
-
-        <div>
-
-          <div className="flex items-center justify-between mb-3">
-
-            <div>
-
-              <h2 className="text-xl font-semibold">This week</h2>
-
-              <p className="text-xs text-muted-foreground mt-0.5">Click any day to view your progress</p>
-
-            </div>
-
-            {selectedDateStr !== todayStr && (
-
-              <Button
-
-                variant="ghost"
-
-                size="sm"
-
-                onClick={() => setSelectedDateStr(todayStr)}
-
-                className="h-7 px-2 text-xs font-semibold text-primary hover:bg-primary/10 gap-1"
-
-                title="Return to today"
-
-              >
-
-                Today ↩
-
-              </Button>
-
             )}
-
           </div>
-
-
-
-          {/* 7 Days Interactive Strip */}
-
-          <div className="grid grid-cols-7 gap-1 sm:gap-1.5 min-w-0 max-w-full">
-
-            {week.map((w) => {
-
-              const isSelected = w.dateStr === selectedDateStr;
-
-              const stats = getDayStats(w.dateStr, w.isPast);
-
-              const isDone = stats.total > 0 && stats.completed === stats.total;
-
-              const hasProgress = stats.completed > 0 && stats.completed < stats.total;
-
-
-
-              return (
-
-                <button
-
-                  key={w.dateStr}
-
-                  type="button"
-
-                  onClick={() => setSelectedDateStr(w.dateStr)}
-
-                  className={cn(
-
-                    "group relative flex flex-col items-center gap-1 rounded-xl py-2 px-1 transition-all cursor-pointer border text-center select-none",
-
-                    isSelected
-
-                      ? "border-primary bg-primary/15 text-primary shadow-soft ring-2 ring-primary/40 font-bold scale-[1.03] z-10"
-
-                      : w.today
-
-                        ? "border-primary/40 bg-gradient-magic text-primary-foreground shadow-glow font-semibold"
-
-                        : "border-transparent bg-muted/60 text-muted-foreground hover:bg-accent hover:text-foreground hover:border-border"
-
-                  )}
-
-                  title={`${w.formattedLabel}: ${stats.completed}/${stats.total} tasks completed`}
-
-                >
-
-                  <span className={cn("text-[10px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : w.today ? "opacity-90" : "opacity-60")}>
-
-                    {w.d}
-
-                  </span>
-
-                  <span className="font-display text-base font-bold leading-none">
-
-                    {w.n}
-
-                  </span>
-
-                  <div className="mt-0.5 flex items-center justify-center h-2">
-
-                    {isDone ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50" />
-
-                    ) : hasProgress ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shadow-sm shadow-amber-500/50" />
-
-                    ) : stats.total > 0 ? (
-
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary/40" />
-
-                    ) : (
-
-                      <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
-
-                    )}
-
-                  </div>
-
-                </button>
-
-              );
-
-            })}
-
-          </div>
-
-
-
-          {/* Selected Day Progress Details */}
-
-          <div className="mt-4 rounded-xl border border-border/70 bg-card p-3 shadow-sm">
-
-            <div className="flex items-center justify-between text-xs">
-
-              <span className="font-bold flex items-center gap-1.5 text-foreground">
-
-                <Calendar className="h-3.5 w-3.5 text-primary" />
-
-                {selectedDayInfo.formattedLabel}
-
-                {selectedDayInfo.today && (
-
-                  <span className="rounded-full bg-primary/10 text-primary px-1.5 py-0.2 text-[9px] font-bold uppercase">
-
-                    Today
-
-                  </span>
-
-                )}
-
-              </span>
-
-              <span className={cn("font-bold", selectedDayStats.percent === 100 && selectedDayStats.total > 0 ? "text-emerald-500" : "text-primary")}>
-
-                {selectedDayStats.percent}% complete
-
-              </span>
-
-            </div>
-
-
-
-            {/* Progress bar */}
-
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
-
-              <div
-
+        </div>
+
+        {/* Compact Week Strip */}
+        <div className="grid grid-cols-7 gap-1 sm:gap-1.5 min-w-0 max-w-full mb-4">
+          {week.map((w) => {
+            const isSelected = w.dateStr === selectedDateStr;
+            const stats = getDayStats(w.dateStr, w.isPast);
+            const ringValue = stats.total > 0 ? stats.percent : 0;
+
+            return (
+              <button
+                key={w.dateStr}
+                type="button"
+                onClick={() => setSelectedDateStr(w.dateStr)}
                 className={cn(
-
-                  "h-full rounded-full transition-all duration-500",
-
-                  selectedDayStats.percent === 100 && selectedDayStats.total > 0
-
-                    ? "bg-emerald-500 shadow-sm shadow-emerald-500/50"
-
-                    : "bg-gradient-magic"
-
+                  "group relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 px-1 transition-all cursor-pointer border text-center select-none",
+                  isSelected
+                    ? "border-primary bg-primary/15 text-primary shadow-soft ring-2 ring-primary/30 font-bold"
+                    : w.today
+                      ? "border-primary/40 bg-primary/5 text-foreground font-semibold hover:bg-primary/10"
+                      : "border-border/50 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground hover:border-border"
                 )}
-
-                style={{ width: `${selectedDayStats.percent}%` }}
-
-              />
-
-            </div>
-
-
-
-            <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs">
-
-              <div className="rounded-lg bg-accent/60 p-2">
-
-                <div className="font-display text-lg font-bold text-foreground">
-
-                  {selectedDayStats.completed} <span className="text-xs font-normal text-muted-foreground">/ {selectedDayStats.total}</span>
-
-                </div>
-
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">tasks completed</div>
-
-              </div>
-
-              <div className="rounded-lg bg-accent/60 p-2">
-
-                <div className="font-display text-lg font-bold text-foreground">
-
-                  {selectedDayStats.studiedHours}
-
-                </div>
-
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">
-
-                  {selectedDayInfo.today ? "studied today" : "study time"}
-
-                </div>
-
-              </div>
-
-            </div>
-
-
-
-            <p className="mt-2.5 text-[11px] text-muted-foreground text-center">
-
-              {selectedDayStats.total > 0
-
-                ? selectedDayStats.completed === selectedDayStats.total
-
-                  ? "🎉 All daily goals achieved! Fantastic job."
-
-                  : `${selectedDayStats.total - selectedDayStats.completed} tasks remaining for this day.`
-
-                : selectedDayInfo.isPast
-
-                  ? "Rest day • Past schedule"
-
-                  : "No tasks scheduled for this day • Rest or review flashcards ✨"}
-
-            </p>
-
-          </div>
-
+                title={`${w.formattedLabel}: ${stats.completed}/${stats.total} tasks completed`}
+              >
+                <span className={cn("text-[9px] font-bold uppercase tracking-wider", isSelected ? "text-primary" : "opacity-75")}>
+                  {w.d}
+                </span>
+                <ProgressRing value={ringValue} size={26} stroke={2.5}>
+                  <span className="font-display text-[10px] font-bold leading-none tabular-nums">
+                    {w.n}
+                  </span>
+                </ProgressRing>
+              </button>
+            );
+          })}
         </div>
 
-      </Card>
-
-
-
-      {/* SPACE DOWN THE DASHBOARD: CAMPUS EXAM CHALLENGES */}
-
-      <div className="lg:col-span-3 flex flex-col gap-4 mt-2 min-w-0 max-w-full">
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-
-          <div>
-
-            <div className="flex items-center gap-2">
-
-              <span className="flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary border border-primary/20">
-
-                <Flame className="h-3.5 w-3.5 text-primary" />
-
-                CAMPUS STUDY CHALLENGES
-
-              </span>
-
-              <span className="text-xs font-semibold text-muted-foreground">
-
-                Same College & Major
-
-              </span>
-
+        {/* Task List */}
+        {!hasMaterials ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-500/5 py-10 px-6 text-center">
+            <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-4 ring-amber-500/10">
+              <UploadCloud className="h-6 w-6" />
             </div>
-
-            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-foreground">
-
-              Classmate Exam Challenges
-
-            </h2>
-
-            <p className="mt-0.5 text-xs text-muted-foreground max-w-2xl">
-
-              Exams and course syllabi uploaded by peers in {campusInfo.col || "your college"}. Join a challenge to instantly adopt their syllabus, day-by-day plan, active-recall flashcards, and quizzes.
-
+            <h3 className="font-display text-base sm:text-lg font-bold text-foreground">
+              {courseName && courseName !== "No active course"
+                ? `Course Material Not Uploaded for ${courseName}`
+                : "Course Material Not Uploaded Yet"}
+            </h3>
+            <p className="mt-1.5 max-w-md text-xs text-muted-foreground leading-relaxed">
+              Your personalized <strong>Study Plan</strong>, active-recall <strong>Flashcards</strong>, and practice <strong>Quizzes</strong> are locked until you upload course material.
             </p>
-
+            <Button variant="magic" size="sm" asChild className="mt-4 gap-2 font-bold shadow-soft rounded-xl">
+              <Link to="/courses">
+                <Upload className="h-4 w-4" />
+                Upload Course Material
+              </Link>
+            </Button>
           </div>
-
-
-
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-
-            {campusInfo.uni && (
-
-              <span className="rounded-lg bg-muted px-2.5 py-1 font-medium text-foreground">
-
-                🏛️ {campusInfo.uni}
-
-              </span>
-
-            )}
-
-            {campusInfo.major && (
-
-              <span className="rounded-lg bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 font-bold">
-
-                🎓 {campusInfo.major}
-
-              </span>
-
-            )}
-
-          </div>
-
-        </div>
-
-
-
-        {loadingChallenges ? (
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-
-            {[1, 2, 3].map((i) => (
-
-              <div key={i} className="h-48 rounded-2xl border border-dashed bg-muted/20 animate-pulse" />
-
-            ))}
-
-          </div>
-
-        ) : challenges.length === 0 ? (
-
-          <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">
-
-            <GraduationCap className="mx-auto h-8 w-8 text-primary/60 mb-2" />
-
-            <p className="text-sm font-semibold">No challenges yet in your catalog.</p>
-
-            <p className="text-xs mt-1">Upload a syllabus or add an exam to spark the first study challenge for your peers!</p>
-
-          </div>
-
-        ) : (
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0 max-w-full">
-
-            {challenges.map((ch) => {
-
-              const rawDays = daysUntil(ch.examDate);
-
-              const isPast = rawDays < 0;
-
-              const isToday = rawDays === 0;
-
-              const days = Math.abs(rawDays);
-
-              const urgencyStatus = isPast ? "past" : rawDays < 15 ? "red" : rawDays <= 30 ? "orange" : "green";
-
-              const badgeColor =
-
-                urgencyStatus === "past"
-
-                  ? "bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30"
-
-                  : urgencyStatus === "red"
-
-                    ? "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30"
-
-                    : urgencyStatus === "orange"
-
-                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
-
-                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
-
-
-
+        ) : activeChecklistTasks.length > 0 ? (
+          <div className="space-y-2.5">
+            {visibleUnfinishedTasks.map((task) => {
+              const taskCourseName = resolveCourseDisplayName(task.course, task.courseId);
+              const isExpanded = Boolean(expandedTaskIds[task.id]);
               return (
-
-                <Card
-
-                  key={ch.courseName}
-
-                  className={cn(
-
-                    "group relative flex flex-col justify-between overflow-hidden p-5 transition hover:shadow-soft",
-
-                    ch.isJoined ? "border-emerald-500/30 bg-emerald-500/5" : "hover:border-primary/50"
-
-                  )}
-
+                <div
+                  key={task.id}
+                  data-testid="unfinished-task-row"
+                  className="rounded-xl border border-border/60 bg-card transition hover:border-primary/50 hover:shadow-2xs"
                 >
-
-                  <div className="flex flex-col gap-2.5">
-
-                    <div className="flex items-center justify-between gap-2">
-
-                      <div className="flex items-center gap-1.5">
-
-                        <span className="rounded-lg bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary uppercase tracking-wide border border-primary/20">
-
-                          {ch.examType || "EXAM"}
-
-                        </span>
-
-                        <Button
-
-                          size="sm"
-
-                          variant="ghost"
-
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 rounded-md"
-
-                          onClick={(e) => {
-
-                            e.stopPropagation();
-
-                            setReportingCourse({ name: ch.courseName, id: ch.courseId });
-
-                            setReportDialogOpen(true);
-
-                          }}
-
-                          title="Report this course if syllabus or details are incorrect"
-
-                        >
-
-                          <Flag className="h-3 w-3" />
-
-                        </Button>
-
-                      </div>
-
-                      <span
-
-                        className={cn(
-
-                          "rounded-md border px-2 py-0.5 text-[11px] font-bold flex items-center gap-1",
-
-                          badgeColor
-
-                        )}
-
-                      >
-
-                        <Clock className="h-3 w-3" />
-
-                        {days > 0 && !isPast ? (
-                          <><CountingNumber number={days} fromNumber={0} className="tabular-nums" />d left</>
-                        ) : isToday ? (
-                          "Today"
-                        ) : (
-                          `${days}d ago (Ended)`
-                        )}
-
+                  <div
+                    onClick={() => openTaskInReviewMode(task)}
+                    className="flex cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        aria-label={`Toggle task ${task.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleTask(task.id, selectedDateStr);
+                        }}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-muted-foreground/30 hover:border-primary transition"
+                      />
+                      <span className="truncate text-sm font-semibold text-foreground">
+                        {task.label}
                       </span>
-
+                      <span className="hidden sm:inline shrink-0 text-xs text-muted-foreground">
+                        · {taskCourseName}
+                      </span>
                     </div>
 
-
-
-                    <div>
-
-                      <h3 className="font-display text-lg font-bold text-foreground group-hover:text-primary transition line-clamp-1">
-
-                        {ch.courseName}
-
-                      </h3>
-
-                      <p className="text-xs text-muted-foreground font-medium mt-0.5">
-
-                        {ch.professor || "Faculty Member"}
-
-                      </p>
-
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs text-muted-foreground tabular-nums">{task.min}m</span>
+                      <span className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-muted-foreground uppercase">
+                        {task.tag}
+                      </span>
+                      {task.description && (
+                        <button
+                          type="button"
+                          aria-label={`Details for ${task.label}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedTaskIds((prev) => ({ ...prev, [task.id]: !prev[task.id] }));
+                          }}
+                          className="rounded-md p-1 text-muted-foreground hover:bg-muted"
+                        >
+                          {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                      {selectedDayInfo.today && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          asChild
+                          className="h-7 w-7 p-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Link to="/pomodoro" title="Start focus session">
+                            <Play className="h-3.5 w-3.5 text-primary" />
+                          </Link>
+                        </Button>
+                      )}
                     </div>
-
-
-
-                    <div className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground mt-1">
-
-                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
-
-                        <BookOpen className="h-3.5 w-3.5 text-primary" />
-
-                        {ch.chaptersCount > 0
-
-                          ? `${ch.chaptersCount} chapters uploaded from syllabus`
-
-                          : "Full peer syllabus ready"}
-
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-
-                        <Users className="h-3.5 w-3.5 text-muted-foreground" />
-
-                        Uploaded by {ch.uploaderName || "Classmate"} · {ch.peerCount === 1 ? "1 student studying" : `${ch.peerCount || 1} studying`}
-
-                      </div>
-
-                    </div>
-
                   </div>
-
-
-
-                  <div className="mt-4 pt-3 border-t border-border/50">
-
-                    {ch.isJoined ? (
-
-                      <div className="flex flex-col gap-2">
-
-                        <div className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-
-                          <Check className="h-3.5 w-3.5" />
-
-                          Joined the Challenge
-
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1">
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/plan">📅 Plan</Link>
-
-                          </Button>
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/flashcards">⚡ Cards</Link>
-
-                          </Button>
-
-                          <Button size="sm" variant="outline" asChild className="h-7 text-[11px] font-semibold px-1">
-
-                            <Link to="/quiz">🎯 Quiz</Link>
-
-                          </Button>
-
-                        </div>
-
-                      </div>
-
-                    ) : (
-
-                      <Button
-
-                        variant="magic"
-
-                        className="w-full gap-2 font-bold shadow-soft"
-
-                        onClick={() => handleJoinChallenge(ch)}
-
-                        disabled={joiningCourse === ch.courseName}
-
-                      >
-
-                        {joiningCourse === ch.courseName ? (
-
-                          <>
-
-                            <LoaderCircle className="h-4 w-4 animate-spin" />
-
-                            Adopting Syllabus & Plan...
-
-                          </>
-
-                        ) : (
-
-                          <>
-
-                            <Flame className="h-4 w-4" />
-
-                            Joined the Challenge
-
-                          </>
-
-                        )}
-
-                      </Button>
-
-                    )}
-
-                  </div>
-
-                </Card>
-
+                  {isExpanded && task.description && (
+                    <div className="border-t border-border/50 px-10 py-2 text-xs text-muted-foreground">
+                      {task.description}
+                    </div>
+                  )}
+                </div>
               );
-
             })}
 
+            {unfinishedTasks.length > 3 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full text-xs font-semibold text-primary"
+                onClick={() => setShowAllTasks((prev) => !prev)}
+              >
+                {showAllTasks ? "Show less" : `Show all ${unfinishedTasks.length}`}
+              </Button>
+            )}
+
+            {completedTasks.length > 0 && (
+              <div className="pt-2 border-t border-border/50">
+                <button
+                  type="button"
+                  onClick={() => setCompletedExpanded((prev) => !prev)}
+                  className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted/50"
+                >
+                  <span>Completed ({completedTasks.length})</span>
+                  {completedExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                </button>
+                {completedExpanded && (
+                  <div className="mt-2 space-y-1.5" data-testid="completed-tasks-group">
+                    {completedTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground opacity-75"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            aria-label={`Toggle task ${task.label}`}
+                            onClick={() => toggleTask(task.id, selectedDateStr)}
+                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-emerald-500 bg-emerald-500 text-white"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                          <span className="truncate line-through">{task.label}</span>
+                          <span className="hidden sm:inline shrink-0">· {resolveCourseDisplayName(task.course, task.courseId)}</span>
+                        </div>
+                        <span className="shrink-0 tabular-nums">{task.min}m</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed py-10 px-4 text-center text-muted-foreground">
+            <BookOpen className="mb-2 h-7 w-7 text-muted-foreground/50" />
+            <div className="text-sm font-semibold text-foreground">
+              {selectedDayInfo.today ? "No tasks scheduled for today" : `No tasks scheduled for ${selectedDayInfo.formattedLabel}`}
+            </div>
+            <p className="mt-1 max-w-xs text-xs">
+              {enrolledCount === 0
+                ? "Add a college course to upload syllabus and generate your personalized daily plan."
+                : selectedDayInfo.isPast
+                  ? "This was a rest day with no active study tasks recorded."
+                  : "Enjoy your rest day or jump into active recall with your flashcards and quizzes."}
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {enrolledCount === 0 ? (
+                <Button variant="magic" size="sm" asChild className="gap-1.5 rounded-xl font-semibold">
+                  <Link to="/courses">
+                    Add First Course
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                    <Link to="/flashcards">⚡ Review Flashcards</Link>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild className="text-xs font-semibold rounded-xl">
+                    <Link to="/quiz">🎯 Practice Quiz</Link>
+                  </Button>
+                  {!selectedDayInfo.today && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedDateStr(todayStr)}
+                      className="text-xs font-semibold text-primary rounded-xl"
+                    >
+                      Jump to Today
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
         )}
+      </Card>
 
+      {/* 3. Right Column (~35%): Upcoming Exams & Classmate Challenges Teaser */}
+      <div className="lg:col-span-4 space-y-4 min-w-0 max-w-full">
+        <UpcomingExamsCard
+          exams={exams}
+          resolveCourseName={(c) => resolveCourseDisplayName(c)}
+          onRemove={async () => {
+            const fresh = await fetchAndSyncExams();
+            setExams(fresh);
+            void queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
+          }}
+        />
+
+        <ChallengeTeaserCard
+          challenges={challenges}
+          loading={loadingChallenges}
+          error={challengesError}
+          isProfileIncomplete={challengesProfileIncomplete}
+          timezone={user?.timezone}
+          highlightExamId={highlightExamId}
+          highlightCourseId={highlightCourseId}
+          onRetry={() => void refetchChallenges()}
+          onJoinSubmit={handleJoinChallengeWithOptions}
+        />
       </div>
 
-
-
-      {/* SCHEDULE DIALOG */}
-
-      <Dialog open={open} onOpenChange={setOpen}>
-
-        <DialogContent className="rounded-2xl">
-
-          <DialogHeader>
-
-            <DialogTitle className="font-display text-2xl">Adjust my schedule</DialogTitle>
-
-          </DialogHeader>
-
-          <div className="grid gap-5 py-2">
-
-            <div className="grid gap-3">
-
-              <Label>Daily study time</Label>
-
-              <Slider defaultValue={[2]} max={6} step={0.5} />
-
-            </div>
-
-            <div className="flex items-center justify-between">
-
-              <Label>Study on weekends</Label>
-
-              <Switch defaultChecked />
-
-            </div>
-
-          </div>
-
-        </DialogContent>
-
-      </Dialog>
+      {/* Mobile sticky bottom Start button */}
+      {nextUpTask && (
+        <div className="sm:hidden fixed bottom-4 left-4 right-20 z-30 native:bottom-[calc(var(--mobile-tabbar-total)+12px)] native:left-auto native:right-auto native:start-4 native:end-20">
+          <Button variant="magic" asChild className="w-full gap-2 rounded-2xl shadow-lg font-bold">
+            <Link to="/pomodoro">
+              <Play className="h-4 w-4" />
+              Start: {nextUpTask.label}
+            </Link>
+          </Button>
+        </div>
+      )}
 
 
 

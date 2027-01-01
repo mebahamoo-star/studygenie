@@ -91,3 +91,6 @@ out/
 *.suo
 *.user
 *.code-workspace
+
+# Local avatar uploads
+uploads/

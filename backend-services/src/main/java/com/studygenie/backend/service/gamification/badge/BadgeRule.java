@@ -14,4 +14,8 @@ public interface BadgeRule {
      * @return An Optional containing the Badge if awarded, or empty otherwise.
      */
     Optional<Badge> evaluate(GamificationProfile profile, Clock clock);
+
+    default java.util.List<Badge> evaluateAll(GamificationProfile profile, Clock clock) {
+        return evaluate(profile, clock).map(java.util.List::of).orElse(java.util.List.of());
+    }
 }

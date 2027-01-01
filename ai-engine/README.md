@@ -5,8 +5,7 @@ This is the Python/FastAPI microservice for StudyGenie, responsible for extracti
 ## Architecture
 
 ```
-[React Frontend] --> [n8n Orchestrator] --> [AI Engine] (Internal)
-                                        --> [Spring Boot Backend] (Public API)
+[React Frontend] --> [Spring Boot Backend] --> [AI Engine] (Internal)
 ```
 The AI Engine receives calls from internal services (authenticated via `X-Internal-Token`). It does not connect to the database.
 

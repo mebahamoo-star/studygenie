@@ -1,19 +1,17 @@
 export type SettingsTabId =
   | "profile"
   | "study"
-  | "notifications"
-  | "privacy"
-  | "data";
+  | "pomodoro"
+  | "privacy";
 
 export const VALID_SETTINGS_TABS: SettingsTabId[] = [
   "profile",
   "study",
-  "notifications",
+  "pomodoro",
   "privacy",
-  "data",
 ];
 
-export const DEFAULT_SETTINGS_TAB: SettingsTabId = "study";
+export const DEFAULT_SETTINGS_TAB: SettingsTabId = "profile";
 
 export function parseSettingsTabFromUrl(pathname: string): SettingsTabId {
   const segments = pathname.split("/").filter(Boolean);
@@ -33,6 +31,7 @@ export type SectionId =
   | "profile"
   | "security"
   | "studyPreferences"
+  | "pomodoro"
   | "notifications"
   | "privacy"
   | "courses"
@@ -118,15 +117,31 @@ export interface UploadedPdfItem {
   uploadedAt: string; // YYYY-MM-DD
 }
 
+export interface ServerPomodoroSettings {
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  sessionsBeforeLongBreak: number;
+  autoStartBreaks: boolean;
+  autoStartNextFocus: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;
+}
+
 export interface UserSettingsPayload {
+  hasSavedSettings?: boolean;
+  hasSavedAvailability?: boolean;
   profile: ProfileSettings;
   studyPreferences: StudyPreferencesSettings;
+  pomodoro?: ServerPomodoroSettings;
   availability: AvailabilityBlock[];
   notifications: NotificationSettings;
   privacy: PrivacyGamificationSettings;
   languageRegion: LanguageRegionSettings;
   pdfs: UploadedPdfItem[];
 }
+
+export const MAX_DAILY_AVAILABILITY_HOURS = 8;
 
 export const AVAILABILITY_DAYS: DayOfWeekKey[] = [
   "MONDAY",
@@ -168,7 +183,7 @@ export const STUDY_LIMITS = {
   SESSIONS_MAX: 8,
   SESSIONS_STEP: 1,
   DAILY_GOAL_MIN: 1,
-  DAILY_GOAL_MAX: 12,
+  DAILY_GOAL_MAX: 24,
   DAILY_GOAL_STEP: 0.5,
   SURVIVAL_DAYS_MIN: 1,
   SURVIVAL_DAYS_MAX: 30,
@@ -190,6 +205,38 @@ export interface UniversityOption {
 }
 
 export const UNIVERSITIES_CATALOG: UniversityOption[] = [
+  {
+    id: "mutah",
+    nameEn: "M'utah university",
+    nameAr: "جامعة مؤتة",
+    colleges: [
+      {
+        id: "mutah_it",
+        nameEn: "Faculty of Information Technology",
+        nameAr: "كلية تكنولوجيا المعلومات",
+      },
+      {
+        id: "mutah_eng",
+        nameEn: "Faculty of Engineering",
+        nameAr: "كلية الهندسة",
+      },
+      {
+        id: "mutah_sci",
+        nameEn: "Faculty of Science",
+        nameAr: "كلية العلوم",
+      },
+      {
+        id: "mutah_med",
+        nameEn: "Faculty of Medicine",
+        nameAr: "كلية الطب",
+      },
+      {
+        id: "mutah_bus",
+        nameEn: "Faculty of Business",
+        nameAr: "كلية الأعمال",
+      },
+    ],
+  },
   {
     id: "ksu",
     nameEn: "King Saud University (KSU)",

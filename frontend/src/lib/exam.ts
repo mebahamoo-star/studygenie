@@ -2,7 +2,7 @@ import { getUserCourses, getUserStoragePrefix } from "./courses-util";
 
 import { getStoredAccessToken } from "./api/client";
 
-import { examService } from "./api/services";
+import { examService, type RemoteExam } from "./api/services";
 
 
 
@@ -32,6 +32,10 @@ export function getExamKey(): string {
 
   return `sg-${prefix}-exams`;
 
+}
+
+function examCompositeKey(course: string, type?: string): string {
+  return `${course.toLowerCase().trim()}::${(type || "Exam").toLowerCase().trim()}`;
 }
 
 
@@ -246,6 +250,7 @@ export function saveExam(e: Exam): Exam {
 
 
 
+  const targetKey = examCompositeKey(e.course, e.type);
   const existingIdx = current.findIndex(
 
     (x) =>
@@ -254,7 +259,7 @@ export function saveExam(e: Exam): Exam {
 
       x.id === id ||
 
-      x.course.toLowerCase().trim() === e.course.toLowerCase().trim()
+      examCompositeKey(x.course, x.type) === targetKey
 
   );
 
@@ -364,7 +369,7 @@ export function saveExam(e: Exam): Exam {
 
           const fresh = loadExams().map((ex) =>
 
-            ex.course.toLowerCase().trim() === item.course.toLowerCase().trim()
+            ex.id === item.id || examCompositeKey(ex.course, ex.type) === examCompositeKey(item.course, item.type)
 
               ? {
 
@@ -410,21 +415,15 @@ export function deleteExam(examIdOrCourse: string): void {
 
   const current = loadExams();
 
+  const byId = current.find((x) => x.id === examIdOrCourse);
+
   const target = examIdOrCourse.trim().toLowerCase();
 
-  const match = current.find(
+  const match = byId ?? current.find((x) => x.course.trim().toLowerCase() === target);
 
-    (x) => x.id === examIdOrCourse || x.course.trim().toLowerCase() === target
-
-  );
-
-
-
-  const updated = current.filter(
-
-    (x) => x.id !== examIdOrCourse && x.course.trim().toLowerCase() !== target
-
-  );
+  const updated = byId
+    ? current.filter((x) => x.id !== examIdOrCourse)
+    : current.filter((x) => x.course.trim().toLowerCase() !== target);
 
   saveExams(updated);
 
@@ -435,6 +434,66 @@ export function deleteExam(examIdOrCourse: string): void {
     examService.deleteExam(Number(match.id)).catch(() => {});
 
   }
+
+}
+
+
+
+export function mergeRemoteExams(
+
+  remote: RemoteExam[],
+
+  enrolledCourses?: { name: string; code?: string }[]
+
+): Exam[] {
+
+  const enrolled = enrolledCourses ?? getUserCourses();
+
+  const mapped: Exam[] = remote.map((re) => ({
+
+    id: String(re.id),
+
+    course: re.course,
+
+    type: re.type,
+
+    date: re.date,
+
+    professor: re.professor || "",
+
+    uploaderName: (re.uploaderName && re.uploaderName !== "You") ? re.uploaderName : (re.uploader_name && re.uploader_name !== "You") ? re.uploader_name : undefined,
+
+    studentId: re.studentId || re.student_id,
+
+  }));
+
+  const local = loadExams();
+
+  const mergedMap = new Map<string, Exam>();
+
+  mapped.forEach((ex) => mergedMap.set(examCompositeKey(ex.course, ex.type), ex));
+
+  if (enrolled && enrolled.length > 0) {
+
+    local.forEach((ex) => {
+
+      const key = examCompositeKey(ex.course, ex.type);
+
+      if (!mergedMap.has(key) && isCourseEnrolled(ex.course, enrolled)) {
+
+        mergedMap.set(key, ex);
+
+      }
+
+    });
+
+  }
+
+  const merged = Array.from(mergedMap.values());
+
+  saveExams(merged);
+
+  return loadExamsForUser(enrolled);
 
 }
 
@@ -456,61 +515,7 @@ export async function fetchAndSyncExams(
 
       if (remote !== null && remote !== undefined) {
 
-        const mapped: Exam[] = remote.map((re) => ({
-
-          id: String(re.id),
-
-          course: re.course,
-
-          type: re.type,
-
-          date: re.date,
-
-          professor: re.professor || "",
-
-          uploaderName: (re.uploaderName && re.uploaderName !== "You") ? re.uploaderName : (re.uploader_name && re.uploader_name !== "You") ? re.uploader_name : undefined,
-
-          studentId: re.studentId || re.student_id,
-
-        }));
-
-
-
-        // For authenticated user: backend exams are authoritative.
-
-        // We only retain local target exams if they correspond to this user's enrolled courses.
-
-        const local = loadExams();
-
-        const mergedMap = new Map<string, Exam>();
-
-        mapped.forEach((ex) => mergedMap.set(ex.course.toLowerCase().trim(), ex));
-
-
-
-        if (enrolled && enrolled.length > 0) {
-
-          local.forEach((ex) => {
-
-            const key = ex.course.toLowerCase().trim();
-
-            if (!mergedMap.has(key) && isCourseEnrolled(ex.course, enrolled)) {
-
-              mergedMap.set(key, ex);
-
-            }
-
-          });
-
-        }
-
-
-
-        const merged = Array.from(mergedMap.values());
-
-        saveExams(merged);
-
-        return loadExamsForUser(enrolled);
+        return mergeRemoteExams(remote, enrolled);
 
       }
 

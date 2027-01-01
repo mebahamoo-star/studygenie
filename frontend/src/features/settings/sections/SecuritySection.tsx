@@ -18,15 +18,18 @@ import type { NormalizedApiError } from "../api/axiosClient";
 export interface SecuritySectionProps {
   onDirtyChange: (section: SectionId, isDirty: boolean) => void;
   onShowToast: (type: "success" | "error", message: string) => void;
+  onPasswordChanged?: () => Promise<void> | void;
 }
 
 export function SecuritySection({
   onDirtyChange,
   onShowToast,
+  onPasswordChanged,
 }: SecuritySectionProps) {
   const { t } = useTranslation();
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
   const [isLoggingOutAll, setIsLoggingOutAll] = useState(false);
 
@@ -78,7 +81,8 @@ export function SecuritySection({
         confirmPassword: "",
       });
       onDirtyChange("security", false);
-      onShowToast("success", t("toasts.passwordChanged"));
+      onShowToast("success", "Password updated ✅");
+      await onPasswordChanged?.();
     } catch (err) {
       const apiErr = err as NormalizedApiError;
       if (apiErr.fieldErrors) {
@@ -235,14 +239,28 @@ export function SecuritySection({
             helperText={t("security.confirmPasswordHelper")}
             error={errors.confirmPassword?.message}
           >
-            <input
-              id="security-confirm-password"
-              type="password"
-              autoComplete="new-password"
-              placeholder={t("security.confirmPasswordPlaceholder")}
-              {...register("confirmPassword")}
-              className="w-full rounded-[12px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 sm:w-72"
-            />
+            <div className="relative w-full sm:w-72">
+              <input
+                id="security-confirm-password"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder={t("security.confirmPasswordPlaceholder")}
+                {...register("confirmPassword")}
+                className="w-full rounded-[12px] border border-slate-200 bg-white py-2.5 ps-3.5 pe-10 text-sm text-slate-900 shadow-2xs transition-colors duration-150 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label="Toggle confirm password visibility"
+                className="absolute inset-y-0 end-2.5 flex items-center text-slate-400 hover:text-slate-600 focus-visible:outline-none"
+              >
+                {showConfirmPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
           </SettingRow>
         </SettingsCard>
       </form>

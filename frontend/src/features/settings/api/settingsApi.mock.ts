@@ -31,11 +31,38 @@ function getCoursesStorageKey(): string {
   return `sg_${prefix}_enrolled_courses_v2`;
 }
 
+function resolveUniversityId(uniName?: string | null): string | undefined {
+  if (!uniName) return undefined;
+  const lower = uniName.trim().toLowerCase();
+  const matched = UNIVERSITIES_CATALOG.find(
+    (u) => u.nameEn.toLowerCase().includes(lower) || lower.includes(u.nameEn.toLowerCase()) || u.nameAr.includes(uniName)
+  );
+  return matched ? matched.id : uniName;
+}
+
+function resolveCollegeId(uniId?: string, collegeName?: string | null): string | undefined {
+  if (!collegeName) return undefined;
+  const lower = collegeName.trim().toLowerCase();
+  const uni = UNIVERSITIES_CATALOG.find((u) => u.id === uniId);
+  const pool = uni ? uni.colleges : UNIVERSITIES_CATALOG.flatMap((u) => u.colleges);
+  const matched = pool.find(
+    (c) =>
+      c.nameEn.toLowerCase() === lower ||
+      c.nameEn.toLowerCase().includes(lower) ||
+      lower.includes(c.nameEn.toLowerCase()) ||
+      c.nameAr === collegeName.trim() ||
+      (lower.includes("information technology") && c.id.endsWith("_it"))
+  );
+  return matched ? matched.id : collegeName;
+}
+
 function loadPersistedSettings(): UserSettingsPayload {
   try {
     const raw = localStorage.getItem(getSettingsStorageKey());
     const storedUser = getStoredUser();
     const academic = getUserAcademicProfile();
+    const resolvedUniId = resolveUniversityId(storedUser?.universityName || academic.uni?.name);
+    const resolvedColId = resolveCollegeId(resolvedUniId, storedUser?.college || academic.col?.name);
 
     if (raw) {
       const parsed = JSON.parse(raw) as UserSettingsPayload;
@@ -50,26 +77,21 @@ function loadPersistedSettings(): UserSettingsPayload {
             parsed.profile?.displayName ||
             storedUser?.fullName ||
             DEFAULT_USER_SETTINGS.profile.displayName,
+          universityId:
+            resolvedUniId || parsed.profile?.universityId || DEFAULT_USER_SETTINGS.profile.universityId,
+          collegeId:
+            resolvedColId || parsed.profile?.collegeId || DEFAULT_USER_SETTINGS.profile.collegeId,
         },
       };
     }
 
     // Seed from currently authenticated user if available
-    let seededUniId = DEFAULT_USER_SETTINGS.profile.universityId;
-    let seededColId = DEFAULT_USER_SETTINGS.profile.collegeId;
+    let seededUniId = resolvedUniId || DEFAULT_USER_SETTINGS.profile.universityId;
+    let seededColId = resolvedColId || DEFAULT_USER_SETTINGS.profile.collegeId;
 
-    if (academic.uni?.name) {
-      const matchedUni = UNIVERSITIES_CATALOG.find(
-        (u) =>
-          u.nameEn.toLowerCase().includes(academic.uni!.name.toLowerCase()) ||
-          u.nameAr.includes(academic.uni!.name)
-      );
-      if (matchedUni) {
-        seededUniId = matchedUni.id;
-        if (matchedUni.colleges[0]) {
-          seededColId = matchedUni.colleges[0].id;
-        }
-      }
+    const matchedUni = UNIVERSITIES_CATALOG.find((u) => u.id === seededUniId);
+    if (!resolvedColId && matchedUni?.colleges[0]) {
+      seededColId = matchedUni.colleges[0].id;
     }
 
     const initial: UserSettingsPayload = {

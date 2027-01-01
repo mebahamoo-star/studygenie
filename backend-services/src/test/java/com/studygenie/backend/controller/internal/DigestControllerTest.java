@@ -61,7 +61,7 @@ class DigestControllerTest {
         
         
         mockMvc.perform(get("/api/internal/digest/daily-reminders")
-                .header("X-Internal-Token", "dev-n8n-token-change-me"))
+                .header("X-Internal-Token", "dev-service-token-change-me"))
                .andExpect(status().isOk());
     }
 }

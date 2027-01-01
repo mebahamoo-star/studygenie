@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "plan_tasks", indexes = {
+    @Index(name = "idx_plan_tasks_study_plan_id", columnList = "study_plan_id"),
     @Index(name = "idx_plan_tasks_study_plan_date", columnList = "study_plan_id, scheduled_date")
 })
 @Getter
@@ -43,6 +44,37 @@ public class PlanTask {
 
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
+
+    @Column(name = "task_type", length = 32)
+    private String taskType;
+
+    @Column(name = "practice_score_pct")
+    private Double practiceScorePct;
+
+    @Column(name = "minutes")
+    private Integer minutes;
+
+    @Column(name = "description", columnDefinition = "TEXT")
+    private String description;
+
+    @Column(name = "subtopics_json", columnDefinition = "TEXT")
+    private String subtopicsJson;
+
+    @Column(name = "xp_awarded")
+    @Builder.Default
+    private Boolean xpAwarded = false;
+
+    @Column(name = "practice_file_id")
+    private Long practiceFileId;
+
+    @Column(name = "practice_file_name", length = 255)
+    private String practiceFileName;
+
+    @Column(name = "question_start")
+    private Integer questionStart;
+
+    @Column(name = "question_end")
+    private Integer questionEnd;
 
     @Override
     public boolean equals(Object o) {

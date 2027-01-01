@@ -12,6 +12,8 @@ public record AdminOverviewDto(
         long enrolledCount,
         long uploadsToday,
         long openReports,
+        long openChatReports,
+        long openGenieReports,
         long failedAnalyses,
         List<DailyMetricPoint> dailySignups,
         List<DailyMetricPoint> dailyActivity

@@ -66,7 +66,6 @@ function PostExamManagerContent() {
     enrollments,
     isLoading,
     markCelebrationSeen,
-    resetDemoCelebration,
     refresh,
   } = useEnrollmentStatus("COMPLETED");
 
@@ -159,28 +158,6 @@ function PostExamManagerContent() {
     celebrationEnrollment,
     feedbackEnrollment,
   ]);
-
-  // Support manual demo replay via ?postExamDemo=1 or custom window event
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("postExamDemo") === "1") {
-      clearSessionDismissals();
-      void resetDemoCelebration();
-    }
-
-    const handleDemoTrigger = () => {
-      clearSessionDismissals();
-      void resetDemoCelebration();
-    };
-    window.addEventListener("sg-trigger-post-exam-demo", handleDemoTrigger);
-    return () => {
-      window.removeEventListener(
-        "sg-trigger-post-exam-demo",
-        handleDemoTrigger
-      );
-    };
-  }, [clearSessionDismissals, resetDemoCelebration]);
 
   const handleContinueFromCelebration = async () => {
     if (!celebrationEnrollment) return;

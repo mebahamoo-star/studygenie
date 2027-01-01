@@ -5,10 +5,14 @@ import com.studygenie.backend.dto.auth.LoginRequest;
 import com.studygenie.backend.dto.auth.LogoutRequest;
 import com.studygenie.backend.dto.auth.RefreshRequest;
 import com.studygenie.backend.dto.auth.RegisterRequest;
+import com.studygenie.backend.dto.auth.VerifyEmailRequest;
+import com.studygenie.backend.service.email.EmailService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,6 +22,9 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -33,6 +40,29 @@ class AuthControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @MockBean
+    private EmailService emailService;
+
+    private String registerAndVerifyUser(String fullName, String email, String password) throws Exception {
+        RegisterRequest registerReq = new RegisterRequest(fullName, email, password);
+        mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.verificationRequired").value(true));
+
+        ArgumentCaptor<String> otpCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailService, atLeastOnce()).sendVerificationOtpEmail(org.mockito.ArgumentMatchers.eq(email), anyString(), otpCaptor.capture());
+        String otp = otpCaptor.getValue();
+
+        return mockMvc.perform(post("/api/auth/verify-email")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new VerifyEmailRequest(email, otp))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").exists())
+                .andReturn().getResponse().getContentAsString();
+    }
+
     @Test
     void testRegisterSuccessAndDuplicateEmail() throws Exception {
         String uniqueEmail = "user-" + UUID.randomUUID() + "@example.com";
@@ -43,8 +73,8 @@ class AuthControllerTest {
                 .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.accessToken").exists())
-                .andExpect(jsonPath("$.data.refreshToken").exists())
+                .andExpect(jsonPath("$.data.verificationRequired").value(true))
+                .andExpect(jsonPath("$.data.email").value(uniqueEmail))
                 .andReturn();
         
         String responseBody = result.getResponse().getContentAsString();
@@ -98,8 +128,24 @@ class AuthControllerTest {
                 .content(objectMapper.writeValueAsString(registerReq)))
                 .andExpect(status().isCreated());
 
-        // Success
+        // Unverified user cannot log in -> 403 EMAIL_NOT_VERIFIED
         LoginRequest req = new LoginRequest(uniqueEmail, "Password123", true);
+        mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("EMAIL_NOT_VERIFIED"));
+
+        // Verify OTP
+        ArgumentCaptor<String> otpCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailService, atLeastOnce()).sendVerificationOtpEmail(org.mockito.ArgumentMatchers.eq(uniqueEmail), anyString(), otpCaptor.capture());
+        mockMvc.perform(post("/api/auth/verify-email")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new VerifyEmailRequest(uniqueEmail, otpCaptor.getValue()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").exists());
+
+        // Success after verification
         mockMvc.perform(post("/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(req)))
@@ -155,12 +201,7 @@ class AuthControllerTest {
     @Test
     void testGetMeAndLogout() throws Exception {
         String uniqueEmail = "me-" + UUID.randomUUID() + "@example.com";
-        RegisterRequest req = new RegisterRequest("Me User", uniqueEmail, "Password123");
-
-        String res = mockMvc.perform(post("/api/auth/register")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(req)))
-                .andReturn().getResponse().getContentAsString();
+        String res = registerAndVerifyUser("Me User", uniqueEmail, "Password123");
         
         String accessToken = objectMapper.readTree(res).path("data").path("accessToken").asText();
         String refreshToken = objectMapper.readTree(res).path("data").path("refreshToken").asText();

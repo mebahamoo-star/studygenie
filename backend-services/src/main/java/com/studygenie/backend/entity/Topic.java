@@ -9,6 +9,8 @@ import lombok.*;
 @Entity
 @Table(name = "topics", uniqueConstraints = {
     @UniqueConstraint(columnNames = {"syllabus_id", "order_index"})
+}, indexes = {
+    @Index(name = "idx_topics_syllabus_id", columnList = "syllabus_id")
 })
 @Getter
 @Setter
@@ -45,6 +47,23 @@ public class Topic {
 
     @Column(name = "content_excerpt", columnDefinition = "TEXT")
     private String contentExcerpt;
+
+    @Column(name = "complexity", length = 16)
+    @Builder.Default
+    private String complexity = "medium";
+
+    @Column(name = "is_core")
+    @Builder.Default
+    private Boolean isCore = true;
+
+    @Column(name = "custom_minutes")
+    private Integer customMinutes;
+
+    @Column(name = "slide_count")
+    private Integer slideCount;
+
+    @Column(name = "review_data_json", columnDefinition = "TEXT")
+    private String reviewDataJson;
 
     @Override
     public boolean equals(Object o) {

@@ -72,7 +72,7 @@ describe("Course Upload Status Screen", () => {
   beforeAll(async () => {
     const mod = await import("@/routes/_shell.courses");
     CoursesComponent = (mod.Route as any).component;
-  }, 15000);
+  }, 30000);
 
   beforeEach(() => {
     localStorage.clear();
@@ -216,5 +216,143 @@ describe("Course Upload Status Screen", () => {
       },
       { timeout: 3000 }
     );
+  });
+
+  it("adds a 3rd .pptx chapter without fileIndex collision after a middle chapter was deleted", async () => {
+    const courseWithGap = {
+      id: 303,
+      name: "Operating Systems",
+      code: "CS301",
+      status: "ready" as const,
+      topics: [
+        {
+          id: 21,
+          name: "Processes & Threads",
+          fileName: "Ch1_Processes.pdf",
+          fileIndex: 1,
+          durationMinutes: 60,
+          importance: 4,
+          subtopics: ["Threads"],
+        },
+        {
+          id: 23,
+          name: "Deadlocks",
+          fileName: "Ch3_Deadlocks.pdf",
+          fileIndex: 3,
+          durationMinutes: 90,
+          importance: 4,
+          subtopics: ["Banker Algorithm"],
+        },
+      ],
+    };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([courseWithGap]));
+
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([courseWithGap]);
+    vi.mocked(browseService.getCourseTopics).mockResolvedValue([
+      ...courseWithGap.topics,
+      { id: 24, name: "Virtual Memory", durationMinutes: 120, importance: 5 },
+    ]);
+
+    vi.mocked(syllabusService.parseSyllabus).mockResolvedValueOnce({
+      topics: [
+        {
+          orderIndex: 4,
+          chapterTitle: "Virtual Memory",
+          estimatedHours: 2,
+          importance: 5,
+          subtopics: ["Paging", "TLB"],
+        },
+      ],
+    });
+
+    const { container } = createTestWrapper(CoursesComponent);
+    await screen.findByText(/Upload Chapter \/ Slides/i);
+
+    const chapterFileInput = container.querySelector('input[type="file"]:not(#course-file-upload)') as HTMLInputElement | null;
+    expect(chapterFileInput).not.toBeNull();
+
+    const pptxFile = new File(["slides"], "Ch4_Virtual_Memory.pptx", {
+      type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
+    fireEvent.change(chapterFileInput!, { target: { files: [pptxFile] } });
+
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId("chapter-upload-screen")).not.toBeInTheDocument();
+        expect(container.textContent).toContain("Processes & Threads");
+        expect(container.textContent).toContain("Deadlocks");
+        expect(container.textContent).toContain("Virtual Memory");
+        expect(container.textContent).toContain("Ch4_Virtual_Memory");
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it("removes AR/EN language toggle buttons and generates quizzes in the chapters' language", async () => {
+    const arabicCourse = {
+      id: 404,
+      name: "هياكل البيانات",
+      code: "CS210",
+      status: "ready" as const,
+      topics: [
+        {
+          id: 31,
+          name: "الأشجار الثنائية",
+          fileName: "Ch1_Trees.pdf",
+          fileIndex: 1,
+          durationMinutes: 60,
+          importance: 4,
+          subtopics: ["البحث الثنائي"],
+        },
+      ],
+    };
+    localStorage.setItem("sg-guest-courses", JSON.stringify([arabicCourse]));
+    vi.mocked(browseService.getEnrolledCourses).mockResolvedValue([arabicCourse]);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          kitId: "kit-ar-1",
+          topics: [
+            {
+              ref: "31",
+              chapterTitle: "الأشجار الثنائية",
+              quiz: [
+                {
+                  questionId: "q-ar-1",
+                  type: "MCQ",
+                  question: "ما هي الشجرة الثنائية؟",
+                  options: ["بنية بيانات", "خوارزمية فرز"],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    } as Response);
+
+    createTestWrapper(CoursesComponent);
+    const quizBtn = await screen.findByRole("button", { name: /Practice Quiz/i });
+
+    // AR/EN toolbar toggle must not exist
+    expect(screen.queryByRole("group", { name: /Study kit language/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/AR العربية/i)).not.toBeInTheDocument();
+
+    fireEvent.click(quizBtn);
+    await screen.findByText(/Choose Quiz Format/i);
+    expect(screen.queryByText(/Output Language/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/Mixed Practice/i));
+
+    await waitFor(() => {
+      const genCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes("/api/v1/study-kits/generate"));
+      expect(genCall).toBeDefined();
+      const body = JSON.parse(String(genCall![1]?.body || "{}"));
+      expect(body.language).toBe("ar");
+    });
+
+    fetchSpy.mockRestore();
   });
 });

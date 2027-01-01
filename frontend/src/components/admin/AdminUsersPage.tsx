@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -201,8 +202,17 @@ export default function AdminUsersPage() {
                 {data.items.map((u) => (
                   <tr key={u.id} className="transition hover:bg-muted/30">
                     <td className="px-4 py-3.5">
-                      <div className="font-bold text-foreground">{u.fullName}</div>
-                      <div className="text-xs text-muted-foreground">{u.email}</div>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar
+                          avatarUrl={u.avatarUrl}
+                          name={u.fullName}
+                          className="h-9 w-9 text-xs"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-foreground">{u.fullName}</div>
+                          <div className="truncate text-xs text-muted-foreground">{u.email}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3.5">
                       <span

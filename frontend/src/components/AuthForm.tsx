@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Capacitor } from "@capacitor/core";
-import { AlertCircle, Lock } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Lock, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Genie, GenieLogo } from "./Genie";
@@ -11,6 +11,11 @@ import { Input } from "./ui/input";
 import { PasswordInput } from "./ui/password-input";
 import { Label } from "./ui/label";
 import { Checkbox } from "./ui/checkbox";
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+} from "./ui/input-otp";
 import { useApp } from "@/lib/app-state";
 import { authService } from "@/lib/api/services";
 import { fetchAndSyncExams, loadExams } from "@/lib/exam";
@@ -53,7 +58,7 @@ function MicrosoftIcon({ className }: { className?: string }) {
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const navigate = useNavigate();
-  const { login, register, loginWithOAuth, isBackendOnline, isAuthenticated } = useApp();
+  const { login, register, verifyEmail, loginWithOAuth, isBackendOnline, isAuthenticated } = useApp();
   const signup = mode === "signup";
 
   const [fullName, setFullName] = useState("");
@@ -61,6 +66,22 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<"google" | "microsoft" | null>(null);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+  const [otp, setOtp] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resending, setResending] = useState(false);
+
+  const startResendCooldown = () => {
+    setResendCooldown(60);
+  };
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   // Modal state when keys are not configured yet
   const [missingConfigModal, setMissingConfigModal] = useState<"google" | "microsoft" | null>(null);
@@ -190,15 +211,22 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setLoading(true);
     try {
       if (signup) {
-        await register(fullName, email, password);
-        toast.success("Account created successfully! ✨");
-        navigate({ to: "/onboarding" });
+        const res = await register(fullName, email.trim(), password);
+        if (res.verificationRequired) {
+          setVerificationEmail(res.email || email.trim());
+          setOtp("");
+          startResendCooldown();
+          toast.success("Verification code sent to your email! ✨");
+        } else {
+          toast.success("Account created successfully! ✨");
+          navigate({ to: "/onboarding" });
+        }
       } else {
-        await login(email, password, rememberMe);
+        await login(email.trim(), password, rememberMe);
         try {
           if (rememberMe) {
             localStorage.setItem("sg-remember-me", "true");
-            localStorage.setItem("sg-remembered-email", email);
+            localStorage.setItem("sg-remembered-email", email.trim());
           } else {
             localStorage.setItem("sg-remember-me", "false");
             localStorage.removeItem("sg-remembered-email");
@@ -208,10 +236,56 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         await navigateAfterLogin();
       }
     } catch (err: any) {
+      const errorCode = err?.data?.errorCode;
       const msg = err?.data?.message || err?.message || "Authentication failed";
+      if (errorCode === "EMAIL_NOT_VERIFIED") {
+        toast.warning(msg);
+        setVerificationEmail(email.trim());
+        setOtp("");
+      } else {
+        toast.error(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verificationEmail || otp.trim().length < 6) {
+      toast.error("Please enter the complete 6-digit verification code");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await verifyEmail(verificationEmail, otp.trim());
+      toast.success("Email verified! Welcome to StudyGenie ✨");
+      if (signup) {
+        navigate({ to: "/onboarding" });
+      } else {
+        await navigateAfterLogin();
+      }
+    } catch (err: any) {
+      const msg = err?.data?.message || err?.message || "Invalid or expired verification code";
       toast.error(msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!verificationEmail || resendCooldown > 0 || resending) return;
+    setResending(true);
+    try {
+      await authService.resendVerification(verificationEmail);
+      toast.success(`New verification code sent to ${verificationEmail}`);
+      startResendCooldown();
+    } catch (err: any) {
+      const msg = err?.data?.message || err?.message || "Could not resend verification code";
+      toast.error(msg);
+    } finally {
+      setResending(false);
     }
   };
 
@@ -271,12 +345,87 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
         <div className="mx-auto my-auto flex w-full max-w-sm flex-col gap-4">
           <AuthGenieMobilePresenter isSignup={signup} />
-          <div>
-            <h1 className="text-3xl font-semibold">{signup ? "Create account" : "Log in"}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {signup ? "Sign up to track exams, study kits, and flashcards." : "Enter your details to access your study portal."}
-            </p>
-          </div>
+          {verificationEmail ? (
+            <form onSubmit={handleVerifyOtp} className="flex flex-col gap-5">
+              <div>
+                <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <Mail className="h-5 w-5" />
+                </div>
+                <h1 className="text-2xl font-semibold">Verify your email</h1>
+                <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
+                  We sent a 6-digit verification code to{" "}
+                  <span className="font-semibold text-foreground">{verificationEmail}</span>.
+                  Enter it below to activate your account.
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center gap-2 py-2">
+                <InputOTP
+                  maxLength={6}
+                  value={otp}
+                  onChange={(value) => setOtp(value.replace(/\D/g, ""))}
+                >
+                  <InputOTPGroup>
+                    <InputOTPSlot index={0} />
+                    <InputOTPSlot index={1} />
+                    <InputOTPSlot index={2} />
+                    <InputOTPSlot index={3} />
+                    <InputOTPSlot index={4} />
+                    <InputOTPSlot index={5} />
+                  </InputOTPGroup>
+                </InputOTP>
+                <span className="text-xs text-muted-foreground">
+                  Code expires in 10 minutes
+                </span>
+              </div>
+
+              <Button
+                variant="magic"
+                size="lg"
+                type="submit"
+                disabled={loading || otp.length < 6}
+                className="w-full"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-2" />
+                {loading ? "Verifying..." : "Verify & Activate Account"}
+              </Button>
+
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerificationEmail(null);
+                    setOtp("");
+                  }}
+                  className="inline-flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResendOtp}
+                  disabled={resendCooldown > 0 || resending}
+                  className="inline-flex items-center gap-1.5 font-semibold text-primary disabled:text-muted-foreground disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${resending ? "animate-spin" : ""}`} />
+                  {resendCooldown > 0
+                    ? `Resend code in ${resendCooldown}s`
+                    : resending
+                      ? "Sending..."
+                      : "Resend code"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div>
+                <h1 className="text-3xl font-semibold">{signup ? "Create account" : "Log in"}</h1>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {signup ? "Sign up to track exams, study kits, and flashcards." : "Enter your details to access your study portal."}
+                </p>
+              </div>
 
           {/* Social OAuth Buttons */}
           <div className="grid grid-cols-1 gap-2.5 pt-2">
@@ -404,6 +553,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               </Link>
             </p>
           </form>
+            </>
+          )}
         </div>
       </div>
 

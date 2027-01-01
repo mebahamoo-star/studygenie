@@ -15,6 +15,10 @@ import java.util.stream.Collectors;
 @Service
 public class CollegeService {
 
+    private static final long CACHE_TTL_MS = 10 * 60_000L;
+    private record CachedColleges(long timestamp, List<CollegeDto> data) {}
+    private final java.util.Map<Long, CachedColleges> collegesCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     private final CollegeRepository collegeRepository;
     private final UniversityRepository universityRepository;
 
@@ -25,12 +29,18 @@ public class CollegeService {
 
     @Transactional(readOnly = true)
     public List<CollegeDto> getCollegesByUniversity(Long universityId) {
+        CachedColleges cached = collegesCache.get(universityId);
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp() < CACHE_TTL_MS)) {
+            return cached.data();
+        }
         if (!universityRepository.existsById(universityId)) {
             throw new ResourceNotFoundException("University not found");
         }
-        return collegeRepository.findByUniversityId(universityId).stream()
-                .map(c -> new CollegeDto(c.getId(), c.getName(), c.getUniversity().getId()))
+        List<CollegeDto> list = collegeRepository.findByUniversityId(universityId).stream()
+                .map(c -> new CollegeDto(c.getId(), c.getName(), c.getNameAr(), c.getUniversity().getId()))
                 .collect(Collectors.toList());
+        collegesCache.put(universityId, new CachedColleges(System.currentTimeMillis(), list));
+        return list;
     }
 
     @Transactional
@@ -44,12 +54,15 @@ public class CollegeService {
 
         List<College> existing = collegeRepository.findByUniversityId(universityId);
         for (College c : existing) {
-            if (c.getName().equalsIgnoreCase(trimmed)) {
-                return new CollegeDto(c.getId(), c.getName(), uni.getId());
+            boolean matchesEn = c.getName() != null && c.getName().equalsIgnoreCase(trimmed);
+            boolean matchesAr = c.getNameAr() != null && c.getNameAr().equalsIgnoreCase(trimmed);
+            if (matchesEn || matchesAr) {
+                return new CollegeDto(c.getId(), c.getName(), c.getNameAr(), uni.getId());
             }
         }
 
         College college = collegeRepository.save(College.builder().name(trimmed).university(uni).build());
-        return new CollegeDto(college.getId(), college.getName(), uni.getId());
+        collegesCache.remove(universityId);
+        return new CollegeDto(college.getId(), college.getName(), college.getNameAr(), uni.getId());
     }
 }

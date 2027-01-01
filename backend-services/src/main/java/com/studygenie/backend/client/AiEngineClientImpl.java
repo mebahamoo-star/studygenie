@@ -10,6 +10,7 @@ import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 @Component
 public class AiEngineClientImpl implements AiEngineClient {
@@ -36,44 +39,53 @@ public class AiEngineClientImpl implements AiEngineClient {
     @CircuitBreaker(name = "aiEngine")
     public ParseResponseData parseSyllabus(MultipartFile file, String courseName, String languageHint) {
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        Path tempFile = null;
         try {
             final String filename = (file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())
                     ? file.getOriginalFilename()
                     : "syllabus.pdf";
-            ByteArrayResource fileResource = new ByteArrayResource(file.getBytes()) {
+            String suffix = filename.contains(".") ? filename.substring(filename.lastIndexOf('.')) : ".pdf";
+            tempFile = Files.createTempFile("sg_ai_upload_", suffix);
+            file.transferTo(tempFile);
+            final Path resolvedTemp = tempFile;
+            FileSystemResource fileResource = new FileSystemResource(resolvedTemp) {
                 @Override
                 public String getFilename() {
                     return filename;
                 }
             };
             body.add("file", fileResource);
+
+            if (courseName != null && !courseName.isBlank()) {
+                body.add("course_name", courseName);
+            }
+            if (languageHint != null && !languageHint.isBlank()) {
+                body.add("language_hint", languageHint);
+            }
+
+            return executeRequest(() -> restClient.post()
+                    .uri("/parse-syllabus")
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(body)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                        String error = "";
+                        try {
+                            error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                        } catch (Exception ignored) {}
+                        throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
+                    })
+                    .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
+                    .body(new ParameterizedTypeReference<AiEngineResponse<ParseResponseData>>() {}));
         } catch (IOException e) {
-            body.add("file", file.getResource());
+            throw new AiEngineUnavailableException("Failed to stream uploaded file to AI Engine: " + e.getMessage());
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException ignored) {}
+            }
         }
-
-        if (courseName != null && !courseName.isBlank()) {
-            body.add("course_name", courseName);
-        }
-        if (languageHint != null && !languageHint.isBlank()) {
-            body.add("language_hint", languageHint);
-        }
-
-        return executeRequest(() -> restClient.post()
-                .uri("/parse-syllabus")
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(body)
-                .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
-                    String error = "";
-                    try {
-                        error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
-                    } catch (Exception ignored) {}
-                    throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
-                })
-                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
-                    throw new AiEngineUnavailableException("AI Engine is unavailable");
-                })
-                .body(new ParameterizedTypeReference<AiEngineResponse<ParseResponseData>>() {}));
     }
 
     @Override
@@ -92,9 +104,7 @@ public class AiEngineClientImpl implements AiEngineClient {
                     } catch (Exception ignored) {}
                     throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
                 })
-                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
-                    throw new AiEngineUnavailableException("AI Engine is unavailable");
-                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
                 .body(new ParameterizedTypeReference<AiEngineResponse<StudyKitResponseData>>() {}));
     }
 
@@ -114,10 +124,88 @@ public class AiEngineClientImpl implements AiEngineClient {
                     } catch (Exception ignored) {}
                     throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
                 })
-                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
-                    throw new AiEngineUnavailableException("AI Engine is unavailable");
-                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
                 .body(new ParameterizedTypeReference<AiEngineResponse<PlanResponseData>>() {}));
+    }
+
+    @Override
+    @Retry(name = "aiEngine")
+    @CircuitBreaker(name = "aiEngine")
+    public CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request) {
+        return executeRequest(() -> restClient.post()
+                .uri("/generate-cheat-sheets")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    String error = "";
+                    try {
+                        error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
+                .body(new ParameterizedTypeReference<AiEngineResponse<CheatSheetAiResponseData>>() {}));
+    }
+
+    @Override
+    public GenieChatAiResponseData askGenie(GenieChatAiRequest request) {
+        return executeRequest(() -> restClient.post()
+                .uri("/genie-chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    String error = "";
+                    try {
+                        error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
+                .body(new ParameterizedTypeReference<AiEngineResponse<GenieChatAiResponseData>>() {}));
+    }
+
+    @Override
+    public ExtractMaterialTextAiResponse extractMaterialText(byte[] fileBytes, String fileName) {
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        String safeName = (fileName != null && !fileName.isBlank()) ? fileName : "material.pdf";
+        ByteArrayResource resource = new ByteArrayResource(fileBytes != null ? fileBytes : new byte[0]) {
+            @Override
+            public String getFilename() {
+                return safeName;
+            }
+        };
+        body.add("file", resource);
+        return executeRequest(() -> restClient.post()
+                .uri("/extract-material-text")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .body(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                    String error = "";
+                    try {
+                        error = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    throw new AiEngineBadRequestException("Invalid request to AI Engine: " + error);
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> throw5xxException(res))
+                .body(new ParameterizedTypeReference<AiEngineResponse<ExtractMaterialTextAiResponse>>() {}));
+    }
+
+    private void throw5xxException(org.springframework.http.client.ClientHttpResponse res) {
+        String body = "";
+        try {
+            body = new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {}
+        try {
+            if (res.getStatusCode().value() == 503 || body.contains("SERVICE_BUSY") || body.toLowerCase().contains("service busy")) {
+                throw new AiEngineUnavailableException("Service busy, try again");
+            }
+        } catch (AiEngineUnavailableException ex) {
+            throw ex;
+        } catch (Exception ignored) {}
+        throw new AiEngineUnavailableException("AI Engine is unavailable");
     }
 
     private <T> T executeRequest(RequestExecutor<AiEngineResponse<T>> executor) {
@@ -135,7 +223,8 @@ public class AiEngineClientImpl implements AiEngineClient {
         } catch (AiEngineException ex) {
             throw ex;
         } catch (Exception ex) {
-            if (ex.getMessage() != null && ex.getMessage().toLowerCase().contains("timeout")) {
+            String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+            if (msg.contains("timeout") || msg.contains("timed out")) {
                 throw new AiEngineTimeoutException("Timeout communicating with AI Engine");
             }
             throw new AiEngineUnavailableException("Error communicating with AI Engine: " + ex.getMessage());

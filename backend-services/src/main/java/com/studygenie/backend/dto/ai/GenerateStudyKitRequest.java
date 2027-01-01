@@ -33,14 +33,75 @@ public record GenerateStudyKitRequest(
     String quizType,
 
     @JsonProperty("course_difficulty")
-    @JsonAlias({"course_difficulty", "courseDifficulty", "difficulty"})
-    String courseDifficulty
+    @JsonAlias({"course_difficulty", "courseDifficulty"})
+    String courseDifficulty,
+
+    @JsonProperty("course_id")
+    @JsonAlias({"course_id", "courseId"})
+    Long courseId,
+
+    @JsonProperty("total_questions")
+    @JsonAlias({"total_questions", "totalQuestions", "question_count", "questionCount"})
+    Integer totalQuestions,
+
+    @JsonProperty("difficulty")
+    @JsonAlias({"difficulty", "quiz_difficulty", "quizDifficulty"})
+    String difficulty
 ) {
+    public GenerateStudyKitRequest {
+        if (quizType == null || quizType.isBlank()) {
+            quizType = "MIXED";
+        }
+        if (difficulty == null || difficulty.isBlank()) {
+            difficulty = "MEDIUM";
+        } else {
+            difficulty = difficulty.trim().toUpperCase(java.util.Locale.ROOT);
+        }
+        if (language == null || language.isBlank()) {
+            language = "auto";
+        }
+        if (flashcardsPerTopic <= 0) {
+            flashcardsPerTopic = 10;
+        }
+        if (questionsPerTopic <= 0) {
+            questionsPerTopic = 5;
+        } else if (questionsPerTopic > 30) {
+            questionsPerTopic = 30;
+        }
+        if (totalQuestions != null) {
+            totalQuestions = Math.max(1, Math.min(30, totalQuestions));
+        }
+        if (topics != null) {
+            topics = topics.stream()
+                    .map(t -> t == null ? null : new TopicInput(
+                            t.ref(),
+                            t.chapterTitle(),
+                            t.subtopics(),
+                            t.sourceExcerpt(),
+                            Boolean.TRUE.equals(t.isHeavilyTested()),
+                            Boolean.TRUE.equals(t.isHard())
+                    ))
+                    .toList();
+        }
+    }
+
     public GenerateStudyKitRequest(String courseName, String language, List<TopicInput> topics, int flashcardsPerTopic, int questionsPerTopic) {
-        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, "MIXED", null);
+        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, "MIXED", null, null);
     }
 
     public GenerateStudyKitRequest(String courseName, String language, List<TopicInput> topics, int flashcardsPerTopic, int questionsPerTopic, String quizType) {
-        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, quizType, null);
+        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, quizType, null, null);
+    }
+
+    public GenerateStudyKitRequest(String courseName, String language, List<TopicInput> topics, int flashcardsPerTopic, int questionsPerTopic, String quizType, String courseDifficulty) {
+        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, quizType, courseDifficulty, null, null);
+    }
+
+    public GenerateStudyKitRequest(String courseName, String language, List<TopicInput> topics, int flashcardsPerTopic, int questionsPerTopic, String quizType, String courseDifficulty, Long courseId) {
+        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, quizType, courseDifficulty, courseId, null, null);
+    }
+
+    public GenerateStudyKitRequest(String courseName, String language, List<TopicInput> topics, int flashcardsPerTopic, int questionsPerTopic, String quizType, String courseDifficulty, Long courseId, Integer totalQuestions) {
+        this(courseName, language, topics, flashcardsPerTopic, questionsPerTopic, quizType, courseDifficulty, courseId, totalQuestions, null);
     }
 }

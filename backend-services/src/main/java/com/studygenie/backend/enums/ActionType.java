@@ -2,6 +2,12 @@ package com.studygenie.backend.enums;
 
 public enum ActionType {
     QUIZ_PASSED,
+    QUIZ_ATTEMPTED,
     FLASHCARDS_REVIEWED,
-    SYLLABUS_UPLOADED
+    SYLLABUS_UPLOADED,
+    PLAN_TASK_COMPLETED,
+    TOPIC_COMPLETED,
+    PRACTICE_LOGGED,
+    POMODORO_COMPLETED,
+    DAILY_LOGIN
 }

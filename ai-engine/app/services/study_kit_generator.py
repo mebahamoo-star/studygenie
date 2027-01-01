@@ -1,11 +1,17 @@
 import asyncio
+import logging
 import random
+import re
 import time
 
 from app.config import settings
 from app.errors import AppError
-from app.llm.factory import get_provider
+from app.llm.base import ProviderRateLimited, ProviderTimeout
+from app.llm.cache import get_cache, make_cache_key
+from app.llm.factory import get_model_for_task, get_provider
 from app.prompts.study_kit import PROMPT_VERSION, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
+
+logger = logging.getLogger(__name__)
 from app.schemas.common import ResponseMeta, UsageMeta
 from app.schemas.study_kit import (
     FailedTopic,
@@ -19,7 +25,7 @@ from app.schemas.study_kit import (
 )
 
 
-def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand: random.Random, max_flashcards: int = 10, max_quiz: int = 5) -> TopicKit:
+def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand: random.Random, max_flashcards: int = 10, max_quiz: int = 5, quiz_type: str = "MIXED") -> TopicKit:
     valid_flashcards = []
     seen_fronts = set()
     for fc in result.flashcards:
@@ -65,9 +71,9 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
             opts = ["True", "False"]
             correct_idx = q.correct_option_index
             ans_text = (q.correct_answer_text or "").strip().lower()
-            if ans_text in ("true", "t", "1"):
+            if ans_text in ("true", "t", "1", "صحيح", "نعم", "صح"):
                 correct_idx = 0
-            elif ans_text in ("false", "f", "0"):
+            elif ans_text in ("false", "f", "0", "خطأ", "خطا", "لا"):
                 correct_idx = 1
             elif correct_idx not in (0, 1):
                 correct_idx = 0
@@ -99,6 +105,10 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
             
         seen_questions.add(q_text.lower())
 
+    req_quiz_type = (quiz_type or "MIXED").strip().upper()
+    if req_quiz_type in ("MCQ", "TRUE_FALSE", "SHORT_ANSWER"):
+        valid_quiz = [q for q in valid_quiz if q.type == req_quiz_type]
+
     if max_flashcards > 0:
         valid_flashcards = valid_flashcards[:max_flashcards]
     if max_quiz > 0:
@@ -107,13 +117,65 @@ def _validate_and_normalize_kit(topic: TopicInput, result: StudyKitResult, rand:
     if not valid_flashcards and not valid_quiz:
         raise ValueError("No valid items found after normalization")
         
-    return TopicKit(ref=topic.ref, flashcards=valid_flashcards, quiz=valid_quiz)
+    raw_title = (getattr(result, "quiz_title", None) or "").strip()
+    quiz_title = " ".join(raw_title.split()[:6]).rstrip(".,;:!?") if raw_title else None
+
+    return TopicKit(ref=topic.ref, quiz_title=quiz_title, flashcards=valid_flashcards, quiz=valid_quiz)
+
+
+_ARABIC_WORD_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
+
+
+def detect_topic_language(topic: TopicInput) -> str:
+    """Detect the dominant language ('ar' or 'en') from the chapter's actual content,
+    ignoring chapter_title and course_name.
+    """
+    content = (topic.source_excerpt or "").strip()
+    if not content and topic.subtopics:
+        content = " ".join(s.strip() for s in topic.subtopics if s and s.strip())
+
+    if not content:
+        return "en"
+
+    arabic_words = len(_ARABIC_WORD_RE.findall(content))
+    latin_words = len(_LATIN_WORD_RE.findall(content))
+
+    if arabic_words > 0 and arabic_words >= latin_words:
+        return "ar"
+    return "en"
 
 
 async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, rand: random.Random) -> tuple[TopicKit, FailedTopic, dict[str, int], str]:
     provider = get_provider()
+    provider_name = provider.__class__.__name__
+    target_model = get_model_for_task("study_kit")
+
+    cache = get_cache()
+    cache_key = make_cache_key(
+        "study_kit",
+        provider_name,
+        target_model,
+        {
+            "course_name": req.course_name,
+            "chapter_title": topic.chapter_title,
+            "subtopics": topic.subtopics,
+            "source_excerpt": topic.source_excerpt or "",
+            "flashcards_per_topic": req.flashcards_per_topic,
+            "questions_per_topic": req.questions_per_topic,
+            "quiz_type": getattr(req, "quiz_type", "MIXED") or "MIXED",
+            "difficulty": getattr(req, "difficulty", "MEDIUM") or "MEDIUM",
+        },
+    )
+    if provider_name != "FakeProvider":
+        cached = cache.get(cache_key)
+        if isinstance(cached, TopicKit):
+            return cached.model_copy(update={"ref": topic.ref}, deep=True), None, {"prompt_tokens": 0, "output_tokens": 0}, target_model
     
     quiz_type = getattr(req, "quiz_type", "MIXED") or "MIXED"
+    difficulty = (getattr(req, "difficulty", "MEDIUM") or "MEDIUM").strip().upper()
+    if difficulty not in {"EASY", "MEDIUM", "HARD"}:
+        difficulty = "MEDIUM"
     feedback_parts = []
     if getattr(topic, "is_heavily_tested", False):
         feedback_parts.append("HEAVILY TESTED on past exams (prioritize high-yield exam problem types, formulas, and mechanics)")
@@ -123,14 +185,17 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         feedback_parts.append(f"Course Difficulty: {req.course_difficulty}")
     feedback_context = "; ".join(feedback_parts) if feedback_parts else "Standard syllabus distribution"
 
+    detected_lang = detect_topic_language(topic)
     user_prompt = USER_PROMPT_TEMPLATE.format(
         course_name=req.course_name,
         chapter_title=topic.chapter_title,
+        detected_language=detected_lang,
         subtopics=", ".join(topic.subtopics) if topic.subtopics else "None",
         source_excerpt=topic.source_excerpt or "None",
         flashcards_per_topic=req.flashcards_per_topic,
         questions_per_topic=req.questions_per_topic,
         quiz_type=quiz_type,
+        difficulty=difficulty,
         feedback_context=feedback_context,
     )
 
@@ -138,19 +203,21 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         parsed_result, usage, model = await provider.generate_json(
             system=SYSTEM_PROMPT,
             user=user_prompt,
-            model=settings.llm_model_study_kit,
+            model=target_model,
             temperature=settings.llm_temperature_study_kit,
             max_output_tokens=settings.llm_max_output_tokens_study_kit,
             schema=StudyKitResult
         )
         
-        topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic)
+        topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic, quiz_type=quiz_type)
+        if provider_name != "FakeProvider":
+            cache.set(cache_key, topic_kit)
         return topic_kit, None, usage, model
     except Exception as e:
-        import traceback; traceback.print_exc()
-        # Returning failure
-        err_code = getattr(e, "error_code", "TOPIC_GENERATION_FAILED")
-        return None, FailedTopic(ref=topic.ref, error_code=err_code), {"prompt_tokens": 0, "output_tokens": 0}, settings.llm_model_study_kit
+        logger.error("job=study_kit topic=%s provider=%s error=%s", topic.ref, provider_name, e)
+        is_busy = isinstance(e, (ProviderRateLimited, ProviderTimeout)) or "503" in str(e)
+        err_code = "SERVICE_BUSY" if is_busy else getattr(e, "error_code", "TOPIC_GENERATION_FAILED")
+        return None, FailedTopic(ref=topic.ref, error_code=err_code), {"prompt_tokens": 0, "output_tokens": 0}, target_model
 
 async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> StudyKitResponseData:
     start_t = time.time()
@@ -167,19 +234,25 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
     topics = []
     failed_topics = []
     total_usage = {"prompt_tokens": 0, "output_tokens": 0}
-    last_model = settings.llm_model_study_kit
+    last_model = get_model_for_task("study_kit")
     
+    remaining_quiz_budget = min(30, req.total_questions or 30)
     for t_kit, f_kit, usage, model in results:
         total_usage["prompt_tokens"] += usage["prompt_tokens"]
         total_usage["output_tokens"] += usage["output_tokens"]
         last_model = model
         
         if t_kit:
+            if len(t_kit.quiz) > remaining_quiz_budget:
+                t_kit = t_kit.model_copy(update={"quiz": t_kit.quiz[:remaining_quiz_budget]})
+            remaining_quiz_budget = max(0, remaining_quiz_budget - len(t_kit.quiz))
             topics.append(t_kit)
         if f_kit:
             failed_topics.append(f_kit)
             
     if not topics:
+        if any(f.error_code == "SERVICE_BUSY" for f in failed_topics):
+            raise AppError(status_code=503, error_code="SERVICE_BUSY", message="Service busy, try again")
         raise AppError(status_code=502, error_code="ALL_TOPICS_FAILED", message="Failed to generate any valid study items")
 
     duration_ms = int((time.time() - start_t) * 1000)
@@ -192,4 +265,6 @@ async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> 
         request_id=""
     )
     
-    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta)
+    quiz_title = next((t.quiz_title for t in topics if getattr(t, "quiz_title", None)), None)
+
+    return StudyKitResponseData(topics=topics, failed_topics=failed_topics, meta=meta, quiz_title=quiz_title)

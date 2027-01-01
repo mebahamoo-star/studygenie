@@ -9,6 +9,27 @@ public class GamificationProperties {
     private Map<String, Integer> xpPerAction;
     private Map<String, Integer> dailyCapPerAction;
     private int streakBadgeThresholdDays = 3; // Default threshold
+    private String defaultTimezone = "Asia/Amman";
+    private int streakMaxGapDays = 2;
+    private int streakHourglassWindowHours = 4;
+
+    @org.springframework.beans.factory.annotation.Value("${streak.max-gap-days:2}")
+    public void setStreakMaxGapDays(int streakMaxGapDays) {
+        this.streakMaxGapDays = Math.max(1, streakMaxGapDays);
+    }
+
+    public int getStreakMaxGapDays() {
+        return streakMaxGapDays;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${streak.hourglass-window-hours:4}")
+    public void setStreakHourglassWindowHours(int streakHourglassWindowHours) {
+        this.streakHourglassWindowHours = Math.max(1, streakHourglassWindowHours);
+    }
+
+    public int getStreakHourglassWindowHours() {
+        return streakHourglassWindowHours;
+    }
 
     public Map<String, Integer> getXpPerAction() {
         return xpPerAction;
@@ -32,5 +53,13 @@ public class GamificationProperties {
 
     public void setStreakBadgeThresholdDays(int streakBadgeThresholdDays) {
         this.streakBadgeThresholdDays = streakBadgeThresholdDays;
+    }
+
+    public String getDefaultTimezone() {
+        return defaultTimezone;
+    }
+
+    public void setDefaultTimezone(String defaultTimezone) {
+        this.defaultTimezone = defaultTimezone;
     }
 }

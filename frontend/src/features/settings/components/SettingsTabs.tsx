@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bell,
   CalendarClock,
-  Database,
   Sparkles,
+  Timer,
   User,
 } from "lucide-react";
 import {
@@ -21,9 +20,8 @@ export interface SettingsTabItem {
 export const SETTINGS_TABS_LIST: SettingsTabItem[] = [
   { id: "profile", icon: User },
   { id: "study", icon: CalendarClock },
-  { id: "notifications", icon: Bell },
+  { id: "pomodoro", icon: Timer },
   { id: "privacy", icon: Sparkles },
-  { id: "data", icon: Database },
 ];
 
 export interface SettingsTabsProps {

@@ -102,8 +102,11 @@ public class SecurityConfig {
                     auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/swagger-ui", "/api/health").permitAll()
+                        .requestMatchers("/ws", "/ws/**").permitAll()
                         .requestMatchers("/api/internal/**").permitAll()
                         .requestMatchers("/api/admin/reports", "/api/admin/reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/chat-reports", "/api/admin/chat-reports/**").hasAnyRole("ADMIN", "MODERATOR")
+                        .requestMatchers("/api/admin/genie-reports", "/api/admin/genie-reports/**").hasAnyRole("ADMIN", "MODERATOR")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**", "/webjars/**").permitAll();
 
@@ -116,13 +119,17 @@ public class SecurityConfig {
                     auth
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/register",
+                                "/api/auth/verify-email",
+                                "/api/auth/resend-verification",
                                 "/api/auth/login",
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
                                 "/api/auth/forgot-password",
+                                "/api/auth/verify-reset-code",
                                 "/api/auth/reset-password").permitAll()
                         .requestMatchers("/api/auth/oauth/**").permitAll()
                         .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/users/avatars/**").permitAll()
 
                         // Intentionally public read-only catalog discovery endpoints for guests
                         .requestMatchers(HttpMethod.GET,
@@ -134,18 +141,16 @@ public class SecurityConfig {
 
                         // Protected course endpoints (matched before /api/v1/courses/*)
                         .requestMatchers("/api/v1/courses/enrolled", "/api/v1/courses/*/enroll", "/api/v1/courses/sync-enrolled").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*/files/*").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/courses/reports").hasAnyRole("ADMIN", "MODERATOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/courses/*/plan").authenticated()
-
-                        // Public read-only single course & topics view for catalog discovery
-                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*", "/api/v1/courses/*/topics").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/courses/*", "/api/v1/courses/*/topics", "/api/v1/courses/*/preview").authenticated()
 
                         // Course & topic deletion rules (Option 2 enforced in CourseService for topics/syllabus; ADMIN/MODERATOR for full course deletion)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*/topics/*", "/api/v1/courses/*/syllabus").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/courses/*").hasAnyRole("ADMIN", "MODERATOR")
 
-                        // Public read-only community exam challenges feed; all personal exam reads/writes require authentication
-                        .requestMatchers(HttpMethod.GET, "/api/v1/exams/challenges").permitAll()
+                        // All personal and community exam reads/writes require authentication
                         .requestMatchers("/api/v1/exams", "/api/v1/exams/**").authenticated()
 
                         // All write operations and AI/study endpoints require authentication
@@ -199,7 +204,17 @@ public class SecurityConfig {
                 "ionic://*",
                 "http://10.0.2.2*",
                 "http://127.0.0.1*",
-                "http://192.168.*"
+                "https://127.0.0.1*",
+                "http://192.168.*",
+                "https://192.168.*",
+                "http://10.*",
+                "https://10.*",
+                "http://172.*",
+                "https://172.*",
+                "http://100.*",
+                "https://100.*",
+                "http://*.local*",
+                "https://*.local*"
         ));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "Accept", "X-Requested-With", "Origin"));

@@ -8,14 +8,26 @@ export interface AdminGuardDeps {
   getMe?: () => Promise<UserSummary>;
 }
 
+const ADMIN_GUARD_TTL_MS = 5 * 60 * 1000;
 let cachedAdminCheck: { user: UserSummary; ts: number; token: string | null } | null = null;
+let inFlightAdminCheck: Promise<UserSummary> | null = null;
 
 export function clearAdminGuardCache() {
   cachedAdminCheck = null;
+  inFlightAdminCheck = null;
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener("sg-session-cleared", () => clearAdminGuardCache());
+  window.addEventListener("sg-auth-401", () => clearAdminGuardCache());
+  window.addEventListener("sg-user-sync", (e: Event) => {
+    const detail = (e as CustomEvent<UserSummary>).detail;
+    if (detail) {
+      cachedAdminCheck = { user: detail, ts: Date.now(), token: getStoredAccessToken() };
+    } else {
+      clearAdminGuardCache();
+    }
+  });
 }
 
 /**
@@ -36,12 +48,12 @@ export async function verifyAdminRouteAccess(
 
   const currentToken = getStoredAccessToken();
 
-  // If using default getMe and recently verified within 10s with the same token, return cached result
+  // If using default getMe and recently verified within 5 min with the same token, return cached result
   if (
     !deps.getMe &&
     cachedAdminCheck &&
     cachedAdminCheck.token === currentToken &&
-    Date.now() - cachedAdminCheck.ts < 10_000
+    Date.now() - cachedAdminCheck.ts < ADMIN_GUARD_TTL_MS
   ) {
     const cached = cachedAdminCheck.user;
     if (cached.role === "MODERATOR" && !pathname.startsWith("/admin/reports")) {
@@ -52,7 +64,16 @@ export async function verifyAdminRouteAccess(
 
   let currentUser: UserSummary | null = null;
   try {
-    currentUser = await getMe();
+    if (!deps.getMe) {
+      if (!inFlightAdminCheck) {
+        inFlightAdminCheck = getMe().finally(() => {
+          inFlightAdminCheck = null;
+        });
+      }
+      currentUser = await inFlightAdminCheck;
+    } else {
+      currentUser = await getMe();
+    }
   } catch {
     // If the call failed (e.g. expired access token), attempt token refresh and retry before redirecting
     try {

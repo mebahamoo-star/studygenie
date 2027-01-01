@@ -5,17 +5,15 @@ import {
   BarChart2,
   BookOpen,
   Calendar,
-  Check,
   ChevronDown,
   Clock,
-  Edit3,
   LogOut,
   RotateCcw,
   Trophy,
   Users,
-  X,
 } from "lucide-react";
 import "@/features/post-exam/i18n";
+import { USE_POST_EXAM_MOCK_API } from "@/features/post-exam/api/postExamApi";
 import { useEnrollmentStatus } from "@/features/post-exam/hooks/useEnrollmentStatus";
 import type { PostExamEnrollment } from "@/features/post-exam/constants/postExamConstants";
 import { SettingsCard } from "../components/SettingsCard";
@@ -26,33 +24,31 @@ const DEFAULT_REOPENED_PROGRESS_PERCENT = 100;
 
 export interface CoursesSectionProps {
   courses: EnrolledCourseItem[];
-  onUpdateExamDate: (courseId: string, examDate: string) => Promise<void>;
+  onUpdateExamDate?: (courseId: string, examDate: string) => Promise<void>;
   onLeaveChallenge: (courseId: string) => Promise<void>;
   onShowToast: (type: "success" | "error", message: string) => void;
 }
 
 export function CoursesSection({
   courses,
-  onUpdateExamDate,
   onLeaveChallenge,
   onShowToast,
 }: CoursesSectionProps) {
   const { t, i18n } = useTranslation();
   const isArabic = i18n.language === "ar";
-  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
-  const [draftDate, setDraftDate] = useState<string>("");
-  const [savingDateId, setSavingDateId] = useState<string | null>(null);
 
   const [courseToLeave, setCourseToLeave] = useState<EnrolledCourseItem | null>(
     null
   );
   const [isLeaving, setIsLeaving] = useState<boolean>(false);
 
+  const showRealLifecycleSections = !USE_POST_EXAM_MOCK_API;
+
   const {
     enrollments,
     reopenEnrollment,
     archiveEnrollment,
-  } = useEnrollmentStatus();
+  } = useEnrollmentStatus(undefined, { enabled: showRealLifecycleSections });
 
   const [enrollmentToReopen, setEnrollmentToReopen] =
     useState<PostExamEnrollment | null>(null);
@@ -101,25 +97,6 @@ export function CoursesSection({
 
     return [...existingActive, ...reopenedActive];
   }, [courses, enrollments, isArabic]);
-
-  const handleStartEditDate = (course: EnrolledCourseItem) => {
-    setEditingCourseId(course.id);
-    setDraftDate(course.examDate);
-  };
-
-  const handleSaveDate = async (courseId: string) => {
-    if (!draftDate) return;
-    setSavingDateId(courseId);
-    try {
-      await onUpdateExamDate(courseId, draftDate);
-      setEditingCourseId(null);
-      onShowToast("success", t("toasts.courseUpdated"));
-    } catch (err: any) {
-      onShowToast("error", err?.message || t("toasts.saveError"));
-    } finally {
-      setSavingDateId(null);
-    }
-  };
 
   const handleConfirmLeave = async () => {
     if (!courseToLeave) return;
@@ -203,9 +180,6 @@ export function CoursesSection({
             ) : (
               <div className="divide-y divide-slate-100">
                 {activeCourses.map((course) => {
-                  const isEditing = editingCourseId === course.id;
-                  const isSaving = savingDateId === course.id;
-
                   return (
                     <div
                       key={course.id}
@@ -255,37 +229,9 @@ export function CoursesSection({
                         </div>
                       </div>
 
-                      {/* Exam Date Picker & Leave Challenge Button */}
+                      {/* Exam Date (read-only) & Leave Challenge Button */}
                       <div className="flex flex-wrap items-center gap-2.5 lg:ms-auto">
-                        {isEditing ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="date"
-                              value={draftDate}
-                              onChange={(e) => setDraftDate(e.target.value)}
-                              aria-label={t("courses.examDateLabel")}
-                              className="min-h-[44px] rounded-[10px] border border-indigo-300 bg-white px-2.5 py-1.5 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 sm:text-xs"
-                            />
-                            <button
-                              type="button"
-                              disabled={isSaving}
-                              onClick={() => handleSaveDate(course.id)}
-                              aria-label={t("courses.saveDateBtn")}
-                              className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 disabled:opacity-50"
-                            >
-                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{t("courses.saveDateBtn")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingCourseId(null)}
-                              aria-label={t("page.cancel")}
-                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ) : (
+                        {course.examDate ? (
                           <div className="flex items-center gap-2 rounded-[12px] border border-slate-200/80 bg-slate-50/70 px-3 py-1.5">
                             <Calendar
                               className="h-3.5 w-3.5 text-indigo-600"
@@ -297,17 +243,8 @@ export function CoursesSection({
                             <span className="text-xs font-bold tabular-nums text-slate-900">
                               {course.examDate}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditDate(course)}
-                              aria-label={`${t("courses.editDateBtn")} ${course.name}`}
-                              className="ms-1 inline-flex min-h-[36px] items-center gap-1 rounded-[8px] bg-white px-2 py-1 text-[11px] font-semibold text-indigo-600 shadow-2xs transition-colors duration-150 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600"
-                            >
-                              <Edit3 className="h-3 w-3" aria-hidden="true" />
-                              <span>{t("page.edit")}</span>
-                            </button>
                           </div>
-                        )}
+                        ) : null}
 
                         <button
                           type="button"
@@ -325,7 +262,8 @@ export function CoursesSection({
             )}
           </section>
 
-          {/* Completed Courses Group */}
+          {/* Completed Courses Group (hidden while backed only by mock data) */}
+          {showRealLifecycleSections && (
           <section
             aria-labelledby="settings-completed-courses-heading"
             className="border-t border-slate-100 pt-6"
@@ -420,9 +358,10 @@ export function CoursesSection({
               </div>
             )}
           </section>
+          )}
 
-          {/* Collapsed Archived Courses Accordion */}
-          {archivedEnrollments.length > 0 && (
+          {/* Collapsed Archived Courses Accordion (hidden while backed only by mock data) */}
+          {showRealLifecycleSections && archivedEnrollments.length > 0 && (
             <section className="border-t border-slate-100 pt-5">
               <button
                 type="button"

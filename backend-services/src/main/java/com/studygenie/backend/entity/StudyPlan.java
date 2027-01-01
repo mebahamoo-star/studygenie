@@ -10,7 +10,9 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "study_plans", uniqueConstraints = {
-    @UniqueConstraint(columnNames = {"student_id", "course_id"})
+    @UniqueConstraint(name = "uk_study_plans_student_course_exam", columnNames = {"student_id", "course_id", "exam_type"})
+}, indexes = {
+    @Index(name = "idx_study_plans_student_course", columnList = "student_id, course_id")
 })
 @Getter
 @Setter
@@ -40,6 +42,47 @@ public class StudyPlan {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    @Column(name = "mode", length = 20)
+    private String mode;
+
+    @Column(name = "daily_hours")
+    private Double dailyHours;
+
+    @Column(name = "rest_weekdays", length = 50)
+    private String restWeekdays;
+
+    @Column(name = "buffer_days")
+    private Integer bufferDays;
+
+    @Column(name = "study_days")
+    private Integer studyDays;
+
+    @Column(name = "capacity_minutes")
+    private Integer capacityMinutes;
+
+    @Column(name = "feasible")
+    private Boolean feasible;
+
+    @Column(name = "warnings_json", columnDefinition = "TEXT")
+    private String warningsJson;
+
+    @Column(name = "skipped_topics_json", columnDefinition = "TEXT")
+    private String skippedTopicsJson;
+
+    @Column(name = "weekday_hours_json", columnDefinition = "TEXT")
+    private String weekdayHoursJson;
+
+    @Builder.Default
+    @Column(name = "exam_type", length = 20)
+    private String examType = "FINAL";
+
+    @Column(name = "selected_topic_ids_json", columnDefinition = "TEXT")
+    private String selectedTopicIdsJson;
+
+    @Builder.Default
+    @Column(name = "archived")
+    private Boolean archived = false;
 
     @Override
     public boolean equals(Object o) {

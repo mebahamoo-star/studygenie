@@ -6,7 +6,7 @@ export const getRouter = () => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: 60 * 1000, // 60 seconds fresh cache: switching pages is instant with zero loading lag
+        staleTime: 3 * 60 * 1000, // 3 minutes fresh cache: navigating back to dashboard/tabs skips refetch
         gcTime: 10 * 60 * 1000, // 10 minutes cache retention in memory
         refetchOnWindowFocus: false, // Prevents background re-fetching delays when switching tabs
         refetchOnMount: false, // Serves cached data immediately without mounting spinner
@@ -21,7 +21,7 @@ export const getRouter = () => {
     scrollRestoration: true,
     defaultPreload: "intent", // Automatically preloads route code and data on hover/touchstart
     defaultPreloadDelay: 30, // 30ms hover threshold (near-instantaneous preload)
-    defaultPreloadStaleTime: 60_000, // 1-minute route preload cache
+    defaultPreloadStaleTime: 3 * 60 * 1000, // 3-minute route preload cache
   });
 
   return router;

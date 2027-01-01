@@ -21,6 +21,7 @@
   "tabs": {
     "profile": "Profile",
     "study": "Study",
+    "pomodoro": "Pomodoro",
     "notifications": "Notifications",
     "privacy": "Privacy & Experience",
     "data": "My Data"
@@ -149,10 +150,10 @@
     "currentSessionTitle": "Current Browser Session",
     "currentSessionBadge": "Active now",
     "logoutAllLabel": "Sign out everywhere else",
-    "logoutAllHelper": "Revoke all active JWT refresh tokens across other laptops, tablets, and phones.",
+    "logoutAllHelper": "Revokes all active refresh tokens across your devices. Existing access tokens remain valid until they expire.",
     "logoutAllBtn": "Log out from all devices",
     "logoutAllModalTitle": "Log out from all devices?",
-    "logoutAllModalDesc": "This will immediately terminate all active sessions on other devices and require signing in again."
+    "logoutAllModalDesc": "This revokes all refresh tokens so other devices must sign in again. Existing short-lived access tokens remain valid until they expire."
   },
   "study": {
     "availabilityCardTitle": "Weekly Availability Grid",
@@ -160,6 +161,7 @@
     "totalWeeklyHours": "Total weekly capacity",
     "hoursUnit": "hrs / week",
     "dailyHoursUnit": "h",
+    "maxDailyHoursError": "You can select at most {{max}} hours on {{day}}.",
     "copyMondayBtn": "Copy Monday to all weekdays",
     "clearAllBtn": "Clear all",
     "heatmapLegendLow": "Unavailable",
@@ -251,7 +253,11 @@
     "experienceCardTitle": "Appearance, Gamification & Sensory Feedback",
     "experienceCardDescription": "Control dark mode theme, celebration effects, UI motion, and Genie companion interactions.",
     "darkModeLabel": "Dark Mode (Night Focus Theme)",
-    "darkModeHelper": "Switch the application appearance between Modern Light and Night Focus dark theme.",
+    "darkModeHelper": "Switch the application appearance between Light, Night Focus dark, or Auto (day/night by device time).",
+    "darkModeAutoHelper": "Auto mode is active: Light during the day (6:00 AM – 7:00 PM) and Night Mode at night (7:00 PM – 6:00 AM).",
+    "themeModeLight": "Light",
+    "themeModeDark": "Dark",
+    "themeModeAuto": "Auto",
     "soundsLabel": "Sound Effects",
     "soundsHelper": "Play audio chimes when completing Pomodoro sprints, quizzes, and level-ups.",
     "animationsLabel": "UI Micro-Animations",

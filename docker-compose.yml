@@ -7,7 +7,6 @@ networks:
 
 volumes:
   db_data:
-  n8n_data:
 
 services:
   mysql:
@@ -89,27 +88,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  n8n:
-    image: n8nio/n8n:1.64.0
-    container_name: studygenie_n8n
-    networks:
-      - public
-      - internal
-    ports:
-      - "5678:5678"
-    environment:
-      N8N_BASIC_AUTH_ACTIVE: ${N8N_BASIC_AUTH_ACTIVE:-true}
-      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER:-admin}
-      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD:-admin}
-      DB_TYPE: sqlite
-    volumes:
-      - n8n_data:/home/node/.n8n
-    restart: unless-stopped
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
 
 
   # TODO: uncomment once the frontend/ folder exists

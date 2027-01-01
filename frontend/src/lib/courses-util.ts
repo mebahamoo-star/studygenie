@@ -144,13 +144,34 @@ export function getUserCourses(): Course[] {
 }
 
 export function saveUserCourses(courses: Course[]): void {
-  try {
-    const prefix = getUserStoragePrefix();
-    const sanitized = sanitizeUserCourses(courses);
-    localStorage.setItem(`sg-${prefix}-courses`, JSON.stringify(sanitized));
+  const prefix = getUserStoragePrefix();
+  const sanitized = sanitizeUserCourses(courses);
+
+  const persist = (payload: Course[]) => {
+    localStorage.setItem(`sg-${prefix}-courses`, JSON.stringify(payload));
     if (prefix === "guest") {
-      localStorage.setItem("sg-user-courses", JSON.stringify(sanitized));
+      localStorage.setItem("sg-user-courses", JSON.stringify(payload));
     }
+  };
+
+  try {
+    persist(sanitized);
+  } catch {
+    // Retry with compacted contentExcerpt if localStorage quota is exceeded across multiple chapters
+    try {
+      const compacted = sanitized.map((c) => ({
+        ...c,
+        topics: (c.topics || []).map((t) =>
+          t.contentExcerpt && t.contentExcerpt.length > 2500
+            ? { ...t, contentExcerpt: t.contentExcerpt.slice(0, 2500) }
+            : t
+        ),
+      }));
+      persist(compacted);
+    } catch {}
+  }
+
+  try {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("sg-courses-updated"));
     }
@@ -324,14 +345,38 @@ export function toLocalDateStr(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+export interface SavedQuizReviewItem {
+  questionId: string;
+  question: string;
+  userAnswer: string;
+  correctAnswer: string;
+  correct: boolean;
+  explanation?: string;
+}
+
 export interface SavedQuizScore {
   id: string;
   date: string;
+  title?: string;
+  quizId?: string;
+  courseId?: string;
   courseName?: string;
+  kitId?: string | null;
+  chapters?: string[];
+  quizType?: string;
+  difficulty?: string;
   score: number;
   total: number;
   percentage: number;
   xpAwarded: number;
+  questions?: Array<{
+    id: string;
+    type?: string;
+    q: string;
+    options?: string[];
+    chapter?: string;
+  }>;
+  reviewItems?: SavedQuizReviewItem[];
 }
 
 export function saveQuizScore(record: SavedQuizScore): void {
@@ -360,6 +405,74 @@ export function saveQuizScore(record: SavedQuizScore): void {
 
     window.dispatchEvent(new Event("sg-quiz-scores-updated"));
     window.dispatchEvent(new Event("storage"));
+  } catch {}
+}
+
+export interface SavedQuizQuestionItem {
+  id: string;
+  type?: string;
+  q: string;
+  options?: string[];
+  correctOptionIndex?: number;
+  correctAnswerText?: string | null;
+  explanation?: string;
+  chapter?: string;
+}
+
+export interface SavedQuizRecord {
+  id: string;
+  kitId?: string | null;
+  courseId?: string;
+  courseName?: string;
+  title?: string;
+  chapters?: string[];
+  quizType?: string;
+  difficulty?: string;
+  createdAt: string;
+  language?: string;
+  questions: SavedQuizQuestionItem[];
+}
+
+export function saveGeneratedQuiz(record: SavedQuizRecord): void {
+  try {
+    const prefix = getUserStoragePrefix();
+    const key = `sg-${prefix}-generated-quizzes`;
+    const raw = localStorage.getItem(key) || "[]";
+    const list: SavedQuizRecord[] = Array.isArray(JSON.parse(raw)) ? JSON.parse(raw) : [];
+    const filtered = list.filter((item) => item.id !== record.id && (!record.kitId || item.kitId !== record.kitId));
+    filtered.unshift(record);
+    localStorage.setItem(key, JSON.stringify(filtered.slice(0, 100)));
+  } catch {}
+}
+
+export function getGeneratedQuizzes(): SavedQuizRecord[] {
+  try {
+    const prefix = getUserStoragePrefix();
+    const raw = localStorage.getItem(`sg-${prefix}-generated-quizzes`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function deleteIncompleteQuizScores(idsToDelete: string[]): void {
+  if (!idsToDelete.length) return;
+  try {
+    const idSet = new Set(idsToDelete);
+    const prefix = getUserStoragePrefix();
+    const keys = [`sg-${prefix}-quiz-scores`, "sg-quiz-scores"];
+    for (const key of keys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const next = parsed.filter((item: SavedQuizScore) => !idSet.has(item.id));
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+    window.dispatchEvent(new Event("sg-quiz-scores-updated"));
   } catch {}
 }
 

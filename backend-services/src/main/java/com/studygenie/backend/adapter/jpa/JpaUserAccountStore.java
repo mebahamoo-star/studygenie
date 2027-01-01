@@ -1,16 +1,22 @@
 package com.studygenie.backend.adapter.jpa;
 
 import com.studygenie.backend.entity.Student;
+import com.studygenie.backend.entity.University;
 import com.studygenie.backend.entity.enums.AccountStatus;
 import com.studygenie.backend.entity.enums.Role;
 import com.studygenie.backend.exception.DuplicateResourceException;
 import com.studygenie.backend.repository.StudentRepository;
+import com.studygenie.backend.repository.UniversityRepository;
 import com.studygenie.backend.service.auth.UserAccount;
 import com.studygenie.backend.service.auth.UserAccountStore;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -21,12 +27,35 @@ import java.util.stream.Collectors;
 public class JpaUserAccountStore implements UserAccountStore {
 
     private final StudentRepository studentRepository;
+    private final UniversityRepository universityRepository;
 
     public JpaUserAccountStore(StudentRepository studentRepository) {
+        this(studentRepository, null);
+    }
+
+    @Autowired
+    public JpaUserAccountStore(StudentRepository studentRepository, UniversityRepository universityRepository) {
         this.studentRepository = studentRepository;
+        this.universityRepository = universityRepository;
+    }
+
+    private University resolveDefaultUniversity() {
+        if (universityRepository == null) {
+            return null;
+        }
+        List<University> all = universityRepository.findAll();
+        if (all.isEmpty()) {
+            return null;
+        }
+        return all.stream()
+                .filter(u -> u.getName() != null && u.getName().toLowerCase().contains("utah"))
+                .findFirst()
+                .orElse(all.get(0));
     }
 
     private UserAccount mapToRecord(Student student) {
+        University uni = student.getUniversity();
+        com.studygenie.backend.entity.College col = student.getCollegeRef();
         return new UserAccount(
                 student.getId(),
                 student.getFullName(),
@@ -34,18 +63,32 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.getPassword(),
                 student.getCreatedAt() != null ? student.getCreatedAt().toInstant(ZoneOffset.UTC) : null,
                 student.getRole(),
-                student.getStatus()
+                student.getStatus(),
+                student.getAvatarUrl(),
+                student.getAvatarPath(),
+                student.getAvatarUpdatedAt() != null ? student.getAvatarUpdatedAt().toInstant(ZoneOffset.UTC) : null,
+                student.isEmailVerified(),
+                uni != null ? uni.getId() : null,
+                uni != null ? uni.getName() : null,
+                student.getFullNameUpdatedAt() != null ? student.getFullNameUpdatedAt().toInstant(ZoneOffset.UTC) : null,
+                student.getTimezone(),
+                student.getEffectiveCollegeName(),
+                col != null ? col.getId() : null,
+                student.getDepartment(),
+                student.isShowInCommunityLists()
         );
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<UserAccount> findByEmail(String normalizedEmail) {
-        return studentRepository.findByEmail(normalizedEmail).map(this::mapToRecord);
+        return studentRepository.findByEmailWithAffiliation(normalizedEmail).map(this::mapToRecord);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<UserAccount> findById(Long id) {
-        return studentRepository.findById(id).map(this::mapToRecord);
+        return studentRepository.findByIdWithAffiliation(id).map(this::mapToRecord);
     }
 
     @Override
@@ -64,13 +107,14 @@ public class JpaUserAccountStore implements UserAccountStore {
                 .fullName(fullName)
                 .email(normalizedEmail) // Already normalized by AuthService
                 .password(passwordHash)
-                .university(null)
+                .university(resolveDefaultUniversity())
                 .geniePoints(0)
                 .streakCount(0)
                 .lastStudyDate(null)
                 .authProvider("LOCAL")
                 .role(Role.STUDENT)
                 .status(AccountStatus.ACTIVE)
+                .emailVerified(false)
                 .build();
         try {
             Student saved = studentRepository.saveAndFlush(student);
@@ -98,6 +142,10 @@ public class JpaUserAccountStore implements UserAccountStore {
                 student.setAvatarUrl(avatarUrl);
                 changed = true;
             }
+            if (!student.isEmailVerified()) {
+                student.setEmailVerified(true);
+                changed = true;
+            }
             if (changed) {
                 student = studentRepository.save(student);
             }
@@ -110,6 +158,7 @@ public class JpaUserAccountStore implements UserAccountStore {
                 .fullName((fullName != null && !fullName.isBlank()) ? fullName : normalizedEmail.split("@")[0])
                 .email(normalizedEmail)
                 .password(randomPasswordHash)
+                .university(resolveDefaultUniversity())
                 .authProvider(provider)
                 .providerId(providerId)
                 .avatarUrl(avatarUrl)
@@ -118,6 +167,7 @@ public class JpaUserAccountStore implements UserAccountStore {
                 .longestStreakDays(0)
                 .role(Role.STUDENT)
                 .status(AccountStatus.ACTIVE)
+                .emailVerified(true)
                 .build();
 
         Student saved = studentRepository.saveAndFlush(newStudent);
@@ -128,7 +178,63 @@ public class JpaUserAccountStore implements UserAccountStore {
     public void updatePassword(String normalizedEmail, String newPasswordHash) {
         studentRepository.findByEmail(normalizedEmail).ifPresent(student -> {
             student.setPassword(newPasswordHash);
-            studentRepository.save(student);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updatePasswordById(Long userId, String newPasswordHash) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setPassword(newPasswordHash);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateFullName(Long userId, String fullName) {
+        updateFullName(userId, fullName, Instant.now());
+    }
+
+    @Override
+    public void updateFullName(Long userId, String fullName, Instant fullNameUpdatedAt) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setFullName(fullName);
+            student.setFullNameUpdatedAt(
+                    fullNameUpdatedAt != null
+                            ? LocalDateTime.ofInstant(fullNameUpdatedAt, ZoneOffset.UTC)
+                            : null
+            );
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateTimezone(Long userId, String timezone) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setTimezone(timezone);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateCollege(Long userId, String college) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setCollege(college);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateAvatar(Long userId, String avatarUrl, String avatarPath, Instant avatarUpdatedAt) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setAvatarUrl(avatarUrl);
+            student.setAvatarPath(avatarPath);
+            student.setAvatarUpdatedAt(
+                    avatarUpdatedAt != null
+                            ? LocalDateTime.ofInstant(avatarUpdatedAt, ZoneOffset.UTC)
+                            : null
+            );
+            studentRepository.saveAndFlush(student);
         });
     }
 
@@ -144,6 +250,40 @@ public class JpaUserAccountStore implements UserAccountStore {
     public void updateStatus(Long userId, AccountStatus status) {
         studentRepository.findById(userId).ifPresent(student -> {
             student.setStatus(status != null ? status : AccountStatus.ACTIVE);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public void updateEmailVerificationOtp(Long userId, String otpHash, Instant expiresAt, Instant sentAt) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setVerificationOtpHash(otpHash);
+            student.setVerificationOtpExpiresAt(expiresAt != null ? LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC) : null);
+            student.setVerificationOtpSentAt(sentAt != null ? LocalDateTime.ofInstant(sentAt, ZoneOffset.UTC) : null);
+            studentRepository.saveAndFlush(student);
+        });
+    }
+
+    @Override
+    public Optional<EmailVerificationState> findEmailVerificationState(String normalizedEmail) {
+        return studentRepository.findByEmail(normalizedEmail).map(student -> new EmailVerificationState(
+                student.getId(),
+                student.getFullName(),
+                student.getEmail(),
+                student.isEmailVerified(),
+                student.getVerificationOtpHash(),
+                student.getVerificationOtpExpiresAt() != null ? student.getVerificationOtpExpiresAt().toInstant(ZoneOffset.UTC) : null,
+                student.getVerificationOtpSentAt() != null ? student.getVerificationOtpSentAt().toInstant(ZoneOffset.UTC) : null
+        ));
+    }
+
+    @Override
+    public void markEmailVerified(Long userId) {
+        studentRepository.findById(userId).ifPresent(student -> {
+            student.setEmailVerified(true);
+            student.setVerificationOtpHash(null);
+            student.setVerificationOtpExpiresAt(null);
+            student.setVerificationOtpSentAt(null);
             studentRepository.saveAndFlush(student);
         });
     }

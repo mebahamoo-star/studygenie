@@ -1,22 +1,28 @@
 package com.studygenie.backend.service.port;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studygenie.backend.dto.ai.FlashcardDto;
 import com.studygenie.backend.dto.ai.ParseResponseData;
 import com.studygenie.backend.dto.ai.TopicItem;
 import com.studygenie.backend.entity.College;
 import com.studygenie.backend.entity.Course;
 import com.studygenie.backend.entity.Flashcard;
+import com.studygenie.backend.entity.Student;
 import com.studygenie.backend.entity.Syllabus;
 import com.studygenie.backend.entity.Topic;
 import com.studygenie.backend.entity.enums.CourseStatus;
 import com.studygenie.backend.repository.CollegeRepository;
 import com.studygenie.backend.repository.CourseRepository;
 import com.studygenie.backend.repository.FlashcardRepository;
+import com.studygenie.backend.repository.StudentRepository;
 import com.studygenie.backend.repository.SyllabusRepository;
 import com.studygenie.backend.repository.TopicRepository;
+import com.studygenie.backend.security.AuthenticatedUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,25 +43,35 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
     private final SyllabusRepository syllabusRepository;
     private final TopicRepository topicRepository;
     private final FlashcardRepository flashcardRepository;
+    private final StudentRepository studentRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public JpaSyllabusResultStore(CourseRepository courseRepository,
                                   CollegeRepository collegeRepository,
                                   SyllabusRepository syllabusRepository,
                                   TopicRepository topicRepository,
-                                  FlashcardRepository flashcardRepository) {
+                                  FlashcardRepository flashcardRepository,
+                                  StudentRepository studentRepository) {
         this.courseRepository = courseRepository;
         this.collegeRepository = collegeRepository;
         this.syllabusRepository = syllabusRepository;
         this.topicRepository = topicRepository;
         this.flashcardRepository = flashcardRepository;
+        this.studentRepository = studentRepository;
     }
 
     @Override
     @Transactional
     public void save(Long courseId, String courseName, ParseResponseData data) {
+        saveAndResolveCourseId(courseId, courseName, data);
+    }
+
+    @Override
+    @Transactional
+    public Long saveAndResolveCourseId(Long courseId, String courseName, ParseResponseData data) {
         if (data == null || data.topics() == null || data.topics().isEmpty()) {
             log.warn("No topics in ParseResponseData to save.");
-            return;
+            return courseId;
         }
 
         Course course = null;
@@ -86,17 +102,22 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
                 log.info("Created new course '{}' (ID: {}) for parsed syllabus", course.getName(), course.getId());
             } else {
                 log.error("Cannot save syllabus: No college found in database.");
-                return;
+                return courseId;
             }
         }
 
         // Find or create Syllabus
         Syllabus syllabus = syllabusRepository.findByCourseId(course.getId()).orElse(null);
+        Student uploader = resolveCurrentStudent();
         if (syllabus == null) {
             syllabus = Syllabus.builder()
                     .course(course)
+                    .uploadedBy(uploader)
                     .createdAt(LocalDateTime.now())
                     .build();
+            syllabus = syllabusRepository.save(syllabus);
+        } else if (syllabus.getUploadedBy() == null && uploader != null) {
+            syllabus.setUploadedBy(uploader);
             syllabus = syllabusRepository.save(syllabus);
         }
 
@@ -130,14 +151,36 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
                 continue;
             }
 
-            double hrs = item.estimatedHours() > 0 ? item.estimatedHours() : 0.5;
+            double hrs = item.estimatedHours() > 0 ? item.estimatedHours() : 0.17;
             int imp = item.importance() > 0 ? item.importance() : 3;
+            String reviewJson = null;
+            try {
+                java.util.Map<String, Object> reviewPayload = new java.util.LinkedHashMap<>();
+                if (item.keyPoints() != null && !item.keyPoints().isEmpty()) {
+                    reviewPayload.put("keyPoints", item.keyPoints());
+                }
+                if (item.keyTerms() != null && !item.keyTerms().isEmpty()) {
+                    reviewPayload.put("keyTerms", item.keyTerms());
+                }
+                if (item.quickCheckQuestion() != null) {
+                    reviewPayload.put("quickCheckQuestion", item.quickCheckQuestion());
+                }
+                if (!reviewPayload.isEmpty()) {
+                    reviewJson = objectMapper.writeValueAsString(reviewPayload);
+                }
+            } catch (Exception ex) {
+                log.warn("Could not serialize reviewDataJson for topic '{}': {}", rawTitle, ex.getMessage());
+            }
             Topic topic = Topic.builder()
                     .syllabus(syllabus)
                     .chapterTitle(rawTitle)
                     .orderIndex(nextOrder++)
                     .estimatedHours(hrs)
                     .importance(imp)
+                    .complexity(item.getEffectiveComplexity())
+                    .isCore(item.getEffectiveIsCore())
+                    .slideCount(data.pages() > 0 ? data.pages() : null)
+                    .reviewDataJson(reviewJson)
                     .contentExcerpt(item.contentExcerpt())
                     .build();
             Topic saved = topicRepository.save(topic);
@@ -172,11 +215,15 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
             log.info("Successfully persisted {} high-yield study flashcards for course '{}'", cardsAdded, course.getName());
         }
 
-        // Update Course Status to READY
-        course.setStatus(CourseStatus.READY);
+        // Update Course Status to READY (unless course is still a DRAFT awaiting wizard confirmation)
+        if (course.getStatus() != CourseStatus.DRAFT) {
+            course.setStatus(CourseStatus.READY);
+        }
         courseRepository.save(course);
+        com.studygenie.backend.controller.v1.ExamController.invalidateChallengesCache();
         log.info("Successfully persisted {} new topics (total: {}) for course '{}' (ID: {}). Status set to READY.",
                 addedCount, existingTopics.size() + addedCount, course.getName(), course.getId());
+        return course.getId();
     }
 
     private Topic findMatchingTopic(List<Topic> topics, String topicTag) {
@@ -191,6 +238,14 @@ public class JpaSyllabusResultStore implements SyllabusResultStore {
             }
         }
         return topics.get(0);
+    }
+
+    private Student resolveCurrentStudent() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof AuthenticatedUser user && user.id() != null) {
+            return studentRepository.findById(user.id()).orElse(null);
+        }
+        return null;
     }
 
     private String normalizeChapterTitle(String title) {

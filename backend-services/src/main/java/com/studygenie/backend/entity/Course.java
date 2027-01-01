@@ -1,6 +1,7 @@
 package com.studygenie.backend.entity;
 
 import com.studygenie.backend.entity.enums.CourseStatus;
+import com.studygenie.backend.entity.enums.CourseType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -30,6 +31,10 @@ public class Course {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
+    @Size(max = 64)
+    @Column(name = "code", length = 64)
+    private String code;
+
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "college_id", nullable = false)
@@ -40,6 +45,15 @@ public class Course {
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private CourseStatus status = CourseStatus.NO_SYLLABUS;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "course_type", length = 24)
+    @Builder.Default
+    private CourseType courseType = CourseType.THEORY;
+
+    public CourseType getEffectiveCourseType() {
+        return courseType != null ? courseType : CourseType.THEORY;
+    }
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -56,8 +70,20 @@ public class Course {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
-    @OneToOne(mappedBy = "course", fetch = FetchType.LAZY)
-    private Syllabus syllabus;
+    @Column(name = "owner_id")
+    private Long ownerId;
+
+    @Column(name = "archived_at")
+    private LocalDateTime archivedAt;
+
+    @Column(name = "archived_by")
+    private Long archivedBy;
+
+    @Column(name = "purge_after")
+    private LocalDateTime purgeAfter;
+
+    @Column(name = "empty_since")
+    private LocalDateTime emptySince;
 
     public boolean isVerified() {
         return Boolean.TRUE.equals(verified);
@@ -69,6 +95,14 @@ public class Course {
 
     public boolean isDeleted() {
         return deletedAt != null;
+    }
+
+    public boolean isArchived() {
+        return archivedAt != null;
+    }
+
+    public boolean isReadOnly() {
+        return isArchived() || isDeleted() || isLocked();
     }
 
     @Override

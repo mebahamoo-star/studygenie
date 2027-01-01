@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Genie } from "@/components/Genie";
 import { useGenie } from "@/lib/genie-context";
 import { useOptionalApp } from "@/lib/app-state";
+import { useIsNative } from "@/hooks/useIsNative";
 import { X, Sparkles, Compass, Lightbulb } from "lucide-react";
 
 /**
@@ -16,6 +17,7 @@ import { X, Sparkles, Compass, Lightbulb } from "lucide-react";
  */
 export function GenieAssistant() {
   const { message, isVisible, dismiss, pokeGenie, explainPage } = useGenie();
+  const isNative = useIsNative();
   const lang = useOptionalApp()?.lang ?? "en";
   const isAr = lang === "ar";
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -47,7 +49,13 @@ export function GenieAssistant() {
     return () => clearInterval(interval);
   }, [message?.text]);
 
-  if (!message) return null;
+  // On native, close any open speech bubble whenever the route changes
+  useEffect(() => {
+    if (!isNative) return;
+    dismiss();
+  }, [isNative, path, dismiss]);
+
+  if (path.startsWith("/admin") || !message) return null;
 
   const typeConfig: Record<
     string,
@@ -118,9 +126,13 @@ export function GenieAssistant() {
       ref={bubbleRef}
       aria-label="Genie Assistant Bubble"
       className={cn(
-        // Placement: fixed bottom-right, clears mobile navigation bar and landing PagerNav
-        "fixed z-50 flex items-end gap-3 pointer-events-auto",
-        path === "/" ? "bottom-20 right-4 sm:bottom-20 sm:right-6" : "bottom-20 right-4 sm:bottom-8 sm:right-6",
+        // Placement: fixed bottom-end, clears mobile navigation bar and landing PagerNav
+        "fixed z-50 flex items-end pointer-events-auto",
+        isNative
+          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)] end-4 gap-2"
+          : path === "/"
+            ? "bottom-20 end-4 sm:bottom-20 sm:end-6 gap-3"
+            : "bottom-20 end-4 sm:bottom-8 sm:end-6 gap-3",
         "max-w-[min(calc(100vw-2rem),380px)]",
         "transition-all duration-300 ease-out",
         isVisible
@@ -133,6 +145,7 @@ export function GenieAssistant() {
         dir={isAr ? "rtl" : "ltr"}
         className={cn(
           "relative flex flex-col gap-2 rounded-2xl border bg-card/95 p-4 shadow-2xl backdrop-blur-md",
+          isNative && "min-w-0 flex-1 p-3.5",
           "text-sm text-foreground ring-1 ring-black/5 dark:ring-white/10",
           currentType.border
         )}
@@ -221,15 +234,18 @@ export function GenieAssistant() {
           </div>
         )}
 
-        {/* Speech Bubble Arrow pointing towards the Genie on the right */}
-        <div className="absolute -right-2 bottom-6 h-0 w-0 border-y-[7px] border-l-[8px] border-y-transparent border-l-card" />
+        {/* Speech Bubble Arrow pointing towards the Genie */}
+        <div className="absolute -end-2 bottom-6 h-0 w-0 border-y-[7px] border-s-[8px] border-y-transparent border-s-card" />
       </div>
 
       {/* 2. Interactive Character Figure */}
       <div className="flex shrink-0 flex-col items-center gap-1 group">
         <Genie
           pose={message.pose}
-          className="h-20 w-20 cursor-pointer transition-transform group-hover:scale-105 active:scale-95"
+          className={cn(
+            isNative ? "h-16 w-16" : "h-20 w-20",
+            "cursor-pointer transition-transform group-hover:scale-105 active:scale-95"
+          )}
           onClick={() => pokeGenie(path)}
         />
         <button
@@ -251,24 +267,59 @@ export function GenieAssistant() {
  */
 export function GenieFloatButton() {
   const { message, pokeGenie, explainPage } = useGenie();
+  const isNative = useIsNative();
   const lang = useOptionalApp()?.lang ?? "en";
   const isAr = lang === "ar";
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [menuOpen, setMenuOpen] = useState(false);
 
+  // Close the quick menu when navigating away on native
+  useEffect(() => {
+    if (!isNative) return;
+    setMenuOpen(false);
+  }, [isNative, path]);
+
+  // Allow Escape (Android back button via NativeBackHandler) to close quick menu on native
+  useEffect(() => {
+    if (!isNative || !menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isNative, menuOpen]);
+
   // If Genie is currently talking with a full bubble, hide the compact button
   if (message) return null;
 
   // On auth pages (login, signup, forgot-password), AuthGeniePresenter handles onboarding
-  if (path === "/login" || path === "/signup" || path === "/forgot-password") {
+  // On admin pages (/admin/**), hide the student floating Genie assistant
+  if (
+    path.startsWith("/admin") ||
+    path === "/login" ||
+    path === "/signup" ||
+    path === "/forgot-password"
+  ) {
+    return null;
+  }
+
+  // On native, show the floating button on /dashboard only
+  const isDashboard = path === "/dashboard" || path === "/dashboard/";
+  if (isNative && !isDashboard) {
     return null;
   }
 
   return (
     <div
       className={cn(
-        "fixed z-40 right-4 sm:right-6 flex flex-col items-end gap-2",
-        path === "/" ? "bottom-20" : "bottom-20 sm:bottom-8"
+        "fixed z-40 end-4 flex flex-col items-end gap-2",
+        isNative
+          ? "bottom-[calc(var(--mobile-tabbar-total)+12px)]"
+          : path === "/"
+            ? "bottom-20 sm:end-6"
+            : "bottom-20 sm:bottom-8 sm:end-6"
       )}
     >
       {/* Quick Menu Popover on Tap */}
@@ -327,19 +378,30 @@ export function GenieFloatButton() {
         onClick={() => setMenuOpen((o) => !o)}
         className={cn(
           "relative flex items-center justify-center",
-          "h-15 w-15 rounded-full shadow-2xl",
+          isNative ? "h-12 w-12" : "h-15 w-15",
+          "rounded-full shadow-2xl",
           "bg-gradient-to-tr from-blue-600 via-indigo-600 to-amber-500 p-0.5",
           "transition-all duration-300 hover:scale-110 active:scale-95 group"
         )}
         aria-label="Open Genie Guide"
       >
         <div className="relative flex h-full w-full items-center justify-center rounded-full bg-card/90 backdrop-blur-sm">
-          <Genie pose="idle" className="h-12 w-12" showAura={false} />
+          <Genie pose="idle" className={isNative ? "h-9 w-9" : "h-12 w-12"} showAura={false} />
 
           {/* Pulsing magical ring */}
-          <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5">
+          <span
+            className={cn(
+              "absolute -top-0.5 -end-0.5 flex",
+              isNative ? "h-3 w-3" : "h-3.5 w-3.5"
+            )}
+          >
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
-            <span className="relative inline-flex h-3.5 w-3.5 rounded-full bg-amber-400 border-2 border-background" />
+            <span
+              className={cn(
+                "relative inline-flex rounded-full bg-amber-400 border-2 border-background",
+                isNative ? "h-3 w-3" : "h-3.5 w-3.5"
+              )}
+            />
           </span>
         </div>
       </button>

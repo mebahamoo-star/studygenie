@@ -15,6 +15,7 @@ import appCss from "../styles.css?url";
 import { AppProvider, themeInitScript, useApp } from "../lib/app-state";
 import { GenieProvider } from "../lib/genie-context";
 import { GenieAssistant, GenieFloatButton } from "../components/GenieAssistant";
+import { NativeBackHandler } from "../components/mobile/NativeBackHandler";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -177,18 +178,34 @@ function RoutePreloader() {
   return null;
 }
 
+function LocalizedToaster() {
+  const { lang } = useApp();
+  return (
+    <Toaster
+      dir={lang === "ar" ? "rtl" : "ltr"}
+      position={lang === "ar" ? "bottom-left" : "bottom-right"}
+    />
+  );
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("native", Capacitor.isNativePlatform());
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
       <AppProvider>
         <GenieProvider>
           <RoutePreloader />
+          <NativeBackHandler />
           <Outlet />
           <GenieAssistant />
           <GenieFloatButton />
-          <Toaster position="top-center" />
+          <LocalizedToaster />
         </GenieProvider>
       </AppProvider>
     </QueryClientProvider>
