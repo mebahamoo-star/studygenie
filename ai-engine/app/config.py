@@ -9,12 +9,15 @@ class Settings(BaseSettings):
     llm_provider: str = "anthropic"
     gemini_api_key: str | None = None
     anthropic_api_key: str | None = None
-    groq_api_key: str | None = None
-    groq_base_url: str = "https://api.groq.com/openai/v1"
 
     claude_model_fast: str = "claude-haiku-5-5"
     claude_model_smart: str = "claude-sonnet-5-6"
     claude_model_ocr: str | None = None
+    claude_effort_smart: str | None = "low"
+    claude_max_topics_per_chapter: int = 40
+    claude_max_keypoints: int = 5
+    claude_max_topics_per_kit: int = 15
+    claude_max_chunks_per_upload: int = 10
 
     llm_model_parse: str = "gemini-3.5-flash-lite"
     llm_model_study_kit: str = "gemini-3.5-flash-lite"
@@ -23,18 +26,9 @@ class Settings(BaseSettings):
     genie_llm_provider: str | None = None
     llm_model_genie_gemini: str = "gemini-3.5-flash-lite"
     llm_model_genie_anthropic: str = "claude-haiku-5-5"
-    llm_model_genie_groq: str | None = None
     llm_temperature_genie: float = 0.15
     llm_max_output_tokens_genie: int = 700
     genie_context_token_budget: int = 6000
-
-    groq_model: str = "openai/gpt-oss-120b"
-    groq_model_light: str = "openai/gpt-oss-20b"
-    groq_model_generation: str = "openai/gpt-oss-120b"
-    groq_model_parse: str | None = None
-    groq_model_study_kit: str | None = None
-    groq_model_cheat_sheet: str | None = None
-    groq_max_chars_per_chunk: int = 18000
     
     llm_thinking_budget: int | None = None
     
@@ -60,6 +54,33 @@ class Settings(BaseSettings):
     ocr_batch_size: int = 3
     chunk_target_chars: int = 1800
     chunk_overlap_chars: int = 180
+
+    # Cost tracking & spending limits
+    usage_db_path: str = "data/usage.db"
+    budget_timezone: str = "Asia/Amman"
+    max_cost_per_course_usd: float = 0.50
+    daily_budget_usd: float = 2.0
+    monthly_budget_usd: float = 15.0
+    max_ocr_pages: int = 150
+    max_uploads_per_user_per_day: int = 3
+
+    # Verified Anthropic pricing (USD per 1M tokens)
+    claude_haiku_55_input_per_mtok: float = 0.10
+    claude_haiku_55_output_per_mtok: float = 0.50
+    claude_haiku_55_cache_write_per_mtok: float = 0.125
+    claude_haiku_55_cache_read_per_mtok: float = 0.01
+    claude_haiku_55_long_prompt_threshold: int = 100000
+    claude_haiku_55_long_input_per_mtok: float = 0.50
+    claude_haiku_55_long_output_per_mtok: float = 2.50
+    claude_haiku_55_long_cache_write_per_mtok: float = 0.625
+    claude_haiku_55_long_cache_read_per_mtok: float = 0.05
+
+    claude_sonnet_56_input_per_mtok: float = 2.00
+    claude_sonnet_56_output_per_mtok: float = 10.00
+    claude_sonnet_56_cache_write_per_mtok: float = 2.50
+    claude_sonnet_56_cache_read_per_mtok: float = 0.10
+
+    model_pricing_json: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

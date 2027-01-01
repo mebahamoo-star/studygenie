@@ -430,11 +430,11 @@ def _open_pdf_document(file_path: str) -> fitz.Document:
     return doc
 
 
-def _ocr_single_page_sync_guard(gemini_provider, page_number: int, jpeg_bytes: bytes):
-    return gemini_provider.ocr_image_bytes(
+def _ocr_single_page_sync_guard(ocr_provider, page_number: int, jpeg_bytes: bytes, ocr_model: str | None = None):
+    return ocr_provider.ocr_image_bytes(
         image_bytes=jpeg_bytes,
         mime_type="image/jpeg",
-        model=settings.llm_model_parse,
+        model=ocr_model,
         page_number=page_number,
     )
 
@@ -445,6 +445,9 @@ async def extract_document_from_path_async(
     *,
     enable_ocr: bool = True,
     gemini_provider=None,
+    ocr_provider=None,
+    file_sha256: str | None = None,
+    course_id: int | None = None,
 ) -> ExtractedDocument:
     """Extract text & overlapping chunks from a file on disk using PyMuPDF page-by-page + Gemini OCR fallback."""
     file_size = os.path.getsize(file_path)
@@ -503,38 +506,96 @@ async def extract_document_from_path_async(
                     scanned_indices.append(idx)
                 pages.append(ExtractedPage(page_number=idx + 1, text=cleaned_page, used_ocr=False))
 
-            # Hybrid OCR step for scanned pages in small batches
+            # Hybrid OCR step for scanned pages in small batches with pre-flight limits & page resume cache
             if scanned_indices and enable_ocr:
-                provider = gemini_provider
-                if provider is None and settings.gemini_api_key:
-                    from app.llm.gemini import GeminiProvider
+                from app.services.cost_tracker import (
+                    LIMIT_ERROR_CODES,
+                    estimate_and_check_pdf_preflight,
+                    get_cached_ocr_pages,
+                    save_cached_ocr_page,
+                    usage_context,
+                )
+                from app.llm.factory import get_model_for_task
 
-                    provider = GeminiProvider()
+                if len(scanned_indices) > settings.max_ocr_pages:
+                    raise AppError(
+                        status_code=422,
+                        error_code="OCR_PAGE_LIMIT_EXCEEDED",
+                        message=f"PDF has {len(scanned_indices)} scanned pages, which exceeds the maximum of {settings.max_ocr_pages} OCR pages.",
+                    )
+
+                provider = ocr_provider or gemini_provider
+                ocr_model: str | None = None
+                if provider is None:
+                    from app.llm.factory import get_ocr_provider
+
+                    resolved_ocr = get_ocr_provider()
+                    if resolved_ocr is not None:
+                        provider, ocr_model = resolved_ocr
 
                 if provider is not None:
-                    batch_size = max(1, settings.ocr_batch_size)
-                    for b_start in range(0, len(scanned_indices), batch_size):
-                        batch_idxs = scanned_indices[b_start : b_start + batch_size]
-                        tasks = []
-                        for p_idx in batch_idxs:
-                            page = doc.load_page(p_idx)
-                            jpeg_bytes = _render_page_to_jpeg_bytes(page)
-                            tasks.append(_ocr_single_page_sync_guard(provider, p_idx + 1, jpeg_bytes))
+                    eff_ocr_model = ocr_model or settings.claude_model_ocr or settings.claude_model_fast
+                    ocr_prompt_ver = "ocr-v1"
+                    cached_pages = (
+                        get_cached_ocr_pages(file_sha256, eff_ocr_model, ocr_prompt_ver)
+                        if file_sha256
+                        else {}
+                    )
+                    remaining_indices: list[int] = []
+                    for p_idx in scanned_indices:
+                        cached_txt = cached_pages.get(p_idx + 1)
+                        if cached_txt:
+                            pages[p_idx].text = cached_txt
+                            pages[p_idx].used_ocr = True
+                            ocr_pages_count += 1
+                        else:
+                            remaining_indices.append(p_idx)
 
-                        results = await asyncio.gather(*tasks, return_exceptions=True)
-                        for p_idx, res in zip(batch_idxs, results):
-                            if isinstance(res, Exception):
-                                logger.warning("OCR failed for page %d of %s: %s", p_idx + 1, filename, res)
-                                warnings.append(f"OCR failed on scanned page {p_idx + 1}: {res!s}")
-                                continue
-                            ocr_text = _clean_structured_text(res[0])
-                            if ocr_text:
-                                pages[p_idx].text = ocr_text
-                                pages[p_idx].used_ocr = True
-                                ocr_pages_count += 1
+                    if remaining_indices:
+                        parse_model = get_model_for_task("parse")
+                        text_chars_so_far = sum(len(p.text) for p in pages)
+                        # Only run budget pre-flight when using priced models (skip for Fake/unconfigured tests)
+                        if not eff_ocr_model.startswith("fake") and provider.__class__.__name__ == "AnthropicProvider":
+                            estimate_and_check_pdf_preflight(
+                                scanned_pages=len(remaining_indices),
+                                text_chars=text_chars_so_far,
+                                parse_model=parse_model,
+                                ocr_model=eff_ocr_model,
+                                course_id=course_id,
+                            )
+
+                        batch_size = max(1, settings.ocr_batch_size)
+                        from app.services.cost_tracker import current_usage_context
+
+                        _, ctx_course, ctx_user = current_usage_context()
+                        eff_course = course_id if course_id is not None else ctx_course
+                        with usage_context(feature="ocr", course_id=eff_course, user_id=ctx_user):
+                            for b_start in range(0, len(remaining_indices), batch_size):
+                                batch_idxs = remaining_indices[b_start : b_start + batch_size]
+                                tasks = []
+                                for p_idx in batch_idxs:
+                                    page = doc.load_page(p_idx)
+                                    jpeg_bytes = _render_page_to_jpeg_bytes(page)
+                                    tasks.append(_ocr_single_page_sync_guard(provider, p_idx + 1, jpeg_bytes, ocr_model=ocr_model))
+
+                                results = await asyncio.gather(*tasks, return_exceptions=True)
+                                for p_idx, res in zip(batch_idxs, results):
+                                    if isinstance(res, AppError) and res.error_code in LIMIT_ERROR_CODES:
+                                        raise res
+                                    if isinstance(res, Exception):
+                                        logger.warning("OCR failed for page %d of %s: %s", p_idx + 1, filename, res)
+                                        warnings.append(f"OCR failed on scanned page {p_idx + 1}: {res!s}")
+                                        continue
+                                    ocr_text = _clean_structured_text(res[0])
+                                    if ocr_text:
+                                        pages[p_idx].text = ocr_text
+                                        pages[p_idx].used_ocr = True
+                                        ocr_pages_count += 1
+                                        if file_sha256:
+                                            save_cached_ocr_page(file_sha256, p_idx + 1, eff_ocr_model, ocr_prompt_ver, ocr_text)
                 elif scanned_indices:
                     warnings.append(
-                        f"{len(scanned_indices)} scanned page(s) detected, but GEMINI_API_KEY is not configured for OCR."
+                        f"{len(scanned_indices)} scanned page(s) detected, but no OCR API key (ANTHROPIC_API_KEY/GEMINI_API_KEY) is configured."
                     )
 
             combined_text = _clean_structured_text("\n\n".join(p.text for p in pages if p.text))

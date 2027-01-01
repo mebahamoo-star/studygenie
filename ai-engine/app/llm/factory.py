@@ -8,10 +8,6 @@ def get_provider() -> Provider:
         from app.llm.anthropic import AnthropicProvider
 
         return AnthropicProvider()
-    if provider_name == "groq":
-        from app.llm.groq import GroqProvider
-
-        return GroqProvider()
     if provider_name == "gemini":
         from app.llm.gemini import GeminiProvider
 
@@ -32,15 +28,6 @@ def get_model_for_task(task: str, provider_name: str | None = None) -> str:
             return settings.claude_model_ocr or settings.claude_model_fast
         return settings.claude_model_fast
 
-    if active == "groq":
-        if task in ("parse", "light"):
-            return settings.groq_model_parse or settings.groq_model_light
-        if task == "study_kit":
-            return settings.groq_model_study_kit or settings.groq_model_generation
-        if task == "cheat_sheet":
-            return settings.groq_model_cheat_sheet or settings.groq_model_generation
-        return settings.groq_model_generation
-
     if task == "parse":
         return settings.llm_model_parse
     if task == "study_kit":
@@ -51,7 +38,7 @@ def get_model_for_task(task: str, provider_name: str | None = None) -> str:
 
 
 def get_cheat_sheet_provider() -> tuple[Provider, str]:
-    """Select cheat-sheet provider respecting LLM_PROVIDER (Anthropic/Groq/Fake/Gemini)."""
+    """Select cheat-sheet provider respecting LLM_PROVIDER (Anthropic/Fake/Gemini)."""
     provider_name = settings.llm_provider.lower().strip()
     if provider_name == "fake":
         from app.llm.fake import FakeProvider
@@ -62,11 +49,6 @@ def get_cheat_sheet_provider() -> tuple[Provider, str]:
         from app.llm.anthropic import AnthropicProvider
 
         return AnthropicProvider(), settings.claude_model_fast
-
-    if provider_name == "groq":
-        from app.llm.groq import GroqProvider
-
-        return GroqProvider(), get_model_for_task("cheat_sheet", "groq")
 
     if provider_name == "gemini" and settings.gemini_api_key:
         from app.llm.gemini import GeminiProvider
@@ -90,10 +72,6 @@ def get_genie_provider() -> tuple[Provider, str]:
         from app.llm.anthropic import AnthropicProvider
 
         return AnthropicProvider(allow_model_fallback=False), settings.claude_model_fast
-    if provider_name == "groq":
-        from app.llm.groq import GroqProvider
-
-        return GroqProvider(), settings.llm_model_genie_groq or settings.groq_model_light
     if provider_name == "gemini":
         from app.llm.gemini import GeminiProvider
 
@@ -122,7 +100,7 @@ def get_ocr_provider() -> tuple[Provider, str] | None:
 
         return GeminiProvider(), settings.llm_model_parse
 
-    # If using a text-only primary provider (e.g., groq), prefer Anthropic OCR then Gemini OCR if configured.
+    # Fallback to Anthropic OCR then Gemini OCR if configured.
     if settings.anthropic_api_key:
         from app.llm.anthropic import AnthropicProvider
 

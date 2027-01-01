@@ -17,6 +17,8 @@ from app.errors import (
 )
 
 logger = logging.getLogger(__name__)
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 def create_app() -> FastAPI:
     if not settings.ai_internal_token or len(settings.ai_internal_token) < 16:

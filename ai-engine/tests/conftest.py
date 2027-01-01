@@ -13,3 +13,13 @@ settings.ai_internal_token = "test-token-for-pytest-only-0000000000"
 def force_fake_provider():
     settings.llm_provider = "fake"
     settings.ai_internal_token = "test-token-for-pytest-only-0000000000"
+
+
+@pytest.fixture(autouse=True)
+def isolate_usage_db(tmp_path, monkeypatch):
+    from app.services.cost_tracker import reset_tracker_cache_for_tests
+
+    monkeypatch.setattr(settings, "usage_db_path", str(tmp_path / "usage.db"))
+    reset_tracker_cache_for_tests()
+    yield
+    reset_tracker_cache_for_tests()

@@ -61,13 +61,12 @@ public class StudyKitService {
                 request.difficulty()
         );
 
+        Long userId = getUserId();
         GenerateStudyKitRequest enriched = feedbackService != null ? feedbackService.enrichStudyKitRequest(normalizedRequest) : normalizedRequest;
-        StudyKitResponseData data = aiEngineClient.generateStudyKit(enriched);
+        StudyKitResponseData data = aiEngineClient.generateStudyKit(enriched, userId, resolvedCourseId);
         if (data == null || data.topics() == null || data.topics().isEmpty()) {
             throw new BadRequestException("Could not generate study kit from syllabus content.");
         }
-
-        Long userId = getUserId();
         String kitId = UUID.randomUUID().toString();
         Random shuffleRand = new Random();
 

@@ -7,6 +7,7 @@ networks:
 
 volumes:
   db_data:
+  ai_usage_data:
 
 services:
   mysql:
@@ -50,6 +51,15 @@ services:
       LLM_MODEL_PARSE: ${LLM_MODEL_PARSE:-gemini-3.5-flash-lite}
       LLM_MODEL_STUDY_KIT: ${LLM_MODEL_STUDY_KIT:-gemini-3.5-flash-lite}
       LLM_THINKING_BUDGET: ${LLM_THINKING_BUDGET:-0}
+      USAGE_DB_PATH: /app/data/usage.db
+      BUDGET_TIMEZONE: ${BUDGET_TIMEZONE:-Asia/Amman}
+      MAX_COST_PER_COURSE_USD: ${MAX_COST_PER_COURSE_USD:-0.50}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-2}
+      MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-15}
+      MAX_OCR_PAGES: ${MAX_OCR_PAGES:-150}
+      MAX_UPLOADS_PER_USER_PER_DAY: ${MAX_UPLOADS_PER_USER_PER_DAY:-3}
+    volumes:
+      - ai_usage_data:/app/data
     restart: unless-stopped
     logging:
       driver: "json-file"

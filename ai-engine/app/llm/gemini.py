@@ -198,12 +198,12 @@ class GeminiProvider(Provider):
             raise last_exc
         raise ProviderTimeout("All model candidates failed")
 
-    async def generate_json(self, system: str, user: str, model: str, temperature: float, max_output_tokens: int, schema: type[BaseModel], response_schema: dict | None = None) -> tuple[BaseModel, dict[str, int], str]:
+    async def generate_json(self, system: str, user: str, model: str, temperature: float, max_output_tokens: int, schema: type[BaseModel], response_schema: dict | None = None, max_output_tokens_cap: int | None = None) -> tuple[BaseModel, dict[str, int], str]:
         contents = [{"role": "user", "parts": [{"text": user}]}]
         payload = self._build_payload(system, contents, temperature, max_output_tokens, response_schema=response_schema)
         return await self._execute_with_repair(payload, model, schema)
 
-    async def generate_json_from_pdf(self, system: str, user: str, pdf_bytes: bytes, model: str, temperature: float, max_output_tokens: int, schema: type[BaseModel], response_schema: dict | None = None) -> tuple[BaseModel, dict[str, int], str]:
+    async def generate_json_from_pdf(self, system: str, user: str, pdf_bytes: bytes, model: str, temperature: float, max_output_tokens: int, schema: type[BaseModel], response_schema: dict | None = None, max_output_tokens_cap: int | None = None) -> tuple[BaseModel, dict[str, int], str]:
         pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")
         contents = [{
             "role": "user", 

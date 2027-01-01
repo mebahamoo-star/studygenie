@@ -17,6 +17,7 @@ from anthropic import (
 from pydantic import BaseModel, ValidationError
 
 from app.config import settings
+from app.errors import AppError
 from app.llm.base import (
     LLMInvalidOutput,
     Provider,
@@ -25,6 +26,13 @@ from app.llm.base import (
     ProviderNotConfigured,
     ProviderRateLimited,
     ProviderTimeout,
+)
+from app.services.cost_tracker import (
+    current_usage_context,
+    finalize_reservation,
+    mark_reservation_timed_out,
+    release_reservation,
+    reserve_budget,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,16 +62,41 @@ def _extract_text_blocks(content: Any) -> str:
 
 def _extract_usage(usage_obj: Any) -> dict[str, int]:
     if usage_obj is None:
-        return {"prompt_tokens": 0, "output_tokens": 0}
+        return {"prompt_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
     if isinstance(usage_obj, dict):
         return {
             "prompt_tokens": int(usage_obj.get("input_tokens", 0) or 0),
             "output_tokens": int(usage_obj.get("output_tokens", 0) or 0),
+            "cache_creation_tokens": int(usage_obj.get("cache_creation_input_tokens", 0) or 0),
+            "cache_read_tokens": int(usage_obj.get("cache_read_input_tokens", 0) or 0),
         }
     return {
         "prompt_tokens": int(getattr(usage_obj, "input_tokens", 0) or 0),
         "output_tokens": int(getattr(usage_obj, "output_tokens", 0) or 0),
+        "cache_creation_tokens": int(getattr(usage_obj, "cache_creation_input_tokens", 0) or 0),
+        "cache_read_tokens": int(getattr(usage_obj, "cache_read_input_tokens", 0) or 0),
     }
+
+
+def _estimate_input_tokens(kwargs: dict[str, Any]) -> int:
+    total_chars = len(str(kwargs.get("system") or ""))
+    has_media = False
+    for msg in kwargs.get("messages") or []:
+        content = msg.get("content") if isinstance(msg, dict) else ""
+        if isinstance(content, str):
+            total_chars += len(content)
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict):
+                    btype = block.get("type")
+                    if btype == "text":
+                        total_chars += len(str(block.get("text") or ""))
+                    elif btype in ("image", "document"):
+                        has_media = True
+    est = max(100, total_chars // 4)
+    if has_media:
+        est += 1600
+    return est
 
 
 class AnthropicProvider(Provider):
@@ -92,34 +125,68 @@ class AnthropicProvider(Provider):
         return delay
 
     async def _create_message_with_retries(self, **kwargs: Any) -> Any:
-        max_attempts = max(3, settings.llm_max_retries + 1)
+        max_attempts = min(3, max(1, settings.llm_max_retries + 1))
+        model_name = str(kwargs.get("model") or "")
+        max_output_tokens = int(kwargs.get("max_tokens") or 1024)
+        est_input_tokens = _estimate_input_tokens(kwargs)
+
         for attempt in range(max_attempts):
+            reservation_id = reserve_budget(
+                model=model_name,
+                est_input_tokens=est_input_tokens,
+                max_output_tokens=max_output_tokens,
+            )
             try:
                 async with _semaphore:
-                    return await self.client.messages.create(**kwargs)
+                    response = await self.client.messages.create(**kwargs)
+                usage = _extract_usage(getattr(response, "usage", None))
+                finalize_reservation(
+                    reservation_id,
+                    model=model_name,
+                    input_tokens=usage["prompt_tokens"],
+                    output_tokens=usage["output_tokens"],
+                    cache_creation_tokens=usage.get("cache_creation_tokens", 0),
+                    cache_read_tokens=usage.get("cache_read_tokens", 0),
+                )
+                return response
+            except AppError:
+                release_reservation(reservation_id)
+                raise
             except AuthenticationError as exc:
+                release_reservation(reservation_id)
                 raise ProviderAuthError("Authentication failed with Anthropic.") from exc
             except RateLimitError as exc:
+                release_reservation(reservation_id)
                 if attempt >= max_attempts - 1:
                     raise ProviderRateLimited("Rate limited by Anthropic (429).") from exc
                 await asyncio.sleep(self._compute_retry_delay(attempt, exc))
-            except (APITimeoutError, APIConnectionError) as exc:
+            except APITimeoutError as exc:
+                # Keep reserved worst-case cost when a call times out and usage is unknown
+                mark_reservation_timed_out(reservation_id)
                 if attempt >= max_attempts - 1:
                     raise ProviderTimeout(f"Network error or timeout with Anthropic: {exc!s}") from exc
                 await asyncio.sleep(self._compute_retry_delay(attempt, exc))
+            except APIConnectionError as exc:
+                # Keep reserved worst-case cost because the request may have reached Anthropic
+                mark_reservation_timed_out(reservation_id)
+                raise ProviderTimeout(f"Network error with Anthropic: {exc!s}") from exc
             except APIStatusError as exc:
                 status = getattr(exc, "status_code", 500)
                 if status in (401, 403):
+                    release_reservation(reservation_id)
                     raise ProviderAuthError("Authentication failed with Anthropic.") from exc
                 if status == 429:
+                    release_reservation(reservation_id)
                     if attempt >= max_attempts - 1:
                         raise ProviderRateLimited("Rate limited by Anthropic (429).") from exc
                     await asyncio.sleep(self._compute_retry_delay(attempt, exc))
                 elif status in (500, 502, 503, 529):
+                    mark_reservation_timed_out(reservation_id)
                     if attempt >= max_attempts - 1:
                         raise ProviderBadResponse(f"Anthropic service temporarily unavailable ({status}).") from exc
                     await asyncio.sleep(self._compute_retry_delay(attempt, exc))
                 else:
+                    release_reservation(reservation_id)
                     raise ProviderBadResponse(f"Anthropic API error ({status}): {exc!s}") from exc
 
         raise ProviderTimeout("Anthropic max retries exceeded")
@@ -153,14 +220,22 @@ class AnthropicProvider(Provider):
         temperature: float,
         max_output_tokens: int,
         schema: type[BaseModel],
+        max_output_tokens_cap: int | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
         total_usage = {"prompt_tokens": 0, "output_tokens": 0}
         messages = list(initial_messages)
         last_raw = ""
         last_err = ""
 
+        effort = (settings.claude_effort_smart or "").strip().lower()
+        use_output_config = (
+            effort in ("low", "medium", "high", "xhigh", "max")
+            and "sonnet" in model.lower()
+        )
+
         for json_attempt in range(2):
             if json_attempt == 1:
+                messages = list(initial_messages)
                 if last_raw:
                     messages.append({"role": "assistant", "content": last_raw})
                 messages.append(
@@ -173,12 +248,41 @@ class AnthropicProvider(Provider):
                     }
                 )
 
-            response = await self._create_message_with_retries(
-                model=model,
-                system=system,
-                max_tokens=max_output_tokens,
-                messages=messages,
-            )
+            create_kwargs: dict[str, Any] = {
+                "model": model,
+                "system": system,
+                "max_tokens": max_output_tokens,
+                "messages": messages,
+            }
+            if use_output_config:
+                create_kwargs["output_config"] = {"effort": effort}
+
+            response = await self._create_message_with_retries(**create_kwargs)
+
+            stop_reason = getattr(response, "stop_reason", None)
+            usage = _extract_usage(getattr(response, "usage", None))
+            ctx_feature, ctx_course, _ctx_user = current_usage_context()
+            if ctx_feature == "genie":
+                logger.info(
+                    "genie_output course_id=%s stop_reason=%s output_tokens=%d",
+                    ctx_course,
+                    stop_reason,
+                    usage["output_tokens"],
+                )
+            if stop_reason == "max_tokens":
+                total_usage["prompt_tokens"] += usage["prompt_tokens"]
+                total_usage["output_tokens"] += usage["output_tokens"]
+                logger.warning(
+                    "Claude output truncated (stop_reason=max_tokens) feature=%s model=%s output_tokens=%d",
+                    ctx_feature,
+                    model,
+                    usage["output_tokens"],
+                )
+                raise AppError(
+                    status_code=422,
+                    error_code="OUTPUT_TRUNCATED",
+                    message="The chapter is too large and the output was truncated. Please split it into smaller parts and try again.",
+                )
 
             try:
                 parsed_json, usage, raw_text = self._parse_json_message(response)
@@ -186,9 +290,6 @@ class AnthropicProvider(Provider):
                 usage = _extract_usage(getattr(response, "usage", None))
                 total_usage["prompt_tokens"] += usage["prompt_tokens"]
                 total_usage["output_tokens"] += usage["output_tokens"]
-                # If truncated by max_tokens, retrying the same prompt won't help -> fail immediately.
-                if getattr(response, "stop_reason", None) == "max_tokens":
-                    raise
                 last_raw = _extract_text_blocks(getattr(response, "content", []))
                 last_err = str(exc)
                 if json_attempt == 0:
@@ -219,6 +320,7 @@ class AnthropicProvider(Provider):
         max_output_tokens: int,
         schema: type[BaseModel],
         response_schema: dict | None = None,
+        max_output_tokens_cap: int | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
         return await self._run_structured_messages(
             system=system,
@@ -227,6 +329,7 @@ class AnthropicProvider(Provider):
             temperature=temperature,
             max_output_tokens=max_output_tokens,
             schema=schema,
+            max_output_tokens_cap=max_output_tokens_cap,
         )
 
     async def generate_json_from_pdf(
@@ -239,6 +342,7 @@ class AnthropicProvider(Provider):
         max_output_tokens: int,
         schema: type[BaseModel],
         response_schema: dict | None = None,
+        max_output_tokens_cap: int | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
         pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")
         messages = [
@@ -264,6 +368,7 @@ class AnthropicProvider(Provider):
             temperature=temperature,
             max_output_tokens=max_output_tokens,
             schema=schema,
+            max_output_tokens_cap=max_output_tokens_cap,
         )
 
     async def ocr_image_bytes(

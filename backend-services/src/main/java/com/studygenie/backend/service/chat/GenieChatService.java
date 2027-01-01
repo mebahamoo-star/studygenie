@@ -283,7 +283,7 @@ public class GenieChatService {
             for (Topic t : storedTopics) {
                 topicInputs.add(toTopicContext(t, chapterNumberByTopicId.getOrDefault(t.getId(), 1)));
             }
-            List<GenieChatAiRequest.MaterialChunkItem> materialChunks = loadCourseMaterialChunks(courseId);
+            List<GenieChatAiRequest.MaterialChunkItem> materialChunks = loadCourseMaterialChunks(courseId, userId);
 
             String topicScope = focusTopicId != null ? ("TOPIC:" + focusTopicId) : "ALL";
             String normalizedQ = normalizeQuestionForCache(cleanQuestion);
@@ -352,7 +352,7 @@ public class GenieChatService {
                         .topics(topicInputs)
                         .materialChunks(materialChunks)
                         .build();
-                aiRes = aiEngineClient.askGenie(aiReq);
+                aiRes = aiEngineClient.askGenie(aiReq, userId, courseId);
             } finally {
                 courseLock.release();
             }
@@ -432,7 +432,7 @@ public class GenieChatService {
         ));
     }
 
-    private List<GenieChatAiRequest.MaterialChunkItem> loadCourseMaterialChunks(Long courseId) {
+    private List<GenieChatAiRequest.MaterialChunkItem> loadCourseMaterialChunks(Long courseId, Long userId) {
         List<GenieChatAiRequest.MaterialChunkItem> items = new ArrayList<>();
 
         // Extract and cache uploaded PracticeFiles on first use
@@ -445,7 +445,7 @@ public class GenieChatService {
                     .findByCourseIdAndSourceTypeAndSourceIdAndFileHashOrderByChunkIndexAsc(
                             courseId, "PRACTICE", pf.getId(), fileHash);
             if (cached.isEmpty()) {
-                cached = extractAndPersistChunks(courseId, "PRACTICE", pf.getId(),
+                cached = extractAndPersistChunks(courseId, userId, "PRACTICE", pf.getId(),
                         pf.getTitle() != null ? pf.getTitle() : pf.getFileName(),
                         pf.getFileName(), pf.getContent(), fileHash, pf.getLinkedTopicIdsJson());
             }
@@ -467,7 +467,7 @@ public class GenieChatService {
                         .findByCourseIdAndSourceTypeAndSourceIdAndFileHashOrderByChunkIndexAsc(
                                 courseId, "SYLLABUS", sf.getId(), fileHash);
                 if (cached.isEmpty()) {
-                    cached = extractAndPersistChunks(courseId, "SYLLABUS", sf.getId(),
+                    cached = extractAndPersistChunks(courseId, userId, "SYLLABUS", sf.getId(),
                             sf.getFileName(), sf.getFileName(), sf.getContent(), fileHash, null);
                 }
                 for (CourseMaterialChunk c : cached) {
@@ -486,6 +486,7 @@ public class GenieChatService {
 
     private List<CourseMaterialChunk> extractAndPersistChunks(
             Long courseId,
+            Long userId,
             String sourceType,
             Long sourceId,
             String sourceTitle,
@@ -494,7 +495,7 @@ public class GenieChatService {
             String fileHash,
             String linkedTopicIdsJson) {
         try {
-            ExtractMaterialTextAiResponse res = aiEngineClient.extractMaterialText(bytes, fileName);
+            ExtractMaterialTextAiResponse res = aiEngineClient.extractMaterialText(bytes, fileName, userId, courseId);
             if (res == null || res.chunks() == null || res.chunks().isEmpty()) {
                 return List.of();
             }

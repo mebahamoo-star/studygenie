@@ -228,7 +228,7 @@ public class CheatSheetService {
                     .topics(selectedTopics.stream().map(this::toAiTopicInput).collect(Collectors.toList()))
                     .build();
 
-            CheatSheetAiResponseData aiData = aiEngineClient.generateCheatSheets(aiRequest);
+            CheatSheetAiResponseData aiData = aiEngineClient.generateCheatSheets(aiRequest, userId, courseId);
             if (aiData == null || aiData.tables() == null || aiData.tables().isEmpty()) {
                 throw new BadRequestException("AI Engine did not return any cheat sheet tables.");
             }
@@ -371,7 +371,7 @@ public class CheatSheetService {
                 .topics(chapterTopics.stream().map(this::toAiTopicInput).collect(Collectors.toList()))
                 .build();
 
-        CheatSheetAiResponseData aiData = aiEngineClient.generateCheatSheets(aiRequest);
+        CheatSheetAiResponseData aiData = aiEngineClient.generateCheatSheets(aiRequest, userId, courseId);
         if (aiData == null || aiData.tables() == null || aiData.tables().isEmpty()) {
             throw new BadRequestException("AI Engine failed to regenerate cheat sheet.");
         }

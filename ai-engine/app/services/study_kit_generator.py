@@ -10,6 +10,7 @@ from app.llm.base import ProviderRateLimited, ProviderTimeout
 from app.llm.cache import get_cache, make_cache_key
 from app.llm.factory import get_model_for_task, get_provider
 from app.prompts.study_kit import PROMPT_VERSION, SYSTEM_PROMPT, USER_PROMPT_TEMPLATE
+from app.services.cost_tracker import LIMIT_ERROR_CODES, ensure_usage_feature, usage_context
 
 logger = logging.getLogger(__name__)
 from app.schemas.common import ResponseMeta, UsageMeta
@@ -200,19 +201,26 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
     )
 
     try:
-        parsed_result, usage, model = await provider.generate_json(
-            system=SYSTEM_PROMPT,
-            user=user_prompt,
-            model=target_model,
-            temperature=settings.llm_temperature_study_kit,
-            max_output_tokens=settings.llm_max_output_tokens_study_kit,
-            schema=StudyKitResult
-        )
+        with ensure_usage_feature("study_kit"):
+            parsed_result, usage, model = await provider.generate_json(
+                system=SYSTEM_PROMPT,
+                user=user_prompt,
+                model=target_model,
+                temperature=settings.llm_temperature_study_kit,
+                max_output_tokens=settings.llm_max_output_tokens_study_kit,
+                max_output_tokens_cap=settings.llm_max_output_tokens_study_kit,
+                schema=StudyKitResult
+            )
         
         topic_kit = _validate_and_normalize_kit(topic, parsed_result, rand, max_flashcards=req.flashcards_per_topic, max_quiz=req.questions_per_topic, quiz_type=quiz_type)
         if provider_name != "FakeProvider":
             cache.set(cache_key, topic_kit)
         return topic_kit, None, usage, model
+    except AppError as e:
+        if e.error_code in LIMIT_ERROR_CODES:
+            raise
+        logger.error("job=study_kit topic=%s provider=%s error=%s", topic.ref, provider_name, e)
+        return None, FailedTopic(ref=topic.ref, error_code=e.error_code), {"prompt_tokens": 0, "output_tokens": 0}, target_model
     except Exception as e:
         logger.error("job=study_kit topic=%s provider=%s error=%s", topic.ref, provider_name, e)
         is_busy = isinstance(e, (ProviderRateLimited, ProviderTimeout)) or "503" in str(e)
@@ -220,6 +228,15 @@ async def _generate_topic_kit(req: GenerateStudyKitRequest, topic: TopicInput, r
         return None, FailedTopic(ref=topic.ref, error_code=err_code), {"prompt_tokens": 0, "output_tokens": 0}, target_model
 
 async def generate_study_kit(req: GenerateStudyKitRequest, seed: int = None) -> StudyKitResponseData:
+    if len(req.topics) > settings.claude_max_topics_per_kit:
+        raise AppError(
+            status_code=422,
+            error_code="TOO_MANY_TOPICS",
+            message=(
+                f"Too many topics selected ({len(req.topics)}). "
+                f"Maximum allowed per study kit request is {settings.claude_max_topics_per_kit}."
+            ),
+        )
     start_t = time.time()
     
     rand = random.Random(seed if seed is not None else time.time())

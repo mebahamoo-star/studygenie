@@ -4,13 +4,13 @@ import com.studygenie.backend.client.AiEngineClient;
 import com.studygenie.backend.dto.ai.ParseResponseData;
 import com.studygenie.backend.entity.SyllabusParseJob;
 import com.studygenie.backend.entity.SyllabusParseJob.JobStatus;
+import com.studygenie.backend.exception.AiEngineLimitExceededException;
 import com.studygenie.backend.exception.AiEngineTimeoutException;
 import com.studygenie.backend.exception.AiEngineUnavailableException;
 import com.studygenie.backend.repository.SyllabusParseJobRepository;
 import com.studygenie.backend.service.port.SyllabusResultStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,7 +20,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class CourseDraftAsyncRunner {
@@ -30,9 +29,6 @@ public class CourseDraftAsyncRunner {
     private final AiEngineClient aiEngineClient;
     private final SyllabusResultStore resultStore;
     private final SyllabusParseJobRepository jobRepository;
-
-    @Value("${studygenie.ai.retry-base-ms:250}")
-    private long retryBaseMs;
 
     public CourseDraftAsyncRunner(
             AiEngineClient aiEngineClient,
@@ -63,51 +59,29 @@ public class CourseDraftAsyncRunner {
         jobRepository.save(job);
 
         MultipartFile inMemoryFile = new BytesMultipartFile(fileBytes, originalFileName, contentType);
-        int maxAttempts = 3;
         Exception lastEx = null;
 
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-                ParseResponseData data = aiEngineClient.parseSyllabus(inMemoryFile, courseName, "auto");
-                if (resultStore != null) {
-                    resultStore.saveAndResolveCourseId(courseId, courseName, data);
-                }
-                int topicCount = (data != null && data.topics() != null) ? data.topics().size() : 0;
-                String suggestedType = (data != null && data.suggestedCourseType() != null && !data.suggestedCourseType().isBlank())
-                        ? data.suggestedCourseType().trim().toUpperCase()
-                        : "THEORY";
-
-                SyllabusParseJob fresh = jobRepository.findById(jobId).orElse(job);
-                fresh.setStatus(JobStatus.READY);
-                fresh.setProgress(100);
-                fresh.setTopicCount(topicCount);
-                fresh.setSuggestedCourseType(suggestedType);
-                fresh.setErrorMessage(null);
-                jobRepository.save(fresh);
-                return;
-            } catch (Exception ex) {
-                lastEx = ex;
-                boolean transientBusy = isTransientRateOrBusyError(ex);
-                if (transientBusy && attempt < maxAttempts) {
-                    SyllabusParseJob busyJob = jobRepository.findById(jobId).orElse(job);
-                    busyJob.setStatus(JobStatus.ANALYZING);
-                    busyJob.setProgress(Math.min(75, 35 + attempt * 15));
-                    busyJob.setErrorMessage("Service busy, retrying...");
-                    jobRepository.save(busyJob);
-
-                    long base = Math.max(10L, retryBaseMs);
-                    long delay = (long) (base * Math.pow(2, attempt - 1))
-                            + ThreadLocalRandom.current().nextLong(0, Math.max(5L, base / 2));
-                    try {
-                        Thread.sleep(delay);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                    continue;
-                }
-                break;
+        try {
+            Long uploaderId = job.getUploaderId();
+            ParseResponseData data = aiEngineClient.parseSyllabus(inMemoryFile, courseName, "auto", uploaderId, courseId);
+            if (resultStore != null) {
+                resultStore.saveAndResolveCourseId(courseId, courseName, data);
             }
+            int topicCount = (data != null && data.topics() != null) ? data.topics().size() : 0;
+            String suggestedType = (data != null && data.suggestedCourseType() != null && !data.suggestedCourseType().isBlank())
+                    ? data.suggestedCourseType().trim().toUpperCase()
+                    : "THEORY";
+
+            SyllabusParseJob fresh = jobRepository.findById(jobId).orElse(job);
+            fresh.setStatus(JobStatus.READY);
+            fresh.setProgress(100);
+            fresh.setTopicCount(topicCount);
+            fresh.setSuggestedCourseType(suggestedType);
+            fresh.setErrorMessage(null);
+            jobRepository.save(fresh);
+            return;
+        } catch (Exception ex) {
+            lastEx = ex;
         }
 
         String msg = lastEx != null && lastEx.getMessage() != null && !lastEx.getMessage().isBlank()
@@ -125,6 +99,9 @@ public class CourseDraftAsyncRunner {
     }
 
     private boolean isTransientRateOrBusyError(Throwable ex) {
+        if (ex instanceof AiEngineLimitExceededException) {
+            return false;
+        }
         if (ex instanceof AiEngineUnavailableException || ex instanceof AiEngineTimeoutException) {
             return true;
         }

@@ -111,14 +111,20 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
             return cached.model_copy(deep=True)
 
     try:
-        parsed_result, usage, actual_model = await provider.generate_json(
-            system=SYSTEM_PROMPT,
-            user=user_prompt,
-            model=model_name,
-            temperature=settings.llm_temperature_cheat_sheet,
-            max_output_tokens=settings.llm_max_output_tokens_cheat_sheet,
-            schema=CheatSheetLLMResult,
-        )
+        from app.services.cost_tracker import ensure_usage_feature
+
+        with ensure_usage_feature("cheat_sheet"):
+            parsed_result, usage, actual_model = await provider.generate_json(
+                system=SYSTEM_PROMPT,
+                user=user_prompt,
+                model=model_name,
+                temperature=settings.llm_temperature_cheat_sheet,
+                max_output_tokens=settings.llm_max_output_tokens_cheat_sheet,
+                max_output_tokens_cap=settings.llm_max_output_tokens_cheat_sheet,
+                schema=CheatSheetLLMResult,
+            )
+    except AppError:
+        raise
     except (ProviderError, LLMInvalidOutput) as primary_err:
         explicit_anthropic = settings.llm_provider.lower().strip() in ("anthropic", "claude")
         if (
