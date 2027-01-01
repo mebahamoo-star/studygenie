@@ -697,7 +697,7 @@ export function AddCourseWizard({
                         Drop chapter files here or click to browse
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        PDF, PPT/PPTX, DOC/DOCX, or TXT · Max 80 MB per file
+                        PDF, PPT/PPTX/PPTM (macros removed), DOC/DOCX, or TXT · Max 80 MB per file
                       </p>
                     </div>
                     <input
