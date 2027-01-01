@@ -113,7 +113,7 @@ public class CourseDraftWizardIntegrationTest {
         ownerToken = jwtService.generateAccessToken(owner.getId(), owner.getEmail(), owner.getRole());
         peerToken = jwtService.generateAccessToken(peer.getId(), peer.getEmail(), peer.getRole());
 
-        when(aiEngineClient.parseSyllabus(any(), any(), anyString())).thenReturn(
+        when(aiEngineClient.parseSyllabus(any(), any(), anyString(), any(), any())).thenReturn(
                 new ParseResponseData(
                         "Distributed Systems",
                         "en",
@@ -160,27 +160,52 @@ public class CourseDraftWizardIntegrationTest {
                         .header("Authorization", "Bearer " + peerToken))
                 .andExpect(status().isForbidden());
 
-        // 3. Upload file with transient 503 busy error on 1st attempt -> recovers via backoff
+        // 3. Upload file with 503 busy error -> CourseDraftAsyncRunner does NOT retry AI errors (single-layer retries live in AI engine)
         AtomicInteger attempts = new AtomicInteger(0);
-        when(aiEngineClient.parseSyllabus(any(), any(), anyString())).thenAnswer(inv -> {
-            if (attempts.incrementAndGet() == 1) {
-                throw new AiEngineUnavailableException("Service busy, try again");
-            }
-            return new ParseResponseData(
-                    "Distributed Systems",
-                    "en",
-                    List.of(new TopicItem(1, "Consensus & Paxos", null, "medium", true, 2.0, 4, List.of(), List.of(), List.of(), null, "Intro")),
-                    List.of(),
-                    2.0,
-                    List.of(),
-                    "pdf",
-                    4,
-                    400,
-                    "sha",
-                    null,
-                    "PROBLEM_SOLVING"
-            );
+        when(aiEngineClient.parseSyllabus(any(), any(), anyString(), any(), any())).thenAnswer(inv -> {
+            attempts.incrementAndGet();
+            throw new AiEngineUnavailableException("Service busy, try again");
         });
+
+        MockMultipartFile failFile = new MockMultipartFile(
+                "file", "ch1_fail.pdf", "application/pdf", "%PDF-1.4 fail content".getBytes(StandardCharsets.UTF_8));
+
+        MvcResult failUploadRes = mockMvc.perform(multipart("/api/v1/courses/drafts/{courseId}/files", draftId)
+                        .file(failFile)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fileStored").value(true))
+                .andReturn();
+        long failJobId = objectMapper.readTree(failUploadRes.getResponse().getContentAsString()).path("data").path("id").asLong();
+
+        String failStatus = "";
+        for (int i = 0; i < 30; i++) {
+            MvcResult st = mockMvc.perform(get("/api/v1/courses/drafts/{courseId}/files/{jobId}/status", draftId, failJobId)
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            failStatus = objectMapper.readTree(st.getResponse().getContentAsString()).path("data").path("status").asText();
+            if ("READY".equals(failStatus) || "FAILED".equals(failStatus)) break;
+            Thread.sleep(50);
+        }
+        assertEquals("FAILED", failStatus);
+        assertEquals(1, attempts.get(), "CourseDraftAsyncRunner must not retry AI errors");
+
+        // 3b. Upload valid file -> succeeds and populates topics
+        org.mockito.Mockito.doReturn(new ParseResponseData(
+                "Distributed Systems",
+                "en",
+                List.of(new TopicItem(1, "Consensus & Paxos", null, "medium", true, 2.0, 4, List.of(), List.of(), List.of(), null, "Intro")),
+                List.of(),
+                2.0,
+                List.of(),
+                "pdf",
+                4,
+                400,
+                "sha",
+                null,
+                "PROBLEM_SOLVING"
+        )).when(aiEngineClient).parseSyllabus(any(), any(), anyString(), any(), any());
 
         MockMultipartFile file = new MockMultipartFile(
                 "file", "ch1.pdf", "application/pdf", "%PDF-1.4 content".getBytes(StandardCharsets.UTF_8));
@@ -205,7 +230,6 @@ public class CourseDraftWizardIntegrationTest {
             Thread.sleep(50);
         }
         assertEquals("READY", jobStatus);
-        assertTrue(attempts.get() >= 2, "Should have retried after 503 busy error");
 
         // 4. Reopen draft & rename topic in Step 3
         MvcResult cur = mockMvc.perform(get("/api/v1/courses/drafts/current")

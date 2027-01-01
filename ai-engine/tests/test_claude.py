@@ -25,6 +25,16 @@ class SampleSchema(BaseModel):
     count: int
 
 
+@pytest.fixture(autouse=True)
+def _isolated_usage_db(tmp_path, monkeypatch):
+    from app.services.cost_tracker import reset_tracker_cache_for_tests
+
+    monkeypatch.setattr(settings, "usage_db_path", str(tmp_path / "claude_usage.db"))
+    reset_tracker_cache_for_tests()
+    yield
+    reset_tracker_cache_for_tests()
+
+
 def _fake_message(blocks, *, stop_reason="end_turn", input_tokens=20, output_tokens=15):
     return SimpleNamespace(
         content=blocks,
@@ -59,6 +69,7 @@ def test_claude_routing_and_gemini_switch(monkeypatch):
 @pytest.mark.asyncio
 async def test_claude_reads_text_blocks_not_content_zero(monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+    monkeypatch.setattr(settings, "claude_effort_smart", "low")
     provider = AnthropicProvider()
     provider.client.messages.create = AsyncMock(
         return_value=_fake_message(
@@ -81,6 +92,19 @@ async def test_claude_reads_text_blocks_not_content_zero(monkeypatch):
     assert res.count == 4
     assert usage == {"prompt_tokens": 20, "output_tokens": 15}
     assert model == "claude-sonnet-5-6"
+    assert provider.client.messages.create.call_args.kwargs["output_config"] == {"effort": "low"}
+
+    # When CLAUDE_EFFORT_SMART is turned off, output_config is omitted
+    monkeypatch.setattr(settings, "claude_effort_smart", "")
+    await provider.generate_json(
+        system="sys",
+        user="usr",
+        model="claude-sonnet-5-6",
+        temperature=0.1,
+        max_output_tokens=16000,
+        schema=SampleSchema,
+    )
+    assert "output_config" not in provider.client.messages.create.call_args.kwargs
 
 
 @pytest.mark.asyncio
@@ -94,15 +118,20 @@ async def test_claude_detects_stop_reason_max_tokens_truncation(monkeypatch):
         )
     )
 
-    with pytest.raises(LLMInvalidOutput, match="stop_reason=max_tokens"):
+    with pytest.raises(AppError) as exc:
         await provider.generate_json(
             system="sys",
             user="usr",
             model="claude-sonnet-5-6",
             temperature=0.1,
-            max_output_tokens=16000,
+            max_output_tokens=4000,
+            max_output_tokens_cap=16000,
             schema=SampleSchema,
         )
+    assert exc.value.status_code == 422
+    assert exc.value.error_code == "OUTPUT_TRUNCATED"
+    assert "split" in exc.value.message.lower()
+    assert provider.client.messages.create.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -235,3 +264,92 @@ async def test_claude_retries_rate_limits_and_timeouts_and_does_not_fallback_to_
         await generate_cheat_sheets(cs_req)
     assert exc.value.status_code == 503
     assert exc.value.error_code == "SERVICE_BUSY"
+
+
+@pytest.mark.asyncio
+async def test_claude_retries_529_and_does_not_retry_budget_error(monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+    monkeypatch.setattr(settings, "llm_max_retries", 2)
+
+    async def fast_sleep(_delay: float):
+        return None
+
+    monkeypatch.setattr("app.llm.anthropic.asyncio.sleep", fast_sleep)
+
+    provider = AnthropicProvider()
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp_529 = httpx.Response(529, request=req)
+
+    # 529 overloaded retries and succeeds on the second try
+    provider.client.messages.create = AsyncMock(
+        side_effect=[
+            APIStatusError("overloaded", response=resp_529, body=None),
+            _fake_message([SimpleNamespace(type="text", text='{"title": "Recovered", "count": 3}')]),
+        ]
+    )
+    res, _usage, _ = await provider.generate_json("sys", "usr", "claude-haiku-5-5", 0.1, 1000, SampleSchema)
+    assert res.title == "Recovered"
+    assert res.count == 3
+    assert provider.client.messages.create.call_count == 2
+
+    # Budget-exceeded AppError is never retried
+    budget_err = AppError(
+        status_code=429,
+        message="Course budget limit exceeded",
+        error_code="COURSE_BUDGET_EXCEEDED",
+    )
+    provider.client.messages.create = AsyncMock(side_effect=budget_err)
+    with pytest.raises(AppError) as exc:
+        await provider.generate_json("sys", "usr", "claude-haiku-5-5", 0.1, 1000, SampleSchema)
+    assert exc.value.error_code == "COURSE_BUDGET_EXCEEDED"
+    assert provider.client.messages.create.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_claude_truncation_retry_skipped_when_above_configured_cap(monkeypatch, caplog):
+    from app.services.cost_tracker import usage_context
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+    provider = AnthropicProvider()
+    provider.client.messages.create = AsyncMock(
+        return_value=_fake_message(
+            [SimpleNamespace(type="text", text='{"title": "Truncated')],
+            stop_reason="max_tokens",
+            input_tokens=1234,
+            output_tokens=600,
+        )
+    )
+
+    # Feature 1 (study kit cap=6000): raises OUTPUT_TRUNCATED immediately without retry
+    with pytest.raises(AppError) as exc1:
+        await provider.generate_json(
+            system="sys",
+            user="usr",
+            model="claude-sonnet-5-6",
+            temperature=0.1,
+            max_output_tokens=6000,
+            max_output_tokens_cap=settings.llm_max_output_tokens_study_kit,
+            schema=SampleSchema,
+        )
+    assert exc1.value.error_code == "OUTPUT_TRUNCATED"
+    assert provider.client.messages.create.call_count == 1
+
+    # Feature 2 (genie chat cap=700): logs stop_reason and output_tokens (no content) and raises OUTPUT_TRUNCATED
+    caplog.clear()
+    with caplog.at_level("INFO", logger="app.llm.anthropic"):
+        with usage_context(feature="genie", course_id=42, user_id=7):
+            with pytest.raises(AppError) as exc2:
+                await provider.generate_json(
+                    system="sys",
+                    user="usr",
+                    model="claude-haiku-5-5",
+                    temperature=0.1,
+                    max_output_tokens=settings.llm_max_output_tokens_genie,
+                    max_output_tokens_cap=settings.llm_max_output_tokens_genie,
+                    schema=SampleSchema,
+                )
+    assert exc2.value.error_code == "OUTPUT_TRUNCATED"
+    assert provider.client.messages.create.call_count == 2
+    assert "genie_output course_id=42 stop_reason=max_tokens output_tokens=600" in caplog.text
+    assert "Truncated" not in caplog.text

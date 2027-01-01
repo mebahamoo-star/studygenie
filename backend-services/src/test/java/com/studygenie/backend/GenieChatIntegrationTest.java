@@ -189,12 +189,12 @@ public class GenieChatIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.replies", hasSize(0)));
 
-        verify(aiEngineClient, never()).askGenie(any());
+        verify(aiEngineClient, never()).askGenie(any(), any(), any());
     }
 
     @Test
     void genieTriggerAsyncAnswerCacheHitFeedbackReportAndModeration() throws Exception {
-        when(aiEngineClient.askGenie(any(GenieChatAiRequest.class))).thenReturn(
+        when(aiEngineClient.askGenie(any(GenieChatAiRequest.class), any(), eq(course.getId()))).thenReturn(
                 new GenieChatAiResponseData(
                         true,
                         "en",
@@ -233,7 +233,7 @@ public class GenieChatIntegrationTest {
         JsonNode bot2 = awaitBotReply(q2Id);
         assertEquals("ANSWERED", bot2.path("botStatus").asText());
         assertFalse(bot2.path("cachedFromAt").isNull());
-        verify(aiEngineClient, times(1)).askGenie(any());
+        verify(aiEngineClient, times(1)).askGenie(any(), any(), eq(course.getId()));
 
         // 3. Feedback thumbs up & report wrong answer
         mockMvc.perform(post("/api/v1/courses/{cid}/chat/messages/{mid}/feedback", course.getId(), bot1Id)
@@ -288,7 +288,7 @@ public class GenieChatIntegrationTest {
     @Test
     void enforcesDailyUserLimitAndMonthlySpendCapAndOneClickRetry() throws Exception {
         // Test 1-click retry after failure
-        when(aiEngineClient.askGenie(any()))
+        when(aiEngineClient.askGenie(any(), any(), eq(course.getId())))
                 .thenThrow(new AiEngineUnavailableException("Service busy"))
                 .thenReturn(new GenieChatAiResponseData(
                         false,

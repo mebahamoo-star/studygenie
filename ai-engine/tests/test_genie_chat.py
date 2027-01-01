@@ -171,12 +171,12 @@ async def test_gemini_single_model_429_retries_3_times_with_no_model_fallback(mo
 
 @pytest.mark.asyncio
 async def test_genie_topic_badge_skips_selection_and_uses_parent_title(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
     from app.llm.cache import get_cache
     from app.services.genie_rag import _build_context_block, _truncate_at_sentence
 
     get_cache().clear()
-    monkeypatch.setattr(settings, "genie_llm_provider", "groq")
-    monkeypatch.setattr(settings, "groq_api_key", "gsk_test")
 
     topics = [
         GenieTopicContext(
@@ -198,67 +198,63 @@ async def test_genie_topic_badge_skips_selection_and_uses_parent_title(monkeypat
     ]
 
     prompts_seen: list[str] = []
-    with respx.mock(assert_all_called=True) as router:
-        def handler(request: httpx.Request) -> httpx.Response:
-            import json as _json
-            body = _json.loads(request.content)
-            prompts_seen.append(body["messages"][1]["content"])
-            return httpx.Response(
-                200,
-                json={
-                    "choices": [
-                        {
-                            "message": {
-                                "content": _json.dumps(
-                                    {
-                                        "in_material": True,
-                                        "language": "en",
-                                        "answer": "F = ma relates net force to mass and acceleration.",
-                                        # 999 and 102 were NOT injected -> must be dropped!
-                                        "source_topic_ids": ["101", "102", "999"],
-                                    }
-                                )
-                            }
-                        }
-                    ],
-                    "usage": {"prompt_tokens": 50, "completion_tokens": 20},
-                },
-            )
 
-        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(side_effect=handler)
-        req = GenieChatRequest(
-            course_id=10,
-            course_name="Physics 101",
-            question="Explain F = ma",
-            focus_topic_id="101",
-            topics=topics,
+    async def fake_generate_json(**kwargs):
+        prompts_seen.append(kwargs["user"])
+        schema = kwargs["schema"]
+        return (
+            schema.model_validate(
+                {
+                    "in_material": True,
+                    "language": "en",
+                    "answer": "F = ma relates net force to mass and acceleration.",
+                    # 999 and 102 were NOT injected -> must be dropped!
+                    "source_topic_ids": ["101", "102", "999"],
+                }
+            ),
+            {"prompt_tokens": 50, "output_tokens": 20},
+            "claude-haiku-5-5",
         )
-        res = await answer_genie_question(req)
-        # Only 1 LLM call (topic badge skipped outline selection)
-        assert route.call_count == 1
-        assert "Parent: Classical Mechanics" in prompts_seen[0]
-        assert "Thermodynamics" not in prompts_seen[0]
-        # Static course material appears before dynamic student question (prefix caching)
-        assert prompts_seen[0].index("<course_material>") < prompts_seen[0].index("<student_question>")
-        # Only injected topic 101 survives citation validation
-        assert [c.topic_id for c in res.citations] == ["101"]
 
-        # Same question & unchanged topic hits cache (0 additional LLM calls)
-        res_cached = await answer_genie_question(req)
-        assert route.call_count == 1
-        assert res_cached.answer == res.answer
+    mock_gen = AsyncMock(side_effect=fake_generate_json)
+    monkeypatch.setattr(
+        "app.services.genie_rag.get_genie_provider",
+        lambda: (SimpleNamespace(generate_json=mock_gen), "claude-haiku-5-5"),
+    )
 
-        # Editing the topic invalidates cache
-        req_edited = req.model_copy(
-            update={
-                "topics": [
-                    topics[0].model_copy(update={"key_points": ["Updated F = ma rule"]}),
-                    topics[1],
-                ]
-            }
-        )
-        await answer_genie_question(req_edited)
-        assert route.call_count == 2
+    req = GenieChatRequest(
+        course_id=10,
+        course_name="Physics 101",
+        question="Explain F = ma",
+        focus_topic_id="101",
+        topics=topics,
+    )
+    res = await answer_genie_question(req)
+    # Only 1 LLM call (topic badge skipped outline selection)
+    assert mock_gen.call_count == 1
+    assert "Parent: Classical Mechanics" in prompts_seen[0]
+    assert "Thermodynamics" not in prompts_seen[0]
+    # Static course material appears before dynamic student question (prefix caching)
+    assert prompts_seen[0].index("<course_material>") < prompts_seen[0].index("<student_question>")
+    # Only injected topic 101 survives citation validation
+    assert [c.topic_id for c in res.citations] == ["101"]
+
+    # Same question & unchanged topic hits cache (0 additional LLM calls)
+    res_cached = await answer_genie_question(req)
+    assert mock_gen.call_count == 1
+    assert res_cached.answer == res.answer
+
+    # Editing the topic invalidates cache
+    req_edited = req.model_copy(
+        update={
+            "topics": [
+                topics[0].model_copy(update={"key_points": ["Updated F = ma rule"]}),
+                topics[1],
+            ]
+        }
+    )
+    await answer_genie_question(req_edited)
+    assert mock_gen.call_count == 2
 
     # Sentence-boundary truncation never cuts mid-sentence
     truncated = _truncate_at_sentence("First complete sentence. Second very long incomplete sentence", 38)

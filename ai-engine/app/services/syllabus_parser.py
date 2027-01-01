@@ -14,6 +14,7 @@ from app.prompts.parse import (
     SYSTEM_INSTRUCTION,
     USER_PROMPT_TEMPLATE,
 )
+from app.services.cost_tracker import get_cached_parsed_file, save_cached_parsed_file
 from app.schemas.common import ResponseMeta, UsageMeta
 from app.schemas.parse import (
     CourseAnalysisResult,
@@ -108,6 +109,9 @@ async def parse_syllabus(
         },
     )
     if provider_name != "FakeProvider":
+        persisted = get_cached_parsed_file(resolved_sha256, target_model, PROMPT_VERSION)
+        if persisted is not None:
+            return ParseResponseData.model_validate(persisted)
         cached = cache.get(cache_key)
         if isinstance(cached, ParseResponseData):
             return cached.model_copy(deep=True)
@@ -117,7 +121,7 @@ async def parse_syllabus(
     )
     has_extracted_text = bool((extracted_text or "").strip())
     # Always prefer extracted text/OCR chunks over sending raw large PDFs inline to Gemini.
-    use_text_chunks = has_extracted_text or provider_name == "GroqProvider" or not is_pdf or not file_bytes
+    use_text_chunks = has_extracted_text or not is_pdf or not file_bytes
 
     start_t = time.time()
 
@@ -142,6 +146,7 @@ async def parse_syllabus(
                 model=target_model,
                 temperature=settings.llm_temperature_parse,
                 max_output_tokens=settings.llm_max_output_tokens_parse,
+                max_output_tokens_cap=settings.llm_max_output_tokens_parse,
                 schema=CourseAnalysisResult,
                 response_schema=COURSE_ANALYSIS_SCHEMA,
             )
@@ -154,12 +159,58 @@ async def parse_syllabus(
                     message="Could not extract readable text from PDF (pages may be blank or OCR is not configured).",
                 )
 
-            max_chunk = (
-                settings.groq_max_chars_per_chunk
-                if provider_name == "GroqProvider"
-                else settings.max_input_chars
-            )
+            max_chunk = settings.max_input_chars
             doc_chunks = split_text_by_chapter(source_text, max_chunk)
+            if len(doc_chunks) > settings.claude_max_chunks_per_upload:
+                raise AppError(
+                    status_code=422,
+                    error_code="TOO_MANY_CHUNKS",
+                    message=(
+                        f"This document is too large ({len(doc_chunks)} chapter chunks). "
+                        f"Maximum allowed per upload is {settings.claude_max_chunks_per_upload}."
+                    ),
+                )
+            if provider_name == "AnthropicProvider":
+                from app.services.cost_tracker import (
+                    calculate_cost_usd,
+                    current_usage_context,
+                    expected_parse_output_tokens,
+                    get_remaining_budgets,
+                )
+
+                _ctx_feat, ctx_course, _ctx_user = current_usage_context()
+                est_total_cost = 0.0
+                est_source = "observed_0.98_course_ref"
+                for c in doc_chunks:
+                    est_in = max(100, len(c) // 4) + 500
+                    est_out, est_source = expected_parse_output_tokens(est_in)
+                    est_total_cost += calculate_cost_usd(
+                        target_model,
+                        input_tokens=est_in,
+                        output_tokens=est_out,
+                    )
+
+                remaining_daily, remaining_course = get_remaining_budgets(ctx_course)
+                if est_total_cost > remaining_daily:
+                    over_by = est_total_cost - remaining_daily
+                    raise AppError(
+                        status_code=429,
+                        error_code="DAILY_BUDGET_EXCEEDED",
+                        message=(
+                            f"Estimated upload cost (${est_total_cost:.2f}) exceeds remaining daily budget "
+                            f"(${remaining_daily:.2f}) by ${over_by:.2f} (estimate source: {est_source})."
+                        ),
+                    )
+                if est_total_cost > remaining_course:
+                    over_by = est_total_cost - remaining_course
+                    raise AppError(
+                        status_code=429,
+                        error_code="COURSE_BUDGET_EXCEEDED",
+                        message=(
+                            f"Estimated upload cost (${est_total_cost:.2f}) exceeds remaining course budget "
+                            f"(${remaining_course:.2f}) by ${over_by:.2f} (estimate source: {est_source})."
+                        ),
+                    )
             if len(doc_chunks) > 1:
                 warnings.append(f"Document split into {len(doc_chunks)} chapter chunks to respect token limits.")
 
@@ -172,6 +223,10 @@ async def parse_syllabus(
 
             for idx, chunk_text in enumerate(doc_chunks, start=1):
                 user_prompt = USER_PROMPT_TEMPLATE.format(document_text=chunk_text)
+                user_prompt += (
+                    f"\nConstraints: return at most {settings.claude_max_topics_per_chapter} topics "
+                    f"and at most {settings.claude_max_keypoints} concise keyPoints per topic."
+                )
                 if len(doc_chunks) > 1:
                     user_prompt += f"\nHint: Chapter chunk {idx} of {len(doc_chunks)}."
                 if filename:
@@ -181,15 +236,19 @@ async def parse_syllabus(
                 if language_hint and language_hint != "auto":
                     user_prompt += f"\nHint: Expected language is {language_hint}."
 
-                chunk_res, chunk_usage, model = await provider.generate_json(
-                    system=SYSTEM_INSTRUCTION,
-                    user=user_prompt,
-                    model=target_model,
-                    temperature=settings.llm_temperature_parse,
-                    max_output_tokens=settings.llm_max_output_tokens_parse,
-                    schema=CourseAnalysisResult,
-                    response_schema=COURSE_ANALYSIS_SCHEMA,
-                )
+                from app.services.cost_tracker import ensure_usage_feature
+
+                with ensure_usage_feature("parse"):
+                    chunk_res, chunk_usage, model = await provider.generate_json(
+                        system=SYSTEM_INSTRUCTION,
+                        user=user_prompt,
+                        model=target_model,
+                        temperature=settings.llm_temperature_parse,
+                        max_output_tokens=settings.llm_max_output_tokens_parse,
+                        max_output_tokens_cap=settings.llm_max_output_tokens_parse,
+                        schema=CourseAnalysisResult,
+                        response_schema=COURSE_ANALYSIS_SCHEMA,
+                    )
                 usage["prompt_tokens"] += chunk_usage.get("prompt_tokens", 0)
                 usage["output_tokens"] += chunk_usage.get("output_tokens", 0)
                 combined_topics.extend(getattr(chunk_res, "topics", []) or [])
@@ -276,13 +335,14 @@ async def parse_syllabus(
         if raw_complexity not in COMPLEXITY_NORMAL_MINUTES:
             raw_complexity = "medium"
 
-        # Normalize key points (3-5 concise points)
+        # Normalize key points
+        max_kp = max(1, settings.claude_max_keypoints)
         key_points: list[str] = []
         for kp in raw_key_points:
             kp_str = str(kp).strip()
             if kp_str:
                 key_points.append(kp_str[:300])
-        key_points = key_points[:5]
+        key_points = key_points[:max_kp]
 
         # Normalize key terms
         key_terms: list[KeyTermItem] = []
@@ -339,7 +399,7 @@ async def parse_syllabus(
 
         # Populate fallback key points from subtopics if AI returned subtopics only
         if not key_points and sub_titles:
-            key_points = [s for s in sub_summaries[:5]]
+            key_points = [s for s in sub_summaries[:max_kp]]
 
         sub_titles = sub_titles[:15]
         sub_objects = sub_objects[:15]
@@ -381,7 +441,7 @@ async def parse_syllabus(
             )
         )
 
-    normalized_topics = normalized_topics[:40]
+    normalized_topics = normalized_topics[: max(1, settings.claude_max_topics_per_chapter)]
 
     if not normalized_topics:
         raise AppError(status_code=422, error_code="NO_TOPICS_FOUND", message="No valid topics found in syllabus or lecture materials")
@@ -454,4 +514,5 @@ async def parse_syllabus(
     )
     if provider_name != "FakeProvider":
         cache.set(cache_key, response)
+        save_cached_parsed_file(resolved_sha256, model, PROMPT_VERSION, response.model_dump(mode="json"))
     return response

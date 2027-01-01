@@ -378,14 +378,20 @@ async def answer_genie_question(req: GenieChatRequest) -> GenieChatResponseData:
                 question=req.question.strip(),
             )
 
-            parsed_result, answer_usage, actual_model = await provider.generate_json(
-                system=SYSTEM_PROMPT,
-                user=user_prompt,
-                model=model_name,
-                temperature=settings.llm_temperature_genie,
-                max_output_tokens=settings.llm_max_output_tokens_genie,
-                schema=GenieLLMResult,
-            )
+            from app.services.cost_tracker import ensure_usage_feature
+
+            with ensure_usage_feature("genie"):
+                parsed_result, answer_usage, actual_model = await provider.generate_json(
+                    system=SYSTEM_PROMPT,
+                    user=user_prompt,
+                    model=model_name,
+                    temperature=settings.llm_temperature_genie,
+                    max_output_tokens=settings.llm_max_output_tokens_genie,
+                    max_output_tokens_cap=settings.llm_max_output_tokens_genie,
+                    schema=GenieLLMResult,
+                )
+    except AppError:
+        raise
     except (ProviderRateLimited, ProviderTimeout, ProviderError, LLMInvalidOutput) as exc:
         logger.error("job=genie_chat course_id=%s provider=%s error=%s", req.course_id, provider_name, exc)
         raise AppError(

@@ -130,7 +130,7 @@ public class SyllabusFileAccessIntegrationTest {
         peerToken = jwtService.generateAccessToken(peerSameUni.getId(), peerSameUni.getEmail(), peerSameUni.getRole());
         otherUniToken = jwtService.generateAccessToken(otherUniStudent.getId(), otherUniStudent.getEmail(), otherUniStudent.getRole());
 
-        when(aiEngineClient.parseSyllabus(any(), any(), anyString())).thenReturn(
+        when(aiEngineClient.parseSyllabus(any(), any(), anyString(), any(), any())).thenReturn(
                 new ParseResponseData(
                         "Networks 101",
                         "en",
@@ -259,7 +259,7 @@ public class SyllabusFileAccessIntegrationTest {
                 pdfBytes
         );
 
-        when(aiEngineClient.parseSyllabus(any(), any(), anyString())).thenReturn(
+        when(aiEngineClient.parseSyllabus(any(), any(), anyString(), any(), any())).thenReturn(
                 new ParseResponseData(
                         "Brand New Parsed Course",
                         "en",

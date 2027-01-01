@@ -93,7 +93,7 @@ class CheatSheetServiceTest {
                 });
 
         when(logRepo.countByStudentIdAndGeneratedDate(eq(7L), any(LocalDate.class))).thenReturn(0L);
-        when(aiClient.generateCheatSheets(any(GenerateCheatSheetsAiRequest.class)))
+        when(aiClient.generateCheatSheets(any(GenerateCheatSheetsAiRequest.class), eq(7L), eq(10L)))
                 .thenReturn(new CheatSheetAiResponseData(
                         List.of(
                                 new CheatSheetAiResponseData.TableItem(
@@ -128,11 +128,11 @@ class CheatSheetServiceTest {
         assertFalse(first.cached());
         assertEquals(2, first.sheets().size());
         assertEquals(101L, first.sheets().get(1).rows().get(0).sourceTopicId());
-        verify(aiClient, times(1)).generateCheatSheets(any());
+        verify(aiClient, times(1)).generateCheatSheets(any(), eq(7L), eq(10L));
         verify(logRepo, times(1)).save(any(CheatSheetGenerationLog.class));
 
         ArgumentCaptor<GenerateCheatSheetsAiRequest> reqCaptor = ArgumentCaptor.forClass(GenerateCheatSheetsAiRequest.class);
-        verify(aiClient).generateCheatSheets(reqCaptor.capture());
+        verify(aiClient).generateCheatSheets(reqCaptor.capture(), eq(7L), eq(10L));
         assertEquals(List.of("FORMULAS", "STEPS"), reqCaptor.getValue().getTableTypes());
         assertEquals("F = ma applies to constant mass.", reqCaptor.getValue().getTopics().get(0).getContentExcerpt());
 
@@ -143,7 +143,7 @@ class CheatSheetServiceTest {
         );
         assertTrue(cachedRes.cached());
         assertEquals(2, cachedRes.sheets().size());
-        verify(aiClient, times(1)).generateCheatSheets(any());
+        verify(aiClient, times(1)).generateCheatSheets(any(), eq(7L), eq(10L));
         verify(logRepo, times(1)).save(any());
 
         // 3. Edit cell, pin, and save Test-me self rating
@@ -165,7 +165,7 @@ class CheatSheetServiceTest {
         // 4. Regenerate single sheet
         CheatSheetService.CheatSheetDto regen = service.regenerateOne(10L, sheetId, 7L);
         assertNotNull(regen);
-        verify(aiClient, times(2)).generateCheatSheets(any());
+        verify(aiClient, times(2)).generateCheatSheets(any(), eq(7L), eq(10L));
 
         // 5. Daily generation limit enforced -> throws TooManyRequestsException
         when(logRepo.countByStudentIdAndGeneratedDate(eq(7L), any(LocalDate.class))).thenReturn(2L);

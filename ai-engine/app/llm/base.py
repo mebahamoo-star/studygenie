@@ -34,6 +34,7 @@ class Provider(Protocol):
         max_output_tokens: int,
         schema: type[BaseModel],
         response_schema: dict | None = None,
+        max_output_tokens_cap: int | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
         ...
 
@@ -47,5 +48,6 @@ class Provider(Protocol):
         max_output_tokens: int,
         schema: type[BaseModel],
         response_schema: dict | None = None,
+        max_output_tokens_cap: int | None = None,
     ) -> tuple[BaseModel, dict[str, int], str]:
         ...

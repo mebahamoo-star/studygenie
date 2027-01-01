@@ -15,12 +15,12 @@ import java.util.List;
 public class MockAiEngineClient implements AiEngineClient {
 
     @Override
-    public ParseResponseData parseSyllabus(MultipartFile file, String courseName, String languageHint) {
+    public ParseResponseData parseSyllabus(MultipartFile file, String courseName, String languageHint, Long userId, Long courseId) {
         return new ParseResponseData(null, null, null, 0, null, null, 0, 0, null, null);
     }
 
     @Override
-    public StudyKitResponseData generateStudyKit(GenerateStudyKitRequest request) {
+    public StudyKitResponseData generateStudyKit(GenerateStudyKitRequest request, Long userId, Long courseId) {
         return new StudyKitResponseData(null, null, null);
     }
 
@@ -57,7 +57,7 @@ public class MockAiEngineClient implements AiEngineClient {
     }
 
     @Override
-    public CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request) {
+    public CheatSheetAiResponseData generateCheatSheets(GenerateCheatSheetsAiRequest request, Long userId, Long courseId) {
         String topicId = (request.getTopics() != null && !request.getTopics().isEmpty())
                 ? request.getTopics().get(0).getId()
                 : "1";
@@ -74,7 +74,7 @@ public class MockAiEngineClient implements AiEngineClient {
     }
 
     @Override
-    public GenieChatAiResponseData askGenie(GenieChatAiRequest request) {
+    public GenieChatAiResponseData askGenie(GenieChatAiRequest request, Long userId, Long courseId) {
         String firstTopicId = (request.getTopics() != null && !request.getTopics().isEmpty())
                 ? request.getTopics().get(0).getId()
                 : null;
@@ -98,7 +98,7 @@ public class MockAiEngineClient implements AiEngineClient {
     }
 
     @Override
-    public ExtractMaterialTextAiResponse extractMaterialText(byte[] fileBytes, String fileName) {
+    public ExtractMaterialTextAiResponse extractMaterialText(byte[] fileBytes, String fileName, Long userId, Long courseId) {
         return new ExtractMaterialTextAiResponse(List.of(), 0);
     }
 }

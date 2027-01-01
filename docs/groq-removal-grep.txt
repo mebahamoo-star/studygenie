@@ -1,0 +1,132 @@
+﻿.env.example:27:GROQ_API_KEY="your_groq_api_key_here"
+.env.example:28:GROQ_BASE_URL="https://api.groq.com/openai/v1"
+.env.example:29:GROQ_MODEL="openai/gpt-oss-120b"
+ai-engine/.env.example:11:GROQ_API_KEY=
+ai-engine/.env.example:12:GROQ_BASE_URL=https://api.groq.com/openai/v1
+ai-engine/.env.example:13:GROQ_MODEL=openai/gpt-oss-120b
+ai-engine/.env.example:14:GROQ_MODEL_LIGHT=openai/gpt-oss-20b
+ai-engine/.env.example:15:GROQ_MODEL_GENERATION=openai/gpt-oss-120b
+ai-engine/app/api/health.py:25:        or (provider == "groq" and bool(settings.groq_api_key))
+ai-engine/app/config.py:12:    groq_api_key: str | None = None
+ai-engine/app/config.py:13:    groq_base_url: str = "https://api.groq.com/openai/v1"
+ai-engine/app/config.py:31:    llm_model_genie_groq: str | None = None
+ai-engine/app/config.py:36:    groq_model: str = "openai/gpt-oss-120b"
+ai-engine/app/config.py:37:    groq_model_light: str = "openai/gpt-oss-20b"
+ai-engine/app/config.py:38:    groq_model_generation: str = "openai/gpt-oss-120b"
+ai-engine/app/config.py:39:    groq_model_parse: str | None = None
+ai-engine/app/config.py:40:    groq_model_study_kit: str | None = None
+ai-engine/app/config.py:41:    groq_model_cheat_sheet: str | None = None
+ai-engine/app/config.py:42:    groq_max_chars_per_chunk: int = 18000
+ai-engine/app/llm/factory.py:11:    if provider_name == "groq":
+ai-engine/app/llm/factory.py:12:        from app.llm.groq import GroqProvider
+ai-engine/app/llm/factory.py:14:        return GroqProvider()
+ai-engine/app/llm/factory.py:35:    if active == "groq":
+ai-engine/app/llm/factory.py:37:            return settings.groq_model_parse or settings.groq_model_light
+ai-engine/app/llm/factory.py:39:            return settings.groq_model_study_kit or settings.groq_model_generation
+ai-engine/app/llm/factory.py:41:            return settings.groq_model_cheat_sheet or settings.groq_model_generation
+ai-engine/app/llm/factory.py:42:        return settings.groq_model_generation
+ai-engine/app/llm/factory.py:54:    """Select cheat-sheet provider respecting LLM_PROVIDER (Anthropic/Groq/Fake/Gemini)."""
+ai-engine/app/llm/factory.py:66:    if provider_name == "groq":
+ai-engine/app/llm/factory.py:67:        from app.llm.groq import GroqProvider
+ai-engine/app/llm/factory.py:69:        return GroqProvider(), get_model_for_task("cheat_sheet", "groq")
+ai-engine/app/llm/factory.py:93:    if provider_name == "groq":
+ai-engine/app/llm/factory.py:94:        from app.llm.groq import GroqProvider
+ai-engine/app/llm/factory.py:96:        return GroqProvider(), settings.llm_model_genie_groq or settings.groq_model_light
+ai-engine/app/llm/factory.py:125:    # If using a text-only primary provider (e.g., groq), prefer Anthropic OCR then Gemini OCR if configured.
+ai-engine/app/llm/groq.py:25:# Limit Groq concurrency to 1 request at a time to respect tight RPM/TPM limits.
+ai-engine/app/llm/groq.py:26:_groq_semaphore = asyncio.Semaphore(1)
+ai-engine/app/llm/groq.py:38:    """Groq's response_format=json_object requires the word 'JSON' in the prompt."""
+ai-engine/app/llm/groq.py:44:class GroqProvider(Provider):
+ai-engine/app/llm/groq.py:45:    """OpenAI-compatible Groq provider with concurrency=1, 429/503 backoff+jitter, and no model fallback on quota errors."""
+ai-engine/app/llm/groq.py:50:        self.api_key = api_key or settings.groq_api_key
+ai-engine/app/llm/groq.py:52:            raise ProviderNotConfigured("GROQ_API_KEY is not set.")
+ai-engine/app/llm/groq.py:53:        self.base_url = (base_url or settings.groq_base_url).rstrip("/")
+ai-engine/app/llm/groq.py:84:                    async with _groq_semaphore:
+ai-engine/app/llm/groq.py:90:                        raise ProviderAuthError("Authentication failed with Groq (401): invalid or unauthorized GROQ_API_KEY.")
+ai-engine/app/llm/groq.py:93:                            raise ProviderRateLimited("Rate limited by Groq (429).")
+ai-engine/app/llm/groq.py:96:                            raise ProviderBadResponse("Groq service temporarily unavailable (503).")
+ai-engine/app/llm/groq.py:98:                        raise ProviderBadResponse(f"Groq server error {response.status_code}")
+ai-engine/app/llm/groq.py:100:                        raise ProviderBadResponse(f"Groq error {response.status_code}: {response.text}")
+ai-engine/app/llm/groq.py:103:                        raise ProviderTimeout(f"Connection failure or timeout with Groq: {exc!s}") from exc
+ai-engine/app/llm/groq.py:108:        raise ProviderTimeout("Groq max attempts exceeded")
+ai-engine/app/llm/groq.py:114:        """Fetch available models from Groq's OpenAI-compatible /models endpoint."""
+ai-engine/app/llm/groq.py:126:        """Run a plain text chat completion against Groq using GROQ_MODEL by default."""
+ai-engine/app/llm/groq.py:127:        chosen_model = model or settings.groq_model
+ai-engine/app/llm/groq.py:138:            raise ProviderBadResponse("No choices returned by Groq.")
+ai-engine/app/llm/groq.py:141:            raise ProviderBadResponse("Empty content returned by Groq.")
+ai-engine/app/llm/groq.py:153:            raise ProviderBadResponse("No choices returned by Groq.")
+ai-engine/app/llm/groq.py:157:            raise ProviderBadResponse("Empty content returned by Groq.")
+ai-engine/app/llm/groq.py:169:            raise LLMInvalidOutput(f"Invalid JSON returned by Groq: {exc!s}") from exc
+ai-engine/app/llm/groq.py:247:        raise LLMInvalidOutput("Failed to obtain valid JSON from Groq")
+ai-engine/app/llm/groq.py:263:            raise ProviderBadResponse("PDF contains no extractable text for Groq text completion.")
+ai-engine/app/llm/groq.py:264:        combined_user = f"{user}\n\nDocument text:\n{extracted_text[:settings.groq_max_chars_per_chunk]}"
+ai-engine/app/services/syllabus_parser.py:124:    use_text_chunks = has_extracted_text or provider_name == "GroqProvider" or not is_pdf or not file_bytes
+ai-engine/app/services/syllabus_parser.py:163:                settings.groq_max_chars_per_chunk
+ai-engine/app/services/syllabus_parser.py:164:                if provider_name == "GroqProvider"
+ai-engine/scripts/test_groq_integration.py:1:"""Simple integration test for the Groq API backend client.
+ai-engine/scripts/test_groq_integration.py:4:    .\\.venv\\Scripts\\python.exe scripts\\test_groq_integration.py
+ai-engine/scripts/test_groq_integration.py:18:from app.llm.groq import GroqProvider
+ai-engine/scripts/test_groq_integration.py:22:    print(f"Base URL: {settings.groq_base_url}")
+ai-engine/scripts/test_groq_integration.py:23:    print(f"Configured GROQ_MODEL: {settings.groq_model}")
+ai-engine/scripts/test_groq_integration.py:26:    provider = GroqProvider()
+ai-engine/scripts/test_groq_integration.py:30:    assert settings.groq_model in model_ids, (
+ai-engine/scripts/test_groq_integration.py:31:        f"Configured GROQ_MODEL={settings.groq_model!r} not found in /models: {model_ids}"
+ai-engine/scripts/test_groq_integration.py:34:    # 2. Live test: send a chat completion using GROQ_MODEL
+ai-engine/scripts/test_groq_integration.py:38:            {"role": "user", "content": "Say hello and confirm the Groq connection works."},
+ai-engine/scripts/test_groq_integration.py:47:    bad_key_provider = GroqProvider(api_key="gsk_invalid_test_key")
+ai-engine/scripts/test_groq_integration.py:57:        request=httpx.Request("GET", f"{settings.groq_base_url}/models"),
+ai-engine/scripts/test_groq_integration.py:61:        patch("app.llm.groq.asyncio.sleep", new=AsyncMock()),
+ai-engine/scripts/test_groq_integration.py:70:    unreachable_provider = GroqProvider(base_url="http://127.0.0.1:59999/openai/v1")
+ai-engine/scripts/test_groq_integration.py:71:    with patch("app.llm.groq.asyncio.sleep", new=AsyncMock()):
+ai-engine/scripts/test_groq_integration.py:78:    print("\nALL GROQ INTEGRATION CHECKS PASSED.")
+ai-engine/tests/test_genie_chat.py:178:    monkeypatch.setattr(settings, "genie_llm_provider", "groq")
+ai-engine/tests/test_genie_chat.py:179:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test")
+ai-engine/tests/test_genie_chat.py:228:        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(side_effect=handler)
+ai-engine/tests/test_groq.py:17:from app.llm.groq import GroqProvider
+ai-engine/tests/test_groq.py:35:    monkeypatch.setattr(settings, "llm_provider", "groq")
+ai-engine/tests/test_groq.py:36:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:37:    monkeypatch.setattr(settings, "groq_model_light", "llama-3.1-8b-instant")
+ai-engine/tests/test_groq.py:38:    monkeypatch.setattr(settings, "groq_model_generation", "llama-3.3-70b-versatile")
+ai-engine/tests/test_groq.py:39:    monkeypatch.setattr(settings, "groq_model_parse", None)
+ai-engine/tests/test_groq.py:40:    monkeypatch.setattr(settings, "groq_model_study_kit", None)
+ai-engine/tests/test_groq.py:41:    monkeypatch.setattr(settings, "groq_model_cheat_sheet", None)
+ai-engine/tests/test_groq.py:43:    assert isinstance(get_provider(), GroqProvider)
+ai-engine/tests/test_groq.py:50:    assert isinstance(cs_provider, GroqProvider)
+ai-engine/tests/test_groq.py:63:def test_groq_missing_key(monkeypatch):
+ai-engine/tests/test_groq.py:64:    monkeypatch.setattr(settings, "llm_provider", "groq")
+ai-engine/tests/test_groq.py:65:    monkeypatch.setattr(settings, "groq_api_key", None)
+ai-engine/tests/test_groq.py:66:    with pytest.raises(ProviderNotConfigured, match="GROQ_API_KEY is not set."):
+ai-engine/tests/test_groq.py:71:async def test_groq_json_retry_once_on_invalid_json(monkeypatch):
+ai-engine/tests/test_groq.py:72:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:73:    monkeypatch.setattr(settings, "groq_base_url", "https://api.groq.com/openai/v1")
+ai-engine/tests/test_groq.py:74:    provider = GroqProvider()
+ai-engine/tests/test_groq.py:77:        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(
+ai-engine/tests/test_groq.py:112:async def test_groq_json_stops_after_one_retry(monkeypatch):
+ai-engine/tests/test_groq.py:113:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:114:    provider = GroqProvider()
+ai-engine/tests/test_groq.py:117:        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(
+ai-engine/tests/test_groq.py:139:async def test_groq_429_503_backoff_max_3_attempts_no_model_fallback(monkeypatch):
+ai-engine/tests/test_groq.py:140:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:146:    monkeypatch.setattr("app.llm.groq.asyncio.sleep", fake_sleep)
+ai-engine/tests/test_groq.py:147:    provider = GroqProvider()
+ai-engine/tests/test_groq.py:150:        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(
+ai-engine/tests/test_groq.py:175:async def test_groq_concurrency_limited_to_one(monkeypatch):
+ai-engine/tests/test_groq.py:176:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:177:    provider = GroqProvider()
+ai-engine/tests/test_groq.py:197:        router.post("https://api.groq.com/openai/v1/chat/completions").mock(side_effect=handler)
+ai-engine/tests/test_groq.py:219:async def test_parse_syllabus_groq_splits_chapters_and_caches(monkeypatch):
+ai-engine/tests/test_groq.py:220:    monkeypatch.setattr(settings, "llm_provider", "groq")
+ai-engine/tests/test_groq.py:221:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:222:    monkeypatch.setattr(settings, "groq_max_chars_per_chunk", 300)
+ai-engine/tests/test_groq.py:243:        route = router.post("https://api.groq.com/openai/v1/chat/completions").mock(
+ai-engine/tests/test_groq.py:277:    monkeypatch.setattr(settings, "llm_provider", "groq")
+ai-engine/tests/test_groq.py:278:    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_key")
+ai-engine/tests/test_groq.py:283:    monkeypatch.setattr("app.llm.groq.asyncio.sleep", fast_sleep)
+ai-engine/tests/test_groq.py:295:            router.post("https://api.groq.com/openai/v1/chat/completions").mock(
+frontend/bun.lock:921:    "mime-db": ["mime-db@1.52.0", "", {}, "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg=="],
+frontend/package-lock.json:7952:      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
+package-lock.json:812:      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
+ai-engine/.env:11: GROQ_API_KEY=<REDACTED>
+ai-engine/.env:12: GROQ_BASE_URL=<REDACTED>
+ai-engine/.env:13: GROQ_MODEL_LIGHT=<REDACTED>
+ai-engine/.env:14: GROQ_MODEL_GENERATION=<REDACTED>

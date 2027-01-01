@@ -52,7 +52,7 @@ class StudyKitServiceTest {
         QuizQuestion mcq = new QuizQuestion("MCQ", "Which structure uses left < root < right?", originalOpts, 0, "Binary Search Tree", "BST property");
         Flashcard card = new Flashcard("What is BST?", "Left < Root < Right");
         TopicKit topicKit = new TopicKit("101", List.of(card), List.of(mcq));
-        when(aiEngineClient.generateStudyKit(any())).thenReturn(new StudyKitResponseData(List.of(topicKit), List.of(), null));
+        when(aiEngineClient.generateStudyKit(any(), any(), any())).thenReturn(new StudyKitResponseData(List.of(topicKit), List.of(), null));
 
         GenerateStudyKitRequest req = new GenerateStudyKitRequest(
                 "Algorithms",
@@ -78,7 +78,7 @@ class StudyKitServiceTest {
 
     @Test
     void testGenerateAndSaveThrowsWhenAiReturnsEmptyTopics() {
-        when(aiEngineClient.generateStudyKit(any())).thenReturn(new StudyKitResponseData(List.of(), List.of(), null));
+        when(aiEngineClient.generateStudyKit(any(), any(), any())).thenReturn(new StudyKitResponseData(List.of(), List.of(), null));
 
         GenerateStudyKitRequest req = new GenerateStudyKitRequest(
                 "Algorithms",
@@ -107,7 +107,7 @@ class StudyKitServiceTest {
         assertFalse(req.topics().get(0).isHeavilyTested());
         assertFalse(req.topics().get(0).isHard());
 
-        when(aiEngineClient.generateStudyKit(any())).thenReturn(new StudyKitResponseData(
+        when(aiEngineClient.generateStudyKit(any(), any(), any())).thenReturn(new StudyKitResponseData(
                 List.of(new TopicKit("t-1", List.of(), List.of())),
                 List.of(),
                 null

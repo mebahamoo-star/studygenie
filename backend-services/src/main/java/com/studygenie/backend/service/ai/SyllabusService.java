@@ -87,7 +87,7 @@ public class SyllabusService {
             }
         }
 
-        ParseResponseData data = aiEngineClient.parseSyllabus(file, courseName, languageHint);
+        ParseResponseData data = aiEngineClient.parseSyllabus(file, courseName, languageHint, uploaderId, courseId);
         Long resolvedCourseId = courseId;
         if (resultStore != null) {
             resolvedCourseId = resultStore.saveAndResolveCourseId(courseId, courseName, data);
