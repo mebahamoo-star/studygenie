@@ -6,19 +6,23 @@ class Settings(BaseSettings):
     enable_docs: bool = True
     ai_internal_token: str
 
-    llm_provider: str = "gemini"
+    llm_provider: str = "anthropic"
     gemini_api_key: str | None = None
     anthropic_api_key: str | None = None
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
 
+    claude_model_fast: str = "claude-haiku-5-5"
+    claude_model_smart: str = "claude-sonnet-5-6"
+    claude_model_ocr: str | None = None
+
     llm_model_parse: str = "gemini-3.5-flash-lite"
     llm_model_study_kit: str = "gemini-3.5-flash-lite"
-    llm_model_cheat_sheet: str = "claude-haiku-4-5-20251001"
+    llm_model_cheat_sheet: str = "claude-haiku-5-5"
 
     genie_llm_provider: str | None = None
     llm_model_genie_gemini: str = "gemini-3.5-flash-lite"
-    llm_model_genie_anthropic: str = "claude-haiku-4-5-20251001"
+    llm_model_genie_anthropic: str = "claude-haiku-5-5"
     llm_model_genie_groq: str | None = None
     llm_temperature_genie: float = 0.15
     llm_max_output_tokens_genie: int = 700
@@ -38,11 +42,11 @@ class Settings(BaseSettings):
     llm_temperature_study_kit: float = 0.4
     llm_temperature_cheat_sheet: float = 0.2
     
-    llm_max_output_tokens_parse: int = 8000
+    llm_max_output_tokens_parse: int = 16000
     llm_max_output_tokens_study_kit: int = 6000
     llm_max_output_tokens_cheat_sheet: int = 4096
     
-    llm_timeout_seconds: int = 30
+    llm_timeout_seconds: int = 120
     llm_max_retries: int = 2
     llm_max_concurrency: int = 2
     

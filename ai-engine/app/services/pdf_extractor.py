@@ -430,11 +430,11 @@ def _open_pdf_document(file_path: str) -> fitz.Document:
     return doc
 
 
-def _ocr_single_page_sync_guard(gemini_provider, page_number: int, jpeg_bytes: bytes):
-    return gemini_provider.ocr_image_bytes(
+def _ocr_single_page_sync_guard(ocr_provider, page_number: int, jpeg_bytes: bytes, ocr_model: str | None = None):
+    return ocr_provider.ocr_image_bytes(
         image_bytes=jpeg_bytes,
         mime_type="image/jpeg",
-        model=settings.llm_model_parse,
+        model=ocr_model,
         page_number=page_number,
     )
 
@@ -445,6 +445,7 @@ async def extract_document_from_path_async(
     *,
     enable_ocr: bool = True,
     gemini_provider=None,
+    ocr_provider=None,
 ) -> ExtractedDocument:
     """Extract text & overlapping chunks from a file on disk using PyMuPDF page-by-page + Gemini OCR fallback."""
     file_size = os.path.getsize(file_path)
@@ -505,11 +506,14 @@ async def extract_document_from_path_async(
 
             # Hybrid OCR step for scanned pages in small batches
             if scanned_indices and enable_ocr:
-                provider = gemini_provider
-                if provider is None and settings.gemini_api_key:
-                    from app.llm.gemini import GeminiProvider
+                provider = ocr_provider or gemini_provider
+                ocr_model: str | None = None
+                if provider is None:
+                    from app.llm.factory import get_ocr_provider
 
-                    provider = GeminiProvider()
+                    resolved_ocr = get_ocr_provider()
+                    if resolved_ocr is not None:
+                        provider, ocr_model = resolved_ocr
 
                 if provider is not None:
                     batch_size = max(1, settings.ocr_batch_size)
@@ -519,7 +523,7 @@ async def extract_document_from_path_async(
                         for p_idx in batch_idxs:
                             page = doc.load_page(p_idx)
                             jpeg_bytes = _render_page_to_jpeg_bytes(page)
-                            tasks.append(_ocr_single_page_sync_guard(provider, p_idx + 1, jpeg_bytes))
+                            tasks.append(_ocr_single_page_sync_guard(provider, p_idx + 1, jpeg_bytes, ocr_model=ocr_model))
 
                         results = await asyncio.gather(*tasks, return_exceptions=True)
                         for p_idx, res in zip(batch_idxs, results):
@@ -534,7 +538,7 @@ async def extract_document_from_path_async(
                                 ocr_pages_count += 1
                 elif scanned_indices:
                     warnings.append(
-                        f"{len(scanned_indices)} scanned page(s) detected, but GEMINI_API_KEY is not configured for OCR."
+                        f"{len(scanned_indices)} scanned page(s) detected, but no OCR API key (ANTHROPIC_API_KEY/GEMINI_API_KEY) is configured."
                     )
 
             combined_text = _clean_structured_text("\n\n".join(p.text for p in pages if p.text))

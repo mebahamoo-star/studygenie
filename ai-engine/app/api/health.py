@@ -20,7 +20,7 @@ async def health_check():
         provider == "fake"
         or (provider == "gemini" and bool(settings.gemini_api_key))
         or (provider == "groq" and bool(settings.groq_api_key))
-        or (provider == "anthropic" and bool(settings.anthropic_api_key))
+        or (provider in ("anthropic", "claude") and bool(settings.anthropic_api_key))
     )
     return {
         "status": "UP",
