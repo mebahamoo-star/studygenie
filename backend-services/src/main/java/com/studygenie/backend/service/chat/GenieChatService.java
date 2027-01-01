@@ -499,19 +499,37 @@ public class GenieChatService {
                 return List.of();
             }
             List<CourseMaterialChunk> saved = new ArrayList<>();
-            for (int i = 0; i < res.chunks().size(); i++) {
-                String txt = res.chunks().get(i);
-                if (txt != null && !txt.isBlank()) {
-                    saved.add(materialChunkRepository.save(CourseMaterialChunk.builder()
-                            .courseId(courseId)
-                            .sourceType(sourceType)
-                            .sourceId(sourceId)
-                            .sourceTitle(sourceTitle != null ? sourceTitle : "Material")
-                            .fileHash(fileHash)
-                            .linkedTopicIdsJson(linkedTopicIdsJson)
-                            .chunkIndex(i)
-                            .chunkText(txt)
-                            .build()));
+            if (res.chunkItems() != null && !res.chunkItems().isEmpty()) {
+                for (ExtractMaterialTextAiResponse.ChunkItem item : res.chunkItems()) {
+                    if (item != null && item.text() != null && !item.text().isBlank()) {
+                        saved.add(materialChunkRepository.save(CourseMaterialChunk.builder()
+                                .courseId(courseId)
+                                .sourceType(sourceType)
+                                .sourceId(sourceId)
+                                .sourceTitle(sourceTitle != null ? sourceTitle : "Material")
+                                .fileHash(fileHash)
+                                .linkedTopicIdsJson(linkedTopicIdsJson)
+                                .chunkIndex(item.chunkIndex())
+                                .pageNumber(item.pageNumber())
+                                .chunkText(item.text())
+                                .build()));
+                    }
+                }
+            } else {
+                for (int i = 0; i < res.chunks().size(); i++) {
+                    String txt = res.chunks().get(i);
+                    if (txt != null && !txt.isBlank()) {
+                        saved.add(materialChunkRepository.save(CourseMaterialChunk.builder()
+                                .courseId(courseId)
+                                .sourceType(sourceType)
+                                .sourceId(sourceId)
+                                .sourceTitle(sourceTitle != null ? sourceTitle : "Material")
+                                .fileHash(fileHash)
+                                .linkedTopicIdsJson(linkedTopicIdsJson)
+                                .chunkIndex(i)
+                                .chunkText(txt)
+                                .build()));
+                    }
                 }
             }
             return saved;

@@ -152,6 +152,12 @@ class ParseResult(BaseModel):
         return data
 
 
+class DocumentChunk(BaseModel):
+    chunk_index: int
+    page_number: int = 1
+    text: str
+
+
 class ParseResponseData(BaseModel):
     course_title: str | None = None
     courseTitle: str | None = None
@@ -160,10 +166,12 @@ class ParseResponseData(BaseModel):
     language: str = "en"
     topics: list[TopicItem] = Field(default_factory=list)
     flashcards: list[FlashcardItem] = Field(default_factory=list)
+    chunks: list[DocumentChunk] = Field(default_factory=list)
     total_estimated_hours: float = 0.0
     warnings: list[str] = Field(default_factory=list)
     extraction_method: str = "text"
     pages: int = 1
+    ocr_pages: int = 0
     chars_extracted: int = 0
     input_sha256: str = ""
     meta: ResponseMeta

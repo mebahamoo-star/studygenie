@@ -28,7 +28,7 @@ import java.util.*;
 public class CourseDraftService {
 
     private static final Logger log = LoggerFactory.getLogger(CourseDraftService.class);
-    private static final long MAX_FILE_BYTES = 20L * 1024L * 1024L;
+    private static final long MAX_FILE_BYTES = 80L * 1024L * 1024L;
 
     private final CourseRepository courseRepository;
     private final CollegeRepository collegeRepository;
@@ -202,7 +202,7 @@ public class CourseDraftService {
             throw new BadRequestException("Syllabus file is required and must not be empty");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
-            throw new BadRequestException("File exceeds maximum allowed size of 20 MB");
+            throw new BadRequestException("File exceeds maximum allowed size of 80 MB");
         }
 
         String originalName = (file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())

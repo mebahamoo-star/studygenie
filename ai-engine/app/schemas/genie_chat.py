@@ -65,6 +65,15 @@ class GenieChatResponseData(BaseModel):
     meta: ResponseMeta
 
 
+class ExtractMaterialChunkItem(BaseModel):
+    chunk_index: int
+    page_number: int = 1
+    text: str
+
+
 class ExtractMaterialTextResponseData(BaseModel):
     chunks: list[str] = Field(default_factory=list)
+    chunk_items: list[ExtractMaterialChunkItem] = Field(default_factory=list)
     total_chars: int = 0
+    pages: int = 1
+    ocr_pages: int = 0

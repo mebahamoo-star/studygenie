@@ -10,5 +10,20 @@ import java.util.List;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record ExtractMaterialTextAiResponse(
         List<String> chunks,
-        int totalChars
-) {}
+        List<ChunkItem> chunkItems,
+        int totalChars,
+        Integer pages,
+        Integer ocrPages
+) {
+    public ExtractMaterialTextAiResponse(List<String> chunks, int totalChars) {
+        this(chunks, List.of(), totalChars, 1, 0);
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ChunkItem(
+            int chunkIndex,
+            int pageNumber,
+            String text
+    ) {}
+}

@@ -24,7 +24,7 @@ import { browseService, type DraftCourse, type DraftParseJob } from "@/lib/api/s
 import type { Course, CourseType } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_FILE_BYTES = 80 * 1024 * 1024; // 80 MB
 const SUPPORTED_EXT_RE = /\.(pdf|pptx|ppt|ppsx|pps|potx|pptm|doc|docx|txt|md|csv)$/i;
 
 export interface AddCourseWizardProps {
@@ -239,7 +239,7 @@ export function AddCourseWizard({
       if (file.size > MAX_FILE_BYTES) {
         setLocalUploadErrors((prev) => [
           ...prev,
-          { id: `${file.name}-${Date.now()}`, fileName: file.name, error: "File exceeds 20 MB limit." },
+          { id: `${file.name}-${Date.now()}`, fileName: file.name, error: "File exceeds 80 MB limit." },
         ]);
         continue;
       }
@@ -697,7 +697,7 @@ export function AddCourseWizard({
                         Drop chapter files here or click to browse
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        PDF, PPT/PPTX, DOC/DOCX, or TXT · Max 20 MB per file
+                        PDF, PPT/PPTX, DOC/DOCX, or TXT · Max 80 MB per file
                       </p>
                     </div>
                     <input

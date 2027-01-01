@@ -46,10 +46,16 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     llm_max_concurrency: int = 2
     
-    max_pdf_mb: int = 50
+    max_pdf_mb: int = 80
     max_pdf_pages: int = 200
     max_input_chars: int = 120000
     min_text_chars_for_text_mode: int = 200
+    ocr_min_page_chars: int = 30
+    ocr_render_dpi: int = 150
+    ocr_jpeg_quality: int = 75
+    ocr_batch_size: int = 3
+    chunk_target_chars: int = 1800
+    chunk_overlap_chars: int = 180
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

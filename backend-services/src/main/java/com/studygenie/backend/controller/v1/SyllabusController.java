@@ -25,7 +25,7 @@ public class SyllabusController {
         this.syllabusService = syllabusService;
     }
 
-    private static final long MAX_SYLLABUS_FILE_BYTES = 20L * 1024L * 1024L; // 20 MB
+    private static final long MAX_SYLLABUS_FILE_BYTES = 80L * 1024L * 1024L; // 80 MB
 
     public ResponseEntity<ApiResponse<ParseResponseData>> parseSyllabus(
             MultipartFile file,
@@ -48,7 +48,7 @@ public class SyllabusController {
             throw new com.studygenie.backend.exception.BadRequestException("Syllabus file is required and must not be empty");
         }
         if (file.getSize() > MAX_SYLLABUS_FILE_BYTES) {
-            throw new com.studygenie.backend.exception.BadRequestException("Syllabus file exceeds maximum allowed size of 20 MB");
+            throw new com.studygenie.backend.exception.BadRequestException("Syllabus file exceeds maximum allowed size of 80 MB");
         }
         String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         String contentType = file.getContentType() != null ? file.getContentType().toLowerCase() : "";

@@ -24,8 +24,36 @@ public record ParseResponseData(
         @JsonAlias({"suggested_course_type", "suggestedCourseType"})
         String suggestedCourseType,
         @JsonAlias({"file_stored", "fileStored"})
-        Boolean fileStored
+        Boolean fileStored,
+        List<DocumentChunkItem> chunks,
+        @JsonAlias({"ocr_pages", "ocrPages"})
+        Integer ocrPages
 ) {
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record DocumentChunkItem(
+            int chunkIndex,
+            int pageNumber,
+            String text
+    ) {}
+
+    public ParseResponseData(
+            String courseTitle,
+            String language,
+            List<TopicItem> topics,
+            List<FlashcardDto> flashcards,
+            double totalEstimatedHours,
+            List<String> warnings,
+            String extractionMethod,
+            int pages,
+            int charsExtracted,
+            String inputSha256,
+            ResponseMeta meta,
+            String suggestedCourseType,
+            Boolean fileStored
+    ) {
+        this(courseTitle, language, topics, flashcards, totalEstimatedHours, warnings, extractionMethod, pages, charsExtracted, inputSha256, meta, suggestedCourseType, fileStored, List.of(), 0);
+    }
     public ParseResponseData(
             String courseTitle,
             String language,
@@ -88,7 +116,9 @@ public record ParseResponseData(
                 inputSha256,
                 meta,
                 suggestedCourseType,
-                stored
+                stored,
+                chunks,
+                ocrPages
         );
     }
 
