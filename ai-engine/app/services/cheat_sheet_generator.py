@@ -120,7 +120,13 @@ async def generate_cheat_sheets(req: GenerateCheatSheetsRequest) -> CheatSheetRe
             schema=CheatSheetLLMResult,
         )
     except (ProviderError, LLMInvalidOutput) as primary_err:
-        if settings.anthropic_api_key and settings.gemini_api_key and provider_name == "AnthropicProvider":
+        explicit_anthropic = settings.llm_provider.lower().strip() in ("anthropic", "claude")
+        if (
+            not explicit_anthropic
+            and settings.anthropic_api_key
+            and settings.gemini_api_key
+            and provider_name == "AnthropicProvider"
+        ):
             logger.warning("Anthropic Haiku failed (%s); falling back to Gemini.", primary_err)
             from app.llm.gemini import GeminiProvider
 

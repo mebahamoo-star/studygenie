@@ -18,13 +18,13 @@ import {
   RotateCcw,
   Siren,
   Sparkles,
-  Timer,
   AlertTriangle,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, PageTitle } from "@/components/AppShell";
 import { Genie } from "@/components/Genie";
+import { StudyToolTiles } from "@/components/mobile/StudyToolTiles";
 import { formatExamTypeLabel, normalizeExamTypeValue } from "@/components/MakePlanDialog";
 import { getCourseTypeMeta, normalizeCourseType } from "@/lib/course-type";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -953,17 +953,12 @@ function Plan() {
   if (!selectedCourse) {
     return (
       <div className="w-full space-y-6 pb-24">
+        <StudyToolTiles />
         <PageTitle
           title="Study Plan"
           sub="Select a subject to view your day-by-day revision schedule."
           right={
             <div className="flex items-center gap-2">
-              <Button variant="magic" asChild className="hidden native:inline-flex gap-1.5 rounded-xl min-h-[44px]">
-                <Link to="/pomodoro">
-                  <Timer className="h-4 w-4" />
-                  <span>Pomodoro</span>
-                </Link>
-              </Button>
               <Button variant="outline" asChild className="rounded-xl">
                 <Link to="/courses">Manage Courses</Link>
               </Button>
@@ -1105,6 +1100,7 @@ function Plan() {
   // SCREEN 2: Full-width Study Plan (70% Main / 30% Sticky Side Panel)
   return (
     <div className="w-full space-y-5 pb-24">
+      <StudyToolTiles />
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -1168,20 +1164,9 @@ function Plan() {
           </div>
         </div>
 
-        {/* Header Actions: Pomodoro (native) + Survival Toggle + Single Reschedule + "⋯" Refresh */}
+        {/* Header Actions: Survival Toggle + Single Reschedule + "⋯" Refresh */}
         {(planDays.length > 0 || fullPlanDays.length > 0) && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              asChild
-              className="hidden native:inline-flex h-9 gap-1.5 rounded-xl border-primary/40 text-xs font-bold text-primary hover:bg-primary/10"
-            >
-              <Link to="/pomodoro">
-                <Timer className="h-3.5 w-3.5" />
-                <span>Pomodoro</span>
-              </Link>
-            </Button>
             <Button
               variant={survival ? "survival" : "outline"}
               size="sm"
