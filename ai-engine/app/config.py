@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     
     max_pdf_mb: int = 80
     max_pdf_pages: int = 200
+    max_pptx_slides: int = 150
+    max_pptx_uncompressed_mb: int = 200
+    max_pptx_zip_entries: int = 2000
+    max_pptx_compression_ratio: int = 100
+    pptx_ocr_image_slides: bool = False
+    pptx_min_slide_chars: int = 30
+    gotenberg_url: str = "http://gotenberg:3000"
+    gotenberg_timeout_seconds: int = 50
     max_input_chars: int = 120000
     min_text_chars_for_text_mode: int = 200
     ocr_min_page_chars: int = 30

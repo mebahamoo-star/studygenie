@@ -58,8 +58,32 @@ services:
       MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-15}
       MAX_OCR_PAGES: ${MAX_OCR_PAGES:-150}
       MAX_UPLOADS_PER_USER_PER_DAY: ${MAX_UPLOADS_PER_USER_PER_DAY:-3}
+      GOTENBERG_URL: ${GOTENBERG_URL:-http://gotenberg:3000}
     volumes:
       - ai_usage_data:/app/data
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    container_name: studygenie_gotenberg
+    networks:
+      - internal
+    command:
+      - "gotenberg"
+      - "--api-timeout=45s"
+      - "--chromium-disable-javascript=true"
+      - "--libreoffice-disable-routes=false"
+      - "--libreoffice-auto-start=false"
+      - "--libreoffice-max-queue-size=10"
+    mem_limit: 1g
+    cpus: "1.0"
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     logging:
       driver: "json-file"

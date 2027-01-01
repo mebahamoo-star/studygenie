@@ -455,33 +455,43 @@ async def extract_document_from_path_async(
 
     lower_filename = (filename or "").lower()
 
-    # 1. PowerPoint (.pptx)
+    # 1. PowerPoint (.pptx / .pptm / .ppsx / .potx)
     if _is_pptx_file(file_path, filename):
-        try:
-            return _extract_pptx_from_path(file_path)
-        except AppError:
-            raise
-        except Exception as exc:
-            logger.warning("PPTX parser failed for %s: %s", filename, exc)
+        from app.services.pptx_extractor import extract_pptx_from_path_async
 
-    # 2. Legacy PowerPoint (.ppt)
+        return await extract_pptx_from_path_async(
+            file_path,
+            enable_ocr=enable_ocr,
+            ocr_provider=ocr_provider,
+            file_sha256=file_sha256,
+            course_id=course_id,
+        )
+
+    # 2. Legacy PowerPoint (.ppt / .pps) -> Gotenberg HTTP converter -> existing PDF path
     if lower_filename.endswith((".ppt", ".pps")):
+        from app.services.ppt_converter import convert_ppt_to_pdf_bytes
+
+        pdf_bytes = await convert_ppt_to_pdf_bytes(file_path, filename=filename)
+        fd, converted_path = tempfile.mkstemp(prefix="sg_ppt_pdf_", suffix=".pdf")
         try:
-            with open(file_path, "rb") as f:
-                file_bytes = f.read()
-            num_slides = _count_ppt_slides(file_bytes)
-            strings = re.findall(b"[\x20-\x7E\t\r\n]{4,}", file_bytes)
-            text = _clean_structured_text("\n".join(s.decode("latin1", errors="ignore") for s in strings))
-            if len(text) > 30:
-                pages = [ExtractedPage(page_number=1, text=text)]
-                return ExtractedDocument(
-                    text=text,
-                    pages=max(1, num_slides),
-                    extraction_method="ppt_text",
-                    chunks=chunk_pages_with_overlap(pages),
-                )
-        except Exception:
-            pass
+            with os.fdopen(fd, "wb") as out:
+                out.write(pdf_bytes)
+            converted_name = (os.path.splitext(filename or "presentation.ppt")[0] or "presentation") + ".pdf"
+            return await extract_document_from_path_async(
+                converted_path,
+                filename=converted_name,
+                enable_ocr=enable_ocr,
+                gemini_provider=gemini_provider,
+                ocr_provider=ocr_provider,
+                file_sha256=file_sha256,
+                course_id=course_id,
+            )
+        finally:
+            if os.path.exists(converted_path):
+                try:
+                    os.unlink(converted_path)
+                except OSError:
+                    pass
 
     # 3. PDF (PyMuPDF page-by-page + Gemini Vision OCR for scanned pages)
     if _is_pdf_header(file_path, filename):
