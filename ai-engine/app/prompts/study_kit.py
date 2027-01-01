@@ -63,7 +63,23 @@ FLASHCARD ARCHITECTURAL PRINCIPLES:
    - When feedback indicates the topic was RATED HARD: Ensure flashcards deliver crystal-clear intuitive breakdowns of tricky mechanisms, and quiz questions target common pitfalls with insightful explanations.
 
 8. OUTPUT FORMAT:
-   - Output strictly valid JSON matching the schema, with no markdown formatting outside the JSON object.
+   - Output strictly valid JSON matching this exact schema, with no markdown formatting outside the JSON object:
+     {
+       "quiz_title": "Short title (max 6 words)",
+       "flashcards": [
+         {"front": "Focused question", "back": "Concise 1-2 sentence answer"}
+       ],
+       "quiz": [
+         {
+           "type": "MCQ | TRUE_FALSE | SHORT_ANSWER",
+           "question": "Question text",
+           "options": ["Option A", "Option B", "Option C", "Option D"],
+           "correct_option_index": 0,
+           "correct_answer_text": "Option A",
+           "explanation": "Concise 1-2 sentence explanation"
+         }
+       ]
+     }
 """
 
 USER_PROMPT_TEMPLATE = """

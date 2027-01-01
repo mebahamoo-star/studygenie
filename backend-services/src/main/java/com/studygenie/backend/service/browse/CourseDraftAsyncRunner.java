@@ -48,7 +48,10 @@ public class CourseDraftAsyncRunner {
             String originalFileName,
             String contentType) {
         SyllabusParseJob job = jobRepository.findById(jobId).orElse(null);
-        if (job == null) return;
+        if (job == null) {
+            log.warn("Draft parse job {} not found when async runner started for course {} file '{}'", jobId, courseId, originalFileName);
+            return;
+        }
 
         job.setStatus(JobStatus.ANALYZING);
         job.setProgress(35);
