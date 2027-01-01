@@ -224,7 +224,14 @@ public class CourseDraftService {
             throw new BadRequestException("Failed to read uploaded file: " + e.getMessage());
         }
 
-        String contentType = file.getContentType() != null ? file.getContentType() : "application/pdf";
+        String contentType = com.studygenie.backend.util.PptmSanitizer.inferContentType(originalName, file.getContentType());
+        if (com.studygenie.backend.util.PptmSanitizer.isPptm(originalName)) {
+            com.studygenie.backend.util.PptmSanitizer.SanitizedResult sanitized =
+                    com.studygenie.backend.util.PptmSanitizer.sanitize(bytes, originalName);
+            bytes = sanitized.bytes();
+            originalName = sanitized.fileName();
+            contentType = sanitized.contentType();
+        }
         SyllabusFile sf = syllabusFileRepository.findByCourseIdAndFileNameIgnoreCase(courseId, originalName)
                 .orElseGet(SyllabusFile::new);
         sf.setCourseId(courseId);
@@ -250,8 +257,11 @@ public class CourseDraftService {
 
         final Long jobId = job.getId();
         final String draftName = draft.getName();
+        final byte[] dispatchBytes = bytes;
+        final String dispatchName = originalName;
+        final String dispatchContentType = contentType;
         dispatchAfterCommit(() -> asyncRunner.processDraftFileAsync(
-                jobId, courseId, draftName, bytes, originalName, contentType
+                jobId, courseId, draftName, dispatchBytes, dispatchName, dispatchContentType
         ));
         return toJobDto(job);
     }

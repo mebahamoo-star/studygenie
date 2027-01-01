@@ -70,6 +70,20 @@ public class SyllabusService {
         String originalName = (file != null && file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())
                 ? file.getOriginalFilename().trim()
                 : "syllabus.pdf";
+        MultipartFile effectiveFile = file;
+        if (file != null && !file.isEmpty() && com.studygenie.backend.util.PptmSanitizer.isPptm(originalName)) {
+            try {
+                com.studygenie.backend.util.PptmSanitizer.SanitizedResult sanitized =
+                        com.studygenie.backend.util.PptmSanitizer.sanitize(file.getBytes(), originalName);
+                effectiveFile = com.studygenie.backend.util.PptmSanitizer.wrapAsMultipartFile(sanitized);
+                originalName = sanitized.fileName();
+                if (sanitized.macrosRemoved()) {
+                    log.info("Removed macros from uploaded .pptm; storing cleaned file '{}'", originalName);
+                }
+            } catch (java.io.IOException e) {
+                throw new com.studygenie.backend.exception.BadRequestException("Failed to read .pptm file: " + e.getMessage());
+            }
+        }
 
         if (courseId != null && file != null && !file.isEmpty()) {
             SyllabusFile existing = syllabusFileRepository
@@ -87,7 +101,7 @@ public class SyllabusService {
             }
         }
 
-        ParseResponseData data = aiEngineClient.parseSyllabus(file, courseName, languageHint, uploaderId, courseId);
+        ParseResponseData data = aiEngineClient.parseSyllabus(effectiveFile, courseName, languageHint, uploaderId, courseId);
         Long resolvedCourseId = courseId;
         if (resultStore != null) {
             resolvedCourseId = resultStore.saveAndResolveCourseId(courseId, courseName, data);
@@ -107,8 +121,8 @@ public class SyllabusService {
                             .orElseGet(SyllabusFile::new);
                     sf.setCourseId(resolvedCourseId);
                     sf.setFileName(originalName);
-                    sf.setContentType(file.getContentType() != null ? file.getContentType() : "application/pdf");
-                    sf.setContent(file.getBytes());
+                    sf.setContentType(com.studygenie.backend.util.PptmSanitizer.inferContentType(originalName, effectiveFile.getContentType()));
+                    sf.setContent(effectiveFile.getBytes());
                     if (uploaderId != null) {
                         sf.setUploadedById(uploaderId);
                     }
