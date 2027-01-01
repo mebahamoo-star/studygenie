@@ -17,6 +17,7 @@ from app.prompts.parse import (
 from app.schemas.common import ResponseMeta, UsageMeta
 from app.schemas.parse import (
     CourseAnalysisResult,
+    DocumentChunk,
     FlashcardItem,
     KeyTermItem,
     ParseResponseData,
@@ -82,13 +83,17 @@ async def parse_syllabus(
     extracted_text: str,
     pages: int,
     extraction_method: str,
-    filename: str = ""
+    filename: str = "",
+    input_sha256: str | None = None,
+    chunks: list | None = None,
+    ocr_pages: int = 0,
+    extraction_warnings: list[str] | None = None,
 ) -> ParseResponseData:
     provider = get_provider()
     provider_name = provider.__class__.__name__
     target_model = get_model_for_task("parse")
-    warnings: list[str] = []
-    input_sha256 = hashlib.sha256(file_bytes).hexdigest()
+    warnings: list[str] = list(extraction_warnings or [])
+    resolved_sha256 = input_sha256 or hashlib.sha256(file_bytes or extracted_text.encode("utf-8")).hexdigest()
 
     cache = get_cache()
     cache_key = make_cache_key(
@@ -96,7 +101,7 @@ async def parse_syllabus(
         provider_name,
         target_model,
         {
-            "sha256": input_sha256,
+            "sha256": resolved_sha256,
             "extracted_text": extracted_text[:4000],
             "course_name": course_name or "",
             "language_hint": language_hint,
@@ -107,14 +112,18 @@ async def parse_syllabus(
         if isinstance(cached, ParseResponseData):
             return cached.model_copy(deep=True)
 
-    is_pdf = extraction_method == "pdf" or file_bytes.startswith(b"%PDF-")
-    use_text_chunks = provider_name == "GroqProvider" or not is_pdf
+    is_pdf = extraction_method in ("pdf", "pdf_ocr", "pdf_hybrid_ocr", "pdf_vision") or (
+        bool(file_bytes) and file_bytes.startswith(b"%PDF-")
+    )
+    has_extracted_text = bool((extracted_text or "").strip())
+    # Always prefer extracted text/OCR chunks over sending raw large PDFs inline to Gemini.
+    use_text_chunks = has_extracted_text or provider_name == "GroqProvider" or not is_pdf or not file_bytes
 
     start_t = time.time()
 
     try:
         if not use_text_chunks:
-            # For multimodal providers (Gemini), send PDF bytes directly
+            # Fallback only when caller passed raw PDF bytes directly with no extracted text
             user_prompt = (
                 "Deeply and thoroughly analyze this course material / lecture slides PDF. "
                 "Extract EVERY distinct topic and section covered throughout the entire document into its own topic entry "
@@ -142,7 +151,7 @@ async def parse_syllabus(
                 raise AppError(
                     status_code=422,
                     error_code="PDF_NO_TEXT",
-                    message="Could not extract text from PDF for text-based parsing.",
+                    message="Could not extract readable text from PDF (pages may be blank or OCR is not configured).",
                 )
 
             max_chunk = (
@@ -150,9 +159,9 @@ async def parse_syllabus(
                 if provider_name == "GroqProvider"
                 else settings.max_input_chars
             )
-            chunks = split_text_by_chapter(source_text, max_chunk)
-            if len(chunks) > 1:
-                warnings.append(f"Document split into {len(chunks)} chapter chunks to respect token limits.")
+            doc_chunks = split_text_by_chapter(source_text, max_chunk)
+            if len(doc_chunks) > 1:
+                warnings.append(f"Document split into {len(doc_chunks)} chapter chunks to respect token limits.")
 
             combined_topics: list = []
             combined_flashcards: list = []
@@ -161,10 +170,10 @@ async def parse_syllabus(
             first_course_title = None
             first_course_type = None
 
-            for idx, chunk_text in enumerate(chunks, start=1):
+            for idx, chunk_text in enumerate(doc_chunks, start=1):
                 user_prompt = USER_PROMPT_TEMPLATE.format(document_text=chunk_text)
-                if len(chunks) > 1:
-                    user_prompt += f"\nHint: Chapter chunk {idx} of {len(chunks)}."
+                if len(doc_chunks) > 1:
+                    user_prompt += f"\nHint: Chapter chunk {idx} of {len(doc_chunks)}."
                 if filename:
                     user_prompt += f"\nHint: Document filename is '{filename}'."
                 if course_name:
@@ -420,6 +429,11 @@ async def parse_syllabus(
         request_id=""
     )
 
+    serialized_chunks = [
+        DocumentChunk(chunk_index=c.chunk_index, page_number=c.page_number, text=c.text)
+        for c in (chunks or [])
+    ]
+
     response = ParseResponseData(
         course_title=course_title,
         courseTitle=course_title,
@@ -428,12 +442,14 @@ async def parse_syllabus(
         language="en",
         topics=normalized_topics,
         flashcards=normalized_flashcards,
+        chunks=serialized_chunks,
         total_estimated_hours=total_hours,
         warnings=warnings,
         extraction_method=extraction_method,
         pages=pages,
+        ocr_pages=ocr_pages,
         chars_extracted=len(extracted_text),
-        input_sha256=input_sha256,
+        input_sha256=resolved_sha256,
         meta=meta
     )
     if provider_name != "FakeProvider":

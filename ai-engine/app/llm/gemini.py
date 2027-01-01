@@ -214,3 +214,59 @@ class GeminiProvider(Provider):
         }]
         payload = self._build_payload(system, contents, temperature, max_output_tokens, response_schema=response_schema)
         return await self._execute_with_repair(payload, model, schema)
+
+    async def ocr_image_bytes(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        model: str | None = None,
+        prompt: str | None = None,
+        page_number: int | None = None,
+    ) -> tuple[str, dict[str, int], str]:
+        """Transcribe a single compressed page image with Gemini Vision OCR and retry/backoff."""
+        target_model = model or settings.llm_model_parse
+        ocr_system = (
+            "You are a strict OCR transcription engine. Transcribe ALL visible text from the page image "
+            "accurately and verbatim. Preserve Arabic and English exactly as written, including headings, "
+            "bullet points, tables (as plain aligned rows or markdown), and mathematical formulas (in LaTeX "
+            "when clear). Do NOT summarize, translate, comment, or invent missing text. "
+            "If the page is completely blank, return an empty string."
+        )
+        page_hint = f" (Page {page_number})" if page_number is not None else ""
+        ocr_prompt = prompt or f"Transcribe all visible text, tables, headings, and formulas on this scanned page{page_hint}."
+        img_b64 = base64.b64encode(image_bytes).decode("utf-8")
+        payload = {
+            "systemInstruction": {"parts": [{"text": ocr_system}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"inlineData": {"mimeType": mime_type, "data": img_b64}},
+                        {"text": ocr_prompt},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 4096,
+            },
+        }
+        if settings.llm_thinking_budget is not None:
+            payload["generationConfig"]["thinkingConfig"] = {"thinkingBudget": settings.llm_thinking_budget}
+
+        response = await self._make_request_with_retries(target_model, payload)
+        if response.status_code != 200:
+            raise ProviderBadResponse(f"Gemini OCR error {response.status_code}: {response.text}")
+
+        data = response.json()
+        candidates = data.get("candidates", [])
+        if not candidates:
+            return "", {"prompt_tokens": 0, "output_tokens": 0}, target_model
+        parts = candidates[0].get("content", {}).get("parts", [])
+        text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+        usage_meta = data.get("usageMetadata", {}) or {}
+        usage = {
+            "prompt_tokens": int(usage_meta.get("promptTokenCount", 0) or 0),
+            "output_tokens": int(usage_meta.get("candidatesTokenCount", 0) or 0),
+        }
+        return text, usage, target_model

@@ -45,6 +45,9 @@ public class CourseMaterialChunk {
     @Column(name = "chunk_index", nullable = false)
     private Integer chunkIndex;
 
+    @Column(name = "page_number")
+    private Integer pageNumber;
+
     @Column(name = "chunk_text", nullable = false, columnDefinition = "TEXT")
     private String chunkText;
 

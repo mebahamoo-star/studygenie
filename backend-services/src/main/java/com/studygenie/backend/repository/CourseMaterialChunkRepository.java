@@ -15,4 +15,5 @@ public interface CourseMaterialChunkRepository extends JpaRepository<CourseMater
             Long sourceId,
             String fileHash
     );
+    void deleteByCourseIdAndSourceTypeAndSourceTitle(Long courseId, String sourceType, String sourceTitle);
 }

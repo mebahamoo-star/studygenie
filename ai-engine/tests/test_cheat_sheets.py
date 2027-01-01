@@ -63,6 +63,10 @@ async def test_generate_cheat_sheets_all_types_and_topic_grounding(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_anthropic_provider_defaults_to_haiku_and_backs_off_on_429_503(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from anthropic import APIStatusError, RateLimitError
+
     monkeypatch.setattr(settings, "llm_provider", "anthropic")
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test-key")
     monkeypatch.setattr(settings, "llm_max_retries", 2)
@@ -76,41 +80,44 @@ async def test_anthropic_provider_defaults_to_haiku_and_backs_off_on_429_503(mon
     assert isinstance(provider, AnthropicProvider)
     assert "haiku" in model_name.lower()
 
-    valid_body = {
-        "content": [
-            {
-                "type": "text",
-                "text": (
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp_429 = httpx.Response(429, request=req, headers={"Retry-After": "1"})
+    resp_503 = httpx.Response(503, request=req)
+    valid_msg = SimpleNamespace(
+        stop_reason="end_turn",
+        content=[
+            SimpleNamespace(
+                type="text",
+                text=(
                     '{"tables":[{"type":"TERMS","title":"Stored Terms",'
                     '"columns":["Term","Definition"],'
                     '"rows":[{"cells":["Momentum","Mass times velocity"],"source_topic_id":"101"}],'
                     '"source_topic_ids":["101"]}]}'
                 ),
-            }
+            )
         ],
-        "usage": {"input_tokens": 50, "output_tokens": 30},
-    }
+        usage=SimpleNamespace(input_tokens=50, output_tokens=30),
+    )
 
-    with respx.mock(assert_all_called=True) as router:
-        route = router.post("https://api.anthropic.com/v1/messages").mock(
-            side_effect=[
-                httpx.Response(429, headers={"Retry-After": "1"}, json={"error": {"type": "rate_limit_error"}}),
-                httpx.Response(503, json={"error": {"type": "overloaded_error"}}),
-                httpx.Response(200, json=valid_body),
-            ]
-        )
-        result, usage, used_model = await provider.generate_json(
-            system="sys",
-            user="usr",
-            model=model_name,
-            temperature=0.2,
-            max_output_tokens=1024,
-            schema=CheatSheetLLMResult,
-        )
-        assert route.call_count == 3
-        assert used_model == "claude-haiku-4-5-20251001"
-        assert usage == {"prompt_tokens": 50, "output_tokens": 30}
-        assert result.tables[0].title == "Stored Terms"
+    provider.client.messages.create = AsyncMock(
+        side_effect=[
+            RateLimitError("rate limit", response=resp_429, body=None),
+            APIStatusError("overloaded", response=resp_503, body=None),
+            valid_msg,
+        ]
+    )
+    result, usage, used_model = await provider.generate_json(
+        system="sys",
+        user="usr",
+        model=model_name,
+        temperature=0.2,
+        max_output_tokens=1024,
+        schema=CheatSheetLLMResult,
+    )
+    assert provider.client.messages.create.call_count == 3
+    assert used_model == settings.claude_model_fast
+    assert usage == {"prompt_tokens": 50, "output_tokens": 30}
+    assert result.tables[0].title == "Stored Terms"
 
 
 @pytest.mark.parametrize("mode", ["NORMAL", "SURVIVAL"])

@@ -2,8 +2,10 @@ package com.studygenie.backend.service.ai;
 
 import com.studygenie.backend.client.AiEngineClient;
 import com.studygenie.backend.dto.ai.ParseResponseData;
+import com.studygenie.backend.entity.CourseMaterialChunk;
 import com.studygenie.backend.entity.SyllabusFile;
 import com.studygenie.backend.exception.ForbiddenException;
+import com.studygenie.backend.repository.CourseMaterialChunkRepository;
 import com.studygenie.backend.repository.SyllabusFileRepository;
 import com.studygenie.backend.service.browse.CourseService;
 import com.studygenie.backend.service.port.SyllabusResultStore;
@@ -23,6 +25,8 @@ public class SyllabusService {
     private final SyllabusResultStore resultStore;
     private final SyllabusFileRepository syllabusFileRepository;
     private final CourseService courseService;
+    @Autowired(required = false)
+    private CourseMaterialChunkRepository materialChunkRepository;
 
     public SyllabusService(
             AiEngineClient aiEngineClient,
@@ -89,11 +93,12 @@ public class SyllabusService {
             resolvedCourseId = resultStore.saveAndResolveCourseId(courseId, courseName, data);
         }
         boolean fileStored = false;
+        Long storedSourceId = 0L;
         if (file != null && !file.isEmpty()) {
             if (resolvedCourseId == null) {
                 log.error("Failed to persist syllabus file bytes for file '{}': no courseId resolved after parsing", originalName);
             } else if (file.getSize() > MAX_STORED_FILE_BYTES) {
-                log.error("Failed to persist syllabus file bytes for course {} file '{}': file size {} exceeds max {} bytes",
+                log.info("Skipping raw DB blob storage for course {} file '{}' ({} bytes > {} bytes); extracted chunks will be stored instead.",
                         resolvedCourseId, originalName, file.getSize(), MAX_STORED_FILE_BYTES);
             } else {
                 try {
@@ -108,12 +113,42 @@ public class SyllabusService {
                         sf.setUploadedById(uploaderId);
                     }
                     sf.setUploadedAt(LocalDateTime.now());
-                    syllabusFileRepository.save(sf);
+                    SyllabusFile saved = syllabusFileRepository.save(sf);
+                    storedSourceId = saved.getId() != null ? saved.getId() : 0L;
                     fileStored = true;
                 } catch (Exception ex) {
                     log.error("Failed to persist syllabus file bytes for course {} file '{}': {}",
                             resolvedCourseId, originalName, ex.getMessage(), ex);
                 }
+            }
+        }
+        if (resolvedCourseId != null && materialChunkRepository != null && data != null && data.chunks() != null && !data.chunks().isEmpty()) {
+            try {
+                String fileHash = (data.inputSha256() != null && !data.inputSha256().isBlank()) ? data.inputSha256() : "unknown";
+                var existingChunks = materialChunkRepository
+                        .findByCourseIdAndSourceTypeAndSourceIdAndFileHashOrderByChunkIndexAsc(
+                                resolvedCourseId, "SYLLABUS", storedSourceId, fileHash);
+                if (existingChunks.isEmpty()) {
+                    for (ParseResponseData.DocumentChunkItem ch : data.chunks()) {
+                        if (ch == null || ch.text() == null || ch.text().isBlank()) continue;
+                        materialChunkRepository.save(CourseMaterialChunk.builder()
+                                .courseId(resolvedCourseId)
+                                .sourceType("SYLLABUS")
+                                .sourceId(storedSourceId)
+                                .sourceTitle(originalName)
+                                .fileHash(fileHash)
+                                .chunkIndex(ch.chunkIndex())
+                                .pageNumber(ch.pageNumber())
+                                .chunkText(ch.text())
+                                .build());
+                    }
+                }
+                if (!fileStored) {
+                    fileStored = true;
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to persist extracted chunks for course {} file '{}': {}",
+                        resolvedCourseId, originalName, ex.getMessage());
             }
         }
         return data != null ? data.withFileStored(fileStored) : null;
